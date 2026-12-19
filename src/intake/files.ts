@@ -99,7 +99,7 @@ export async function intakeDocument(path: string): Promise<SourceDoc> {
   if (ext === ".pdf") {
     const { extractText, getDocumentProxy } = await import("unpdf");
     const pdf = await getDocumentProxy(new Uint8Array(await readFile(path)));
-    const { text } = await extractText(pdf, { mergePages: true });
+    const text = toLf((await extractText(pdf, { mergePages: true })).text);
     const warnings = text.trim().length < 200 ? [`${path}: very little text extracted; it may be a scanned PDF`] : [];
     return { id, kind: "document", origin: path, text, warnings };
   }
@@ -108,7 +108,12 @@ export async function intakeDocument(path: string): Promise<SourceDoc> {
     return { id, kind: "document", origin: path, html, text: htmlToText(html), warnings: [] };
   }
   if (TEXT_EXT.has(ext) || ext === "") {
-    return { id, kind: "document", origin: path, text: await readFile(path, "utf8"), warnings: [] };
+    // Normalise CRLF (Windows checkouts, Word exports) so line-based parsing works.
+    return { id, kind: "document", origin: path, text: toLf(await readFile(path, "utf8")), warnings: [] };
   }
   throw new Error(`unsupported document type ${ext} (${path}); use .md, .txt, .html, .pdf or .json`);
+}
+
+function toLf(s: string): string {
+  return s.replace(/\r\n?/g, "\n");
 }

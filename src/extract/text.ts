@@ -8,7 +8,7 @@ import { clean, wordCount } from "./html.js";
 
 export function sentences(text: string): string[] {
   return text
-    .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9"“])/)
+    .split(/(?:\r?\n)+|(?<=[.!?])\s+(?=[A-Z0-9"“])/)
     .map(clean)
     .filter((s) => wordCount(s) >= 3 && wordCount(s) <= 45);
 }
@@ -77,7 +77,7 @@ const PRICE_RE =
 
 export function findPriceTiers(text: string): PriceTier[] {
   const tiers: PriceTier[] = [];
-  for (const line of text.split(/\n/)) {
+  for (const line of text.split(/\r?\n/)) {
     for (const m of line.matchAll(PRICE_RE)) {
       const price = clean(m[2] ?? "");
       if (!price) continue;

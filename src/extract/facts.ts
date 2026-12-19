@@ -310,7 +310,7 @@ function fromText(b: FactBuilder, text: string, id: string, isMetadata: boolean)
 export function markdownSections(text: string): Section[] {
   const out: Section[] = [];
   let cur: Section | undefined;
-  for (const line of text.split(/\n/)) {
+  for (const line of text.split(/\r?\n/)) {
     const h = line.match(/^(#{1,4})\s+(.+)$/) ?? line.match(/^()([A-Z][\w '’&/-]{2,40}):\s*$/);
     if (h) {
       cur = { heading: clean(h[2]!), level: h[1]?.length || 2, items: [], paragraphs: [] };

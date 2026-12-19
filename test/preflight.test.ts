@@ -178,3 +178,17 @@ describe("pdf documents", () => {
     expect(facts.priceTiers.map((t) => t.value.price)).toContain("$49");
   });
 });
+
+describe("line endings", () => {
+  it("parses a markdown doc with Windows CRLF line endings", async () => {
+    const { readFile, writeFile, mkdtemp } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const dir = await mkdtemp(join(tmpdir(), "avatar-gen-"));
+    const crlf = join(dir, "onepager-crlf.md");
+    await writeFile(crlf, (await readFile(fixture("onepager.md"), "utf8")).replace(/\r?\n/g, "\r\n"));
+    const { facts } = await prepareRun({ documents: [crlf] });
+    expect(facts.features.map((f) => f.value)).toContain("Query fingerprinting groups similar queries");
+    expect(facts.audience.map((a) => a.value)).toContain("Backend engineers at Series A–C startups");
+  });
+});
