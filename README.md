@@ -38,7 +38,8 @@ to add.
   like pricing, features, about or customer pages (`--pages N`). On a deep
   product page such as `/features/x` it stays under that path, apart from
   site-wide pricing/about pages. Pages that only render with JavaScript are
-  flagged; `--render` loads them in headless Chromium (Playwright).
+  flagged; `--render` loads them in headless Chromium (Playwright, a dev
+  dependency: run `npx playwright install chromium` once).
 - **`--meta`**: a JSON object. Keys are forgiving (`targetAudience`, `icp`,
   `pain_points`, `brand_colors`, `tone`… all map to the right field). See
   `test/fixtures/devtool-meta.json`.

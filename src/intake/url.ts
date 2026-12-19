@@ -188,16 +188,34 @@ async function renderWithPlaywright(url: string, timeoutMs: number, sameHostAs?:
   const browser = await pw.chromium.launch();
   try {
     const page = await browser.newPage({ userAgent: USER_AGENT });
-    const res = await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
+    let offSite: string | undefined;
+    if (sameHostAs) {
+      // Chromium follows HTTP redirects inside the network stack, past page.route.
+      // So fetch each main-frame navigation ourselves without following redirects,
+      // refuse an off-site Location before any request goes there, and hand the
+      // browser the 3xx to follow, which comes back through this handler.
+      await page.route("**/*", async (route: any) => {
+        const req = route.request();
+        if (!req.isNavigationRequest() || req.frame() !== page.mainFrame()) return route.continue();
+        if (new URL(req.url()).host !== sameHostAs) return route.abort("blockedbyclient");
+        const resp = await route.fetch({ maxRedirects: 0 });
+        const location = resp.status() >= 300 && resp.status() < 400 ? resp.headers()["location"] : undefined;
+        if (location && new URL(location, req.url()).host !== sameHostAs) {
+          offSite = new URL(location, req.url()).href;
+          return route.abort("blockedbyclient");
+        }
+        return route.fulfill({ response: resp });
+      });
+    }
+    let res: any;
+    try {
+      res = await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
+    } catch (e) {
+      if (offSite) throw new Error(`${url} redirected off-site to ${offSite}; skipped`);
+      throw e;
+    }
     // goto() resolves on 404/500 too; treat those like the fetch path does.
     if (res && !res.ok()) throw new Error(`HTTP ${res.status()} for ${url}`);
-    if (sameHostAs && res) {
-      // The browser follows redirects itself, so reject the page if any hop left the site.
-      for (let req = res.request(); req; req = req.redirectedFrom()) {
-        const host = new URL(req.url() as string).host;
-        if (host !== sameHostAs) throw new Error(`${url} redirected through off-site ${req.url()}; skipped`);
-      }
-    }
     return { html: (await page.content()) as string, finalUrl: page.url() as string };
   } finally {
     await browser.close();
