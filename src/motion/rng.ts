@@ -23,3 +23,8 @@ export function rng(seed: number): () => number {
 export function between(r: () => number, min: number, max: number): number {
   return min + (max - min) * r();
 }
+
+/** Three decimals: enough for seconds and weights, and keeps programs small and stable. */
+export function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}

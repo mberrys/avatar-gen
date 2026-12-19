@@ -1,178 +1,171 @@
 import type { AvatarSpec } from "../persona/schema.js";
-import type { Channel, PartManifest } from "./types.js";
+import type { Hold, PartManifest } from "./types.js";
 
 /**
- * Tags each part provides. This table stands in for the per-part manifests the
- * Blender bake will write next to each .glb; the resolver only ever sees tags.
+ * What each part provides. These tables stand in for the per-part manifests the
+ * Blender bake will write next to each .glb; the resolver only ever sees manifests.
  *
- * Tags describe what a part affords (`handheld`, `dangle`, `eyewear`), not what it
- * is, so a behaviour written for one part is shared by every part with the tag.
+ * Tags describe what a part affords (`handheld`, `hair-dangle`, `eyewear`), not what it
+ * is, so a behaviour written for one part is shared by every part with the tag. Some
+ * tags are descriptive only for now (`formal`, `volume`); clips can start using them
+ * without touching this file.
  */
-const HAIR: Record<AvatarSpec["hair"]["style"], string[]> = {
-  bald: ["bald"],
-  buzz: ["short-hair"],
-  short: ["short-hair"],
-  curly: ["short-hair", "bouncy"],
-  bob: ["medium-hair", "hair-dangle"],
-  long: ["long-hair", "hair-dangle"],
-  bun: ["bun", "bouncy"],
-  ponytail: ["long-hair", "hair-dangle", "ponytail"],
-  mohawk: ["short-hair", "bouncy"],
-  beanie: ["headwear"],
-  coily: ["textured", "volume"],
-  locs: ["textured", "long-hair", "hair-dangle", "locs"],
-  "box-braids": ["textured", "long-hair", "hair-dangle", "braids"],
-  cornrows: ["textured", "short-hair"],
-  twists: ["textured", "hair-dangle"],
-  puffs: ["textured", "puffs", "bouncy"],
-  "high-top-fade": ["textured", "short-hair", "volume"],
+type Entry = Omit<PartManifest, "part">;
+const tags = (...t: string[]): Entry => ({ tags: t });
+
+/** A rest hold: the part can stay put for a moment while an event borrows the channel. */
+const rest = (...channels: Hold["channel"][]): Hold[] => channels.map((channel) => ({ channel, rest: true }));
+const fixed = (...channels: Hold["channel"][]): Hold[] => channels.map((channel) => ({ channel, rest: false }));
+
+const HAIR: Record<AvatarSpec["hair"]["style"], Entry> = {
+  bald: tags("bald"),
+  buzz: tags("short-hair"),
+  short: tags("short-hair"),
+  curly: tags("short-hair", "bouncy"),
+  bob: tags("medium-hair", "hair-dangle"),
+  long: tags("long-hair", "hair-dangle"),
+  bun: tags("bun", "bouncy"),
+  ponytail: tags("long-hair", "hair-dangle", "ponytail"),
+  mohawk: tags("short-hair", "bouncy"),
+  beanie: { tags: ["headwear"], covers: ["crown"] },
+  coily: tags("textured", "volume"),
+  locs: tags("textured", "long-hair", "hair-dangle", "locs"),
+  "box-braids": tags("textured", "long-hair", "hair-dangle", "braids"),
+  cornrows: tags("textured", "short-hair"),
+  twists: tags("textured", "hair-dangle"),
+  puffs: tags("textured", "puffs", "bouncy"),
+  "high-top-fade": tags("textured", "short-hair", "volume"),
 };
 
-/** Hijab, turban and headwrap cover the hair: hair-touch clips and hair springs are off. A kippah does not. */
-const HEAD_COVERINGS: Record<AvatarSpec["headCovering"], string[]> = {
-  none: [],
-  hijab: ["head-covering", "covers-hair"],
-  turban: ["head-covering", "covers-hair"],
-  headwrap: ["head-covering", "covers-hair"],
-  kippah: ["kippah"],
-};
-const FACIAL_HAIR: Record<AvatarSpec["facialHair"], string[]> = {
-  none: [],
-  stubble: ["stubble"],
-  beard: ["beard"],
-  moustache: ["moustache"],
-};
-const ASSISTIVE: Record<AvatarSpec["assistive"][number], string[]> = {
-  cane: ["cane"],
-  "hearing-aids": ["hearing-aid"],
-  "prosthetic-arm": ["prosthetic-arm"],
+/** Hijab, turban and headwrap hide the hair (its tags drop out) and cover the crown; a kippah covers only the crown. */
+const HEAD_COVERINGS: Record<AvatarSpec["headCovering"], Entry & { hidesHair?: true }> = {
+  none: tags(),
+  hijab: { tags: ["head-covering"], covers: ["crown"], hidesHair: true },
+  turban: { tags: ["head-covering"], covers: ["crown"], hidesHair: true },
+  headwrap: { tags: ["head-covering"], covers: ["crown"], hidesHair: true },
+  kippah: { tags: ["kippah"], covers: ["crown"] },
 };
 
-const EYES: Record<AvatarSpec["eyes"], string[]> = {
-  dots: ["plain-eyes"],
-  round: ["plain-eyes"],
-  sleepy: ["sleepy"],
-  sparkle: ["sparkle"],
-  glasses: ["eyewear"],
+const FACIAL_HAIR: Record<AvatarSpec["facialHair"], Entry> = {
+  none: tags(),
+  stubble: tags("stubble"),
+  beard: tags("beard"),
+  moustache: tags("moustache"),
 };
 
-const TOPS: Record<AvatarSpec["outfit"]["top"], string[]> = {
-  tee: ["short-sleeves"],
-  hoodie: ["hood", "pockets", "sleeves"],
-  sweater: ["sleeves", "soft-collar"],
-  shirt: ["collar", "sleeves"],
-  blazer: ["collar", "lapels", "sleeves", "formal"],
-  apron: ["apron", "pockets"],
-  "lab-coat": ["collar", "pockets", "coat", "sleeves"],
-  jacket: ["collar", "zip", "pockets", "sleeves"],
-  overalls: ["straps", "pockets"],
+const EYES: Record<AvatarSpec["eyes"], Entry> = {
+  dots: tags("plain-eyes"),
+  round: tags("plain-eyes"),
+  sleepy: tags("sleepy"),
+  sparkle: tags("sparkle"),
+  glasses: tags("eyewear"),
 };
 
-const ACCESSORIES: Record<AvatarSpec["accessories"][number], string[]> = {
-  none: [],
-  headphones: ["audio", "ears-covered"],
-  scarf: ["scarf", "acc-dangle"],
-  backpack: ["bag", "straps"],
-  watch: ["wrist"],
-  lanyard: ["badge", "acc-dangle"],
-  earrings: ["earrings", "acc-dangle"],
-  cap: ["headwear", "brim"],
-  "tote-bag": ["bag", "shoulder-bag"],
+const TOPS: Record<AvatarSpec["outfit"]["top"], Entry> = {
+  tee: tags("short-sleeves"),
+  hoodie: tags("hood", "pockets", "sleeves"),
+  sweater: tags("sleeves", "soft-collar"),
+  shirt: tags("collar", "sleeves"),
+  blazer: tags("collar", "lapels", "sleeves", "formal"),
+  apron: tags("apron", "pockets"),
+  "lab-coat": tags("collar", "pockets", "coat", "sleeves"),
+  jacket: tags("collar", "zip", "pockets", "sleeves"),
+  overalls: tags("straps", "pockets"),
 };
 
-const PROPS: Record<AvatarSpec["prop"]["kind"], string[]> = {
-  none: [],
-  laptop: ["screen", "typing", "two-hand"],
-  phone: ["handheld", "screen", "scroll"],
-  tablet: ["handheld", "screen", "scroll"],
-  "coffee-mug": ["handheld", "drink"],
-  notebook: ["handheld", "read", "write"],
-  "chart-board": ["handheld", "present"],
-  toolbox: ["handheld", "heavy", "tool"],
-  paintbrush: ["handheld", "tool", "artsy"],
-  "shopping-bag": ["handheld", "bag"],
-  dumbbell: ["handheld", "heavy", "fitness"],
-  plant: ["handheld", "nurture"],
-  camera: ["handheld", "camera"],
-  book: ["handheld", "read"],
-  headset: ["audio", "ears-covered", "mic"],
-  rocket: ["handheld", "toy"],
-  magnifier: ["handheld", "inspect"],
-  wrench: ["handheld", "tool"],
-  gamepad: ["handheld", "gaming", "two-hand"],
-};
-
-/** Props that can sit unattended on a lap or desk while a hand does something else. */
-const RESTS = new Set(["laptop", "notebook", "book", "toolbox", "plant", "shopping-bag"]);
-
-/**
- * Poses are static arm positions under everything else. A posed hand can be borrowed
- * by an event (it blends out of the pose and back), so these holds rest.
- */
-const POSE_HOLDS: Record<AvatarSpec["pose"], { channel: Channel; rest: boolean }[]> = {
-  wave: [{ channel: "hand_R", rest: true }],
-  "thumbs-up": [{ channel: "hand_R", rest: true }],
-  "hands-on-hips": [
-    { channel: "hand_L", rest: true },
-    { channel: "hand_R", rest: true },
-  ],
-  thinking: [{ channel: "hand_R", rest: true }],
+/** Poses are static arm positions under everything else; an event can borrow a posed hand. */
+const POSES: Record<AvatarSpec["pose"], Hold[]> = {
+  wave: rest("hand_R"),
+  "thumbs-up": rest("hand_R"),
+  "hands-on-hips": rest("hand_L", "hand_R"),
+  thinking: rest("hand_R"),
   "holding-prop": [],
   jump: [],
 };
 
+/** Seated: legs and feet stay on the chair, so no hop, step or kick can play. */
+const MOBILITY: Record<AvatarSpec["mobility"], Entry> = {
+  standing: tags(),
+  wheelchair: { tags: ["seated", "wheelchair"], holds: fixed("legs", "foot_L", "foot_R") },
+};
+
+const ASSISTIVE: Record<AvatarSpec["assistive"][number], Entry> = {
+  cane: { tags: ["cane"], holds: rest("hand_L") }, // leans on the body for a moment
+  "hearing-aids": tags("hearing-aid"),
+  "prosthetic-arm": tags("prosthetic-arm"),
+};
+
+const ACCESSORIES: Record<AvatarSpec["accessories"][number], Entry> = {
+  none: tags(),
+  headphones: tags("audio", "ears-covered"),
+  scarf: tags("scarf", "acc-dangle"),
+  backpack: tags("bag", "straps"),
+  watch: tags("wrist"),
+  lanyard: tags("badge", "acc-dangle"),
+  earrings: tags("earrings", "acc-dangle"),
+  cap: { tags: ["headwear", "brim"], covers: ["crown"] },
+  "tote-bag": tags("bag", "shoulder-bag"),
+};
+
+/**
+ * Props. A prop with `heldInPose` is in hand only in that pose; otherwise it sits
+ * nearby and provides its `idle` entry instead (a laptop is typed on only when held).
+ */
+interface PropEntry {
+  held: Entry;
+  heldInPose?: AvatarSpec["pose"];
+  idle?: Entry;
+}
+/** A one-handed prop in the right hand; `restable` props can be set down for a moment. */
+const inHand = (restable: boolean, ...t: string[]): PropEntry => ({
+  held: { tags: ["handheld", ...t], holds: restable ? rest("hand_R") : fixed("hand_R") },
+});
+const PROPS: Record<AvatarSpec["prop"]["kind"], PropEntry> = {
+  none: { held: tags() },
+  laptop: {
+    held: { tags: ["screen", "typing", "two-hand"], holds: rest("hand_L", "hand_R") },
+    heldInPose: "holding-prop",
+    idle: tags("screen", "desk"),
+  },
+  phone: inHand(false, "screen", "scroll"),
+  tablet: inHand(false, "screen", "scroll"),
+  "coffee-mug": inHand(false, "drink"),
+  notebook: inHand(true, "read", "write"),
+  "chart-board": inHand(false, "present"),
+  toolbox: inHand(true, "heavy", "tool"),
+  paintbrush: inHand(false, "tool", "artsy"),
+  "shopping-bag": inHand(true, "bag"),
+  dumbbell: inHand(false, "heavy", "fitness"),
+  plant: inHand(true, "nurture"),
+  camera: inHand(false, "camera"),
+  book: inHand(true, "read"),
+  headset: { held: tags("audio", "ears-covered", "mic") }, // worn, not held
+  rocket: inHand(false, "toy"),
+  magnifier: inHand(false, "inspect"),
+  wrench: inHand(false, "tool"),
+  gamepad: { held: { tags: ["handheld", "gaming", "two-hand"], holds: fixed("hand_L", "hand_R") } },
+};
+
 export function partsFor(spec: AvatarSpec): PartManifest[] {
-  const parts: PartManifest[] = [
+  const covering = HEAD_COVERINGS[spec.headCovering];
+  const prop = PROPS[spec.prop.kind];
+  const propEntry = prop.heldInPose && spec.pose !== prop.heldInPose ? prop.idle! : prop.held;
+  return [
     { part: `body/${spec.bodyShape}`, tags: [`body:${spec.bodyShape}`] },
     { part: `head/${spec.headShape}`, tags: [`head:${spec.headShape}`] },
-    // A hair-covering wrap hides the hair, so the hair's own tags (and its clips) drop out.
-    { part: `hair/${spec.hair.style}`, tags: HEAD_COVERINGS[spec.headCovering].includes("covers-hair") ? [] : HAIR[spec.hair.style] },
-    { part: `covering/${spec.headCovering}`, tags: HEAD_COVERINGS[spec.headCovering] },
-    { part: `facial-hair/${spec.facialHair}`, tags: FACIAL_HAIR[spec.facialHair] },
-    { part: `eyes/${spec.eyes}`, tags: EYES[spec.eyes] },
-    { part: `top/${spec.outfit.top}`, tags: TOPS[spec.outfit.top] },
+    { part: `hair/${spec.hair.style}`, ...(covering.hidesHair ? tags() : HAIR[spec.hair.style]) },
+    { part: `covering/${spec.headCovering}`, tags: covering.tags, ...(covering.covers ? { covers: covering.covers } : {}) },
+    { part: `facial-hair/${spec.facialHair}`, ...FACIAL_HAIR[spec.facialHair] },
+    { part: `eyes/${spec.eyes}`, ...EYES[spec.eyes] },
+    { part: `top/${spec.outfit.top}`, ...TOPS[spec.outfit.top] },
     // Persona traits are parts too: expression and pose select behaviours the same way.
     { part: `expression/${spec.expression}`, tags: [`mood:${spec.expression}`] },
-    { part: `pose/${spec.pose}`, tags: [`pose:${spec.pose}`], holds: POSE_HOLDS[spec.pose] },
+    { part: `pose/${spec.pose}`, tags: [`pose:${spec.pose}`], holds: POSES[spec.pose] },
+    { part: `mobility/${spec.mobility}`, ...MOBILITY[spec.mobility] },
+    ...[...new Set(spec.assistive)].map((a) => ({ part: `assistive/${a}`, ...ASSISTIVE[a] })),
+    ...[...new Set(spec.accessories)].map((a) => ({ part: `accessory/${a}`, ...ACCESSORIES[a] })),
+    { part: `prop/${spec.prop.kind}`, ...propEntry },
   ];
-  if (spec.mobility === "wheelchair") {
-    // Seated: the feet rest on the footplate, so no clip may move them.
-    parts.push({
-      part: "mobility/wheelchair",
-      tags: ["seated", "wheelchair"],
-      holds: [
-        { channel: "foot_L", rest: false },
-        { channel: "foot_R", rest: false },
-      ],
-    });
-  }
-  for (const a of new Set(spec.assistive)) {
-    // A cane can lean on the body for a moment, so its hand can be borrowed.
-    parts.push({ part: `assistive/${a}`, tags: ASSISTIVE[a], ...(a === "cane" ? { holds: [{ channel: "hand_L" as Channel, rest: true }] } : {}) });
-  }
-  for (const acc of new Set(spec.accessories)) {
-    if (acc !== "none") parts.push({ part: `accessory/${acc}`, tags: ACCESSORIES[acc] });
-  }
-  const kind = spec.prop.kind;
-  if (kind !== "none") {
-    // A laptop is only typed on in the holding pose; otherwise it sits nearby as a screen.
-    const tags = kind === "laptop" && spec.pose !== "holding-prop" ? ["screen", "desk"] : PROPS[kind];
-    const rest = RESTS.has(kind);
-    let holds: { channel: Channel; rest: boolean }[] = [];
-    if (tags.includes("two-hand")) {
-      // A laptop is held only in the holding-prop pose; otherwise it sits in front, untouched.
-      if (kind !== "laptop" || spec.pose === "holding-prop") {
-        holds = [
-          { channel: "hand_L", rest: kind === "laptop" },
-          { channel: "hand_R", rest: kind === "laptop" },
-        ];
-      }
-    } else if (tags.includes("handheld")) {
-      holds = [{ channel: "hand_R", rest }];
-    }
-    parts.push({ part: `prop/${kind}`, tags, holds });
-  }
-  return parts;
 }
 
 export function tagsOf(parts: readonly PartManifest[]): string[] {

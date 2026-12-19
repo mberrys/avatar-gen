@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import * as S from "../src/persona/schema.js";
 import { Persona, type AvatarSpec } from "../src/persona/schema.js";
 import { rng } from "../src/motion/rng.js";
@@ -13,6 +13,9 @@ import {
   sanitizeBias,
   resolveWithSelector,
   type ClipSelector,
+  type IdleProgram,
+  type ScheduledEvent,
+  IdleScheduler,
   scheduleIdle,
 } from "../src/motion/index.js";
 import { fixture } from "./helpers.js";
@@ -56,6 +59,7 @@ function randomSpecs(n: number, seed = 7): AvatarSpec[] {
   });
 }
 const POPULATION = randomSpecs(300);
+const BY_ID = new Map(LIBRARY.map((b) => [b.id, b]));
 const median = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]!;
 const pct = (a: number[], p: number) => [...a].sort((x, y) => x - y)[Math.floor(a.length * p)]!;
 
@@ -67,11 +71,8 @@ describe("behaviour library", () => {
     expect(new Set(LIBRARY.map((b) => b.id)).size).toBe(LIBRARY.length);
   });
 
-  it("names a clip for every non-procedural behaviour and a duration for every event", () => {
-    for (const b of LIBRARY) {
-      if (b.kind !== "procedural") expect(b.clip, b.id).toBeTruthy();
-      if (b.kind === "event") expect(b.durationSec, b.id).toBeGreaterThan(0);
-    }
+  it("gives every event a duration", () => {
+    for (const b of LIBRARY) if (b.kind === "event") expect(b.durationSec, b.id).toBeGreaterThan(0);
   });
 
   it("only supersedes behaviours that exist", () => {
@@ -84,11 +85,12 @@ describe("behaviour library", () => {
   });
 
   it("can reach every behaviour from some avatar", () => {
-    const tagsProvided = new Set(randomSpecs(4000, 11).flatMap((s) => partsFor(s).flatMap((p) => p.tags)));
-    const reached = new Set(randomSpecs(4000, 11).flatMap((s) => eligibleBehaviours(s).map((b) => b.id)));
+    const specs = randomSpecs(4000, 11);
+    const tagsProvided = new Set(specs.flatMap((s) => partsFor(s).flatMap((p) => p.tags)));
+    const reached = new Set(specs.flatMap((s) => eligibleBehaviours(s).map((b) => b.id)));
     const unreachable = LIBRARY.filter((b) => !reached.has(b.id)).map((b) => b.id);
     expect(unreachable).toEqual([]);
-    // Every required tag must come from some part ("seated" is only ever excluded, for a future wheelchair pose).
+    // Every required tag must come from some part.
     const orphan = LIBRARY.flatMap((b) => b.requires).filter((t) => !tagsProvided.has(t));
     expect(orphan).toEqual([]);
   });
@@ -143,6 +145,14 @@ describe("resolveIdleProgram", () => {
     expect(ids).not.toContain("small_hop");
   });
 
+  it("never reaches for an anchor a part covers (no patting hair under a cap or kippah)", () => {
+    for (const over of [{ accessories: ["cap"] }, { headCovering: "kippah" }] as Partial<AvatarSpec>[]) {
+      const ids = resolveIdleProgram(spec({ hair: { style: "short", color: "#000000" }, ...over })).events.map((e) => e.id);
+      expect(ids).not.toContain("pat_hair");
+      expect(ids).not.toContain("scratch_head");
+    }
+  });
+
   it("gives textured hair and facial hair their own care clips", () => {
     expect(resolveIdleProgram(spec({ hair: { style: "locs", color: "#000000" } })).events.map((e) => e.id)).toContain("twirl_loc");
     expect(resolveIdleProgram(spec({ facialHair: "beard" })).events.map((e) => e.id)).toContain("stroke_beard");
@@ -179,7 +189,7 @@ describe("resolveIdleProgram", () => {
     const p = resolveIdleProgram(MUG);
     for (const e of p.events) {
       if (!e.channels.includes("hand_R")) continue;
-      const b = LIBRARY.find((x) => x.id === e.id)!;
+      const b = BY_ID.get(e.id)!;
       expect(b.requires.some((t) => ["handheld", "drink"].includes(t)), e.id).toBe(true);
     }
     expect(p.events.map((e) => e.id)).toContain("sip");
@@ -244,9 +254,19 @@ describe("resolveWithSelector", () => {
 
 describe("scheduleIdle", () => {
   const program = resolveIdleProgram(DEV, { personaId: "dev" });
-  const schedules = POPULATION.map((sp, i) => {
-    const p = resolveIdleProgram(sp, { personaId: `p${i}` });
-    return { p, events: scheduleIdle(p, 600) };
+  let schedules: { p: IdleProgram; events: ScheduledEvent[]; stats: ReturnType<typeof repeatStats> }[] = [];
+  beforeAll(() => {
+    schedules = POPULATION.map((sp, i) => {
+      const p = resolveIdleProgram(sp, { personaId: `p${i}` });
+      const events = scheduleIdle(p, 600);
+      return { p, events, stats: repeatStats(events) };
+    });
+  });
+
+  it("plans incrementally: windows of next() add up to the one-shot schedule", () => {
+    const s = new IdleScheduler(program);
+    const windows = [30, 60, 90, 300, 600].flatMap((t) => s.next(t));
+    expect(windows).toEqual(scheduleIdle(program, 600));
   });
 
   it("is reproducible, and a different salt (a new page load) changes the order", () => {
@@ -257,12 +277,13 @@ describe("scheduleIdle", () => {
   });
 
   it("never repeats back to back and never breaks a cooldown, across 300 random avatars", () => {
-    for (const { p, events } of schedules) {
-      expect(repeatStats(events).backToBack).toBe(0);
+    for (const { p, events, stats } of schedules) {
+      expect(stats.backToBack).toBe(0);
+      const cooldown = new Map(p.events.map((e) => [e.id, e.cooldownSec]));
       const last = new Map<string, number>();
       for (const e of events) {
         const prev = last.get(e.id);
-        const cd = p.events.find((x) => x.id === e.id)!.cooldownSec;
+        const cd = cooldown.get(e.id)!;
         if (prev !== undefined) expect(e.startSec - prev, e.id).toBeGreaterThanOrEqual(cd - 1e-6);
         last.set(e.id, e.startSec);
       }
@@ -286,7 +307,7 @@ describe("scheduleIdle", () => {
     POPULATION.forEach((sp, i) => {
       const parts = partsFor(sp);
       for (const e of schedules[i]!.events) {
-        const b = LIBRARY.find((x) => x.id === e.id)!;
+        const b = BY_ID.get(e.id)!;
         for (const part of parts)
           for (const h of part.holds ?? []) {
             if (h.rest || !e.channels.includes(h.channel)) continue;
@@ -306,8 +327,8 @@ describe("scheduleIdle", () => {
 
   it("meets the repeat budget: pool of 50+, first repeat after 3+ minutes (medians over 300 avatars)", () => {
     const pools = schedules.map((s) => s.p.events.length);
-    const first = schedules.map((s) => repeatStats(s.events).firstRepeatSec);
-    const share = schedules.map((s) => repeatStats(s.events).repeatShareFirst5Min);
+    const first = schedules.map((s) => s.stats.firstRepeatSec);
+    const share = schedules.map((s) => s.stats.repeatShareFirst5Min);
     expect(median(pools)).toBeGreaterThanOrEqual(50);
     expect(pct(pools, 0.05)).toBeGreaterThanOrEqual(40);
     expect(median(first)).toBeGreaterThanOrEqual(180);

@@ -6,11 +6,13 @@
  * shared by every part that carries a matching tag.
  */
 
-/** Body channels a behaviour can move. Mirrors the rig contract's canonical nodes. */
-export const CHANNELS = [
-  "root", "torso", "head", "eyes", "brows", "mouth", "hand_L", "hand_R", "foot_L", "foot_R",
-] as const;
-export type Channel = (typeof CHANNELS)[number];
+/**
+ * Body channels a behaviour can move. Mirrors the rig contract's canonical nodes, plus
+ * `legs`: weight on the legs (hops, bounces, kicks), which a seated avatar holds.
+ */
+export type Channel =
+  | "root" | "torso" | "head" | "eyes" | "brows" | "mouth"
+  | "hand_L" | "hand_R" | "foot_L" | "foot_R" | "legs";
 
 /**
  * - loop: an ambient layer that plays continuously (breathing, a head bob to music)
@@ -26,10 +28,9 @@ export interface Range {
   readonly max: number;
 }
 
+/** Clip names are behaviour ids: every non-procedural behaviour plays the clip of the same name. */
 export interface Behaviour {
   readonly id: string;
-  /** Clip name in the baked library. Procedural behaviours have none. */
-  readonly clip?: string;
   readonly kind: BehaviourKind;
   readonly layer: Layer;
   /** Every tag must be present. Two or more tags make it more specific (combos). */
@@ -37,11 +38,12 @@ export interface Behaviour {
   /** Any of these tags blocks the behaviour. */
   readonly excludes?: readonly string[];
   readonly channels: readonly Channel[];
-  /** Authored length in seconds at speed 1 (events only). */
+  /** Authored length in seconds at speed 1 (events only; resolve.ts defaults it). */
   readonly durationSec?: number;
   /** 1 calm .. 3 lively. Matched against the persona's energy. */
   readonly energy: 1 | 2 | 3;
   readonly weight: number;
+  /** Minimum seconds between two plays (events only; resolve.ts defaults it). */
   readonly cooldownSec?: number;
   /** Behaviours this one replaces when both are eligible (a combo shadows its parts). */
   readonly supersedes?: readonly string[];
@@ -53,17 +55,23 @@ export interface Behaviour {
   readonly beats?: number;
 }
 
+/** A channel a part occupies. `rest` means the part can sit unattended for a moment (laptop on a lap). */
+export interface Hold {
+  readonly channel: Channel;
+  readonly rest: boolean;
+}
+
 /** What a part contributes to resolution. Derived from the AvatarSpec today; a baked manifest later. */
 export interface PartManifest {
   readonly part: string;
   readonly tags: readonly string[];
-  /** Channels this part occupies. `rest` means the part can sit unattended for a moment (laptop on a lap). */
-  readonly holds?: readonly { channel: Channel; rest: boolean }[];
+  readonly holds?: readonly Hold[];
+  /** IK anchors this part sits over (a cap covers `crown`): no clip may reach for them. */
+  readonly covers?: readonly string[];
 }
 
 export interface PlannedLoop {
   readonly id: string;
-  readonly clip?: string;
   readonly layer: Layer;
   readonly channels: readonly Channel[];
   readonly weight: number;
@@ -75,7 +83,6 @@ export interface PlannedLoop {
 
 export interface PlannedEvent {
   readonly id: string;
-  readonly clip?: string;
   readonly channels: readonly Channel[];
   readonly durationSec: number;
   readonly score: number;
@@ -109,7 +116,6 @@ export interface IdleProgram {
 
 export interface ScheduledEvent {
   readonly id: string;
-  readonly clip?: string;
   readonly startSec: number;
   readonly durationSec: number;
   /** The channels this play actually moves (already swapped when mirrored). */

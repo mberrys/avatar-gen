@@ -1,7 +1,7 @@
 import type { Behaviour, Channel } from "./types.js";
 
 /**
- * The behaviour library: about 100 clips, grouped by the family that shares them.
+ * The behaviour library (177 behaviours), grouped by the family that shares them.
  *
  * Clip names are the ones the Blender bake must export. Until those exist this is
  * the authoring checklist and the input to the resolver tests.
@@ -14,15 +14,14 @@ const H2: Channel[] = ["hand_L", "hand_R"];
 
 function ev(id: string, requires: string[], channels: Channel[], durationSec: number, energy: E, o: Opts = {}): Behaviour {
   return {
-    id, clip: id, kind: "event", layer: "override", requires, channels, durationSec, energy,
-    weight: 1, cooldownSec: 20, ...o,
+    id, kind: "event", layer: "override", requires, channels, durationSec, energy, weight: 1, ...o,
   };
 }
 function add(id: string, requires: string[], channels: Channel[], energy: E, o: Opts = {}): Behaviour {
-  return { id, clip: id, kind: "loop", layer: "additive", requires, channels, energy, weight: 1, ...o };
+  return { id, kind: "loop", layer: "additive", requires, channels, energy, weight: 1, ...o };
 }
 function base(id: string, energy: E, beats: number): Behaviour {
-  return { id, clip: id, kind: "loop", layer: "base", requires: [], channels: ["torso"], energy, weight: 1, beats };
+  return { id, kind: "loop", layer: "base", requires: [], channels: ["torso"], energy, weight: 1, beats };
 }
 function proc(id: string, requires: string[], channels: Channel[], o: Opts = {}): Behaviour {
   return { id, kind: "procedural", layer: "additive", requires, channels, energy: 2, weight: 1, ...o };
@@ -32,7 +31,7 @@ export const FAMILIES = {
   universal: [
     base("breathe_slow", 1, 6), base("breathe_soft", 2, 5), base("breathe_bouncy", 3, 4),
     add("sway_idle", [], ["root"], 1), add("head_drift", [], ["head"], 2, { beats: 12 }),
-    ev("weight_shift", [], ["root", "foot_L", "foot_R"], 2.4, 1, { mirrorable: true, weight: 1.4, cooldownSec: 8 }),
+    ev("weight_shift", [], ["root", "foot_L", "foot_R", "legs"], 2.4, 1, { mirrorable: true, weight: 1.4, cooldownSec: 8 }),
     ev("look_around", [], ["head", "eyes"], 3.0, 2, { mirrorable: true, weight: 1.3, cooldownSec: 10 }),
     ev("look_up_think", [], ["head", "eyes", "brows"], 2.6, 1),
     ev("glance_camera", [], ["head", "eyes", "mouth"], 1.8, 2, { weight: 1.2, cooldownSec: 15 }),
@@ -41,9 +40,9 @@ export const FAMILIES = {
     ev("yawn", [], ["head", "mouth", "hand_L"], 3.2, 1, { cooldownSec: 120 }),
     ev("sigh", [], ["torso", "head"], 2.2, 1, { cooldownSec: 40 }),
     ev("shrug", [], ["torso", ...H2, "brows"], 1.6, 2, { cooldownSec: 45 }),
-    ev("small_hop", [], ["root", "torso"], 1.2, 3, { cooldownSec: 45, excludes: ["seated"] }),
+    ev("small_hop", [], ["root", "torso", "legs"], 1.2, 3, { cooldownSec: 45 }),
     ev("toe_tap", [], ["foot_R"], 2.0, 2, { mirrorable: true, cooldownSec: 15 }),
-    ev("heel_rock", [], ["root", "foot_L", "foot_R"], 2.4, 2),
+    ev("heel_rock", [], ["root", "foot_L", "foot_R", "legs"], 2.4, 2),
     ev("neck_roll", [], ["head"], 2.8, 1, { cooldownSec: 60 }),
     ev("shoulder_roll", [], ["torso"], 2.0, 2, { cooldownSec: 40 }),
     ev("lean_back", [], ["torso", "head"], 2.6, 1),
@@ -56,7 +55,7 @@ export const FAMILIES = {
     ev("settle_wiggle", [], ["root", "torso"], 1.6, 3),
     ev("cheek_puff", [], ["mouth"], 1.4, 2, { cooldownSec: 60 }),
     ev("brow_raise", [], ["brows"], 1.0, 2, { cooldownSec: 12 }),
-    ev("tiny_bounce", [], ["root"], 1.2, 3, { cooldownSec: 20, excludes: ["seated"] }),
+    ev("tiny_bounce", [], ["root", "legs"], 1.2, 3, { cooldownSec: 20 }),
     ev("peek_side", [], ["head", "torso"], 2.0, 2, { mirrorable: true }),
     ev("rub_hands", [], H2, 1.8, 2),
     ev("soft_clap", [], [...H2, "mouth"], 1.6, 3),
@@ -69,12 +68,12 @@ export const FAMILIES = {
     ev("squint_far", [], ["eyes", "brows", "head"], 2.0, 2),
     ev("giggle", [], ["torso", "head", "mouth"], 1.6, 3),
     ev("side_bob", [], ["root", "head"], 2.4, 2),
-    ev("march_in_place", [], ["root", "foot_L", "foot_R"], 2.4, 3, { excludes: ["seated"] }),
+    ev("march_in_place", [], ["root", "foot_L", "foot_R", "legs"], 2.4, 3),
     ev("fold_arms", [], [...H2, "torso"], 3.2, 1),
     ev("rub_neck", [], ["hand_L", "head"], 2.0, 1, { mirrorable: true, ik: { hand_L: "neck_L" } }),
     ev("stretch_one_arm", [], ["hand_L", "torso"], 2.6, 2, { mirrorable: true, cooldownSec: 60 }),
     ev("one_hand_shrug", [], ["hand_L", "torso", "brows"], 1.4, 2, { mirrorable: true }),
-    ev("step_shuffle", [], ["root", "foot_L", "foot_R"], 2.0, 2, { excludes: ["seated"] }),
+    ev("step_shuffle", [], ["root", "foot_L", "foot_R", "legs"], 2.0, 2),
     ev("look_over_shoulder", [], ["head", "torso", "eyes"], 2.2, 2, { mirrorable: true }),
     ev("tap_fingers", [], ["hand_L"], 2.0, 2, { mirrorable: true }),
     ev("peer_at_camera", [], ["torso", "head", "eyes"], 2.0, 2),
@@ -91,7 +90,7 @@ export const FAMILIES = {
     ev("head_tilt_peek", ["mood:curious"], ["head", "eyes", "brows"], 2.0, 2, { weight: 1.3, mirrorable: true }),
     ev("lean_peek", ["mood:curious"], ["torso", "head"], 2.4, 2, { mirrorable: true }),
     ev("brow_wiggle", ["mood:curious"], ["brows", "mouth"], 1.4, 2),
-    ev("happy_bounce", ["mood:smile"], ["root", "torso"], 1.6, 2, { weight: 1.3 }),
+    ev("happy_bounce", ["mood:smile"], ["root", "torso", "legs"], 1.6, 2, { weight: 1.3 }),
     ev("beam_at_camera", ["mood:smile"], ["head", "eyes", "mouth"], 2.0, 2, { weight: 1.3 }),
     ev("shoulder_wiggle", ["mood:smile"], ["torso"], 1.6, 2),
     ev("big_laugh", ["mood:grin"], ["torso", "head", "mouth"], 2.2, 3, { weight: 1.3 }),
@@ -102,7 +101,7 @@ export const FAMILIES = {
     ev("ready_stance", ["mood:determined"], ["root", "torso"], 2.0, 3),
     ev("gasp", ["mood:surprised"], ["mouth", "brows", "torso"], 1.4, 3, { weight: 1.3 }),
     ev("blink_double_take", ["mood:surprised"], ["eyes", "head", "brows"], 1.6, 3, { weight: 1.3 }),
-    ev("hop_back", ["mood:surprised"], ["root", "torso"], 1.4, 3, { excludes: ["seated"] }),
+    ev("hop_back", ["mood:surprised"], ["root", "torso", "legs"], 1.4, 3),
   ],
   pose: [
     ev("wave_settle", ["pose:wave"], ["hand_R", "head"], 2.4, 3, { mirrorable: true, weight: 1.6 }),
@@ -112,7 +111,7 @@ export const FAMILIES = {
     ev("hips_nod", ["pose:hands-on-hips"], ["head", "torso"], 1.6, 2),
     ev("chin_rub", ["pose:thinking"], ["hand_R", "head", "brows"], 3.0, 1, { weight: 1.6 }),
     ev("think_tap_temple", ["pose:thinking"], ["hand_R", "head"], 2.0, 2),
-    ev("jump_land_wobble", ["pose:jump"], ["root", "torso"], 1.4, 3, { weight: 1.6, excludes: ["seated"] }),
+    ev("jump_land_wobble", ["pose:jump"], ["root", "torso", "legs"], 1.4, 3, { weight: 1.6 }),
     ev("wave_tiny", ["pose:wave"], ["hand_R"], 1.4, 2, { mirrorable: true }),
     ev("thumbs_both", ["pose:thumbs-up"], H2, 1.6, 3),
     ev("thumb_wiggle", ["pose:thumbs-up"], ["hand_R", "head"], 1.4, 2),
@@ -120,17 +119,17 @@ export const FAMILIES = {
     ev("hips_foot_tap", ["pose:hands-on-hips"], ["foot_R", "head"], 2.0, 2, { mirrorable: true }),
     ev("think_hmm_tilt", ["pose:thinking"], ["head", "brows", "mouth"], 2.2, 1),
     ev("think_eureka", ["pose:thinking"], ["hand_R", "brows", "mouth"], 1.6, 3),
-    ev("jump_mini", ["pose:jump"], ["root"], 1.2, 3, { excludes: ["seated"] }),
-    ev("air_kick", ["pose:jump"], ["foot_R", "root"], 1.4, 3, { mirrorable: true }),
+    ev("jump_mini", ["pose:jump"], ["root", "legs"], 1.2, 3),
+    ev("air_kick", ["pose:jump"], ["foot_R", "root", "legs"], 1.4, 3, { mirrorable: true }),
     ev("show_prop_camera", ["pose:holding-prop", "handheld"], ["hand_R", "head", "mouth"], 2.2, 2),
   ],
   hair: [
-    ev("hair_tuck", ["hair-dangle"], ["hand_L", "head"], 2.0, 2, { excludes: ["head-covering", "headwear"], ik: { hand_L: "ear_L" }, mirrorable: true }),
-    ev("hair_flip", ["long-hair"], ["head", "torso"], 1.6, 3, { cooldownSec: 60, excludes: ["head-covering"] }),
-    ev("ponytail_tighten", ["ponytail"], H2, 2.8, 2, { cooldownSec: 120, excludes: ["head-covering"] }),
-    ev("scratch_head", [], ["hand_R", "head"], 2.2, 2, { excludes: ["kippah", "head-covering", "headwear"], ik: { hand_R: "crown" }, cooldownSec: 60 }),
-    ev("pat_hair", ["short-hair"], ["hand_R", "head"], 1.6, 2, { ik: { hand_R: "crown" }, excludes: ["head-covering"] }),
-    ev("bun_check", ["bun"], ["hand_L", "head"], 1.8, 2, { ik: { hand_L: "bun" }, excludes: ["head-covering"] }),
+    ev("hair_tuck", ["hair-dangle"], ["hand_L", "head"], 2.0, 2, { ik: { hand_L: "ear_L" }, mirrorable: true }),
+    ev("hair_flip", ["long-hair"], ["head", "torso"], 1.6, 3, { cooldownSec: 60 }),
+    ev("ponytail_tighten", ["ponytail"], H2, 2.8, 2, { cooldownSec: 120 }),
+    ev("scratch_head", [], ["hand_R", "head"], 2.2, 2, { ik: { hand_R: "crown" }, cooldownSec: 60 }),
+    ev("pat_hair", ["short-hair"], ["hand_R", "head"], 1.6, 2, { ik: { hand_R: "crown" } }),
+    ev("bun_check", ["bun"], ["hand_L", "head"], 1.8, 2, { ik: { hand_L: "bun" } }),
     ev("adjust_headwear", ["headwear"], ["hand_R", "head"], 1.8, 2, { ik: { hand_R: "brim" }, weight: 1.3 }),
     proc("hair_spring", ["hair-dangle"], ["head"]),
     ev("textured_pat", ["textured"], ["hand_R", "head"], 1.8, 1, { ik: { hand_R: "crown" }, mirrorable: true }),
@@ -221,7 +220,7 @@ export const FAMILIES = {
     ev("sing_along", ["audio", "mood:smile"], ["head", "mouth", "torso"], 3.0, 2, { weight: 1.5 }),
     ev("curious_inspect", ["handheld", "mood:curious"], ["hand_R", "head", "eyes", "brows"], 2.6, 2, { weight: 1.5, supersedes: ["look_at_held"] }),
     ev("deep_focus_screen", ["screen", "mood:focused"], ["head", "eyes", "brows", "torso"], 3.0, 1, { weight: 1.5, supersedes: ["glance_screen"] }),
-    ev("game_win_hop", ["gaming", "mood:grin"], ["root", ...H2, "mouth"], 2.0, 3, { weight: 1.8, cooldownSec: 60 }),
+    ev("game_win_hop", ["gaming", "mood:grin"], ["root", ...H2, "mouth", "legs"], 2.0, 3, { weight: 1.8, cooldownSec: 60 }),
   ],
 } satisfies Record<string, Behaviour[]>;
 

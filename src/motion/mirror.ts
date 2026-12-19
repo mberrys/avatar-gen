@@ -15,10 +15,7 @@ export function mirrorIk(ik: Partial<Record<Channel, string>>): Partial<Record<C
   return out;
 }
 
-/**
- * A mirrored play is a reflection across the body's mid-plane, not only a name swap:
- * every track is reflected, centre nodes included. For a glTF node track that means
- * position (x, y, z) -> (-x, y, z) and rotation quaternion (x, y, z, w) -> (x, -y, -z, w),
- * applied to the side-swapped track. The player builds this copy once per clip and caches it.
- */
-export const MIRROR_RULE = "swap _L/_R tracks; position x -> -x; quaternion y,z -> -y,-z (glTF axes)";
+// A mirrored play is a reflection across the body's mid-plane, not only a name swap: the
+// player reflects every track, centre nodes included. For a glTF node track that means
+// position (x, y, z) -> (-x, y, z) and rotation quaternion (x, y, z, w) -> (x, -y, -z, w),
+// applied to the side-swapped track, built once per clip and cached.

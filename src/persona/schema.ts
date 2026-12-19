@@ -58,19 +58,23 @@ export const ASSISTIVE = ["cane", "hearing-aids", "prosthetic-arm"] as const;
  * hex (an older persona, or a model's guess) snaps to the nearest, so skin can never
  * come out grey, green, pure black or a brand colour.
  */
+/** "#rrggbb" to [r, g, b]. */
+export const hexToRgb = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+
 const MST = ["#f6ede4", "#f3e7db", "#f7ead0", "#eadaba", "#d7bd96", "#a07e56", "#825c43", "#604134", "#3a312a", "#292420"];
-const mix = (a: string, b: string) =>
-  "#" + [1, 3, 5].map((i) => Math.round((parseInt(a.slice(i, i + 2), 16) + parseInt(b.slice(i, i + 2), 16)) / 2).toString(16).padStart(2, "0")).join("");
-export const SKIN_TONES: readonly string[] = MST.flatMap((t, i) => (i < MST.length - 1 ? [t, mix(t, MST[i + 1]!)] : [t]));
+const midpoint = (a: string, b: string) => {
+  const [x, y] = [hexToRgb(a), hexToRgb(b)];
+  return "#" + x.map((v, i) => Math.round((v + y[i]!) / 2).toString(16).padStart(2, "0")).join("");
+};
+export const SKIN_TONES: readonly string[] = MST.flatMap((t, i) => (i < MST.length - 1 ? [t, midpoint(t, MST[i + 1]!)] : [t]));
 
 export function nearestSkinTone(hex: string): string {
-  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-  const [r, g, b] = rgb(hex);
+  const [r, g, b] = hexToRgb(hex);
   let best = SKIN_TONES[0]!;
   let bestD = Infinity;
   for (const t of SKIN_TONES) {
-    const [r2, g2, b2] = rgb(t);
-    const d = 2 * (r! - r2!) ** 2 + 4 * (g! - g2!) ** 2 + 3 * (b! - b2!) ** 2;
+    const [r2, g2, b2] = hexToRgb(t);
+    const d = 2 * (r - r2) ** 2 + 4 * (g - g2) ** 2 + 3 * (b - b2) ** 2;
     if (d < bestD) [best, bestD] = [t, d];
   }
   return best;
@@ -92,7 +96,7 @@ export const AvatarSpec = z.object({
   headShape: z.enum(HEAD_SHAPES),
   /** One of SKIN_TONES; any other #rrggbb snaps to the nearest. */
   skinTone: z.preprocess(
-    (v) => (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? nearestSkinTone(v.toLowerCase()) : v),
+    (v) => (Hex.safeParse(v).success ? nearestSkinTone((v as string).toLowerCase()) : v),
     z.enum(SKIN_TONES as [string, ...string[]]),
   ),
   hair: z.object({ style: z.enum(HAIR_STYLES), color: Hex }),
