@@ -1,0 +1,268 @@
+{
+  "personaId": "tracewell-priya-raman",
+  "version": 2,
+  "parentVersion": 1,
+  "createdAt": "2026-12-19T02:33:27.185Z",
+  "kind": "revise",
+  "changeNote": "Kept Priya Raman and the firefighter character; moved her from startup backend engineer to staff engineer leading a platform team at a larger company (age range, occupation, life stage, setting). Archetype, tagline and summary now mention SSO, the $499/month Business tier and internal rollout. Goals and frustrations swapped the 'avoid a DBA hire' angle for security review, org-wide rollout and per-seat pricing pain, while keeping query debugging and Slack alert goals. Interests: added vendor security reviews and procurement, reframed the startup architecture interest as platform engineering, raised the observability comparison intensity to match the larger-company buying context. Beliefs and preferences now ground on the $499/month Business tier and SSO from the team's request, with freemium kept as a pilot path, and added SSO and per-seat pricing to drivers and deal-breakers. Avatar kept identical except a lanyard accessory and updated rationale to read as a bigger-company platform lead.",
+  "request": "The product now targets platform teams at larger companies with a $499/month Business tier and SSO; make the persona fit that buyer.",
+  "product": {
+    "name": "Tracewell",
+    "factsHash": "3bfae5111848b076"
+  },
+  "inputs": {
+    "urls": [],
+    "metadata": [
+      "test/fixtures/devtool-meta.json"
+    ],
+    "documents": [
+      "test/fixtures/onepager.md"
+    ]
+  },
+  "model": "deepseek-v4.1-flash",
+  "usage": {
+    "promptTokens": 4027,
+    "completionTokens": 5072,
+    "calls": 1,
+    "listCostUsd": 0.003647,
+    "billing": "go"
+  },
+  "persona": {
+    "name": "Priya Raman",
+    "archetype": "The Platform Team Firefighter",
+    "tagline": "Owns p95 across a dozen services — and needs SSO before the rollout.",
+    "summary": "A staff engineer who leads the platform team at a larger company and is the de facto database owner for every product squad. She debugs slow endpoints, reviews migrations, and wants a low-noise way to find the query behind a latency regression and get the fix into production. She now has to sell the tool internally, so SSO, a $499/month Business plan and a clean security review matter as much as the query fingerprint.",
+    "demographics": {
+      "ageRange": "33–42",
+      "occupation": "Staff engineer leading a platform team and owning database performance",
+      "lifeStage": "Mid-to-senior career at a company big enough to have a security review and a procurement process",
+      "setting": "Platform team at a larger company running Postgres across many services and product squads, with SSO and budget approval"
+    },
+    "goals": [
+      "Find the exact query behind a slow endpoint in minutes, not hours.",
+      "Cut p95 latency across many services without waiting on a central DBA team.",
+      "Get alerted in Slack when performance regresses, before product teams complain.",
+      "Review index changes and explain-plan diffs before deploying a migration.",
+      "Clear the security review with SSO so the whole platform org can use it.",
+      "Justify a $499/month Business plan on one page and keep the bill predictable."
+    ],
+    "frustrations": [
+      "Slow pages with no clue which query is to blame.",
+      "APM tools that are expensive and noisy at our scale.",
+      "Being the default DBA for every squad on top of platform work.",
+      "Tools that stall in security review because they have no SSO.",
+      "Alerts that arrive after users already feel the slowdown.",
+      "Per-seat pricing that punishes rolling the tool out org-wide."
+    ],
+    "interests": [
+      {
+        "topic": "Postgres query planning and indexing",
+        "why": "Index suggestions and explain-plan diffs match how she already debugs slow SQL across many services.",
+        "intensity": 5,
+        "evidence": [
+          "audience: Platform teams running Postgres",
+          "features: Index suggestions",
+          "features: Explain plan diff"
+        ]
+      },
+      {
+        "topic": "On-call and incident response",
+        "why": "She wants p95 regressions surfaced in Slack before product teams report them.",
+        "intensity": 4,
+        "evidence": [
+          "features: Slack alerts when p95 regresses",
+          "problems: Slow pages with no clue which query is to blame"
+        ]
+      },
+      {
+        "topic": "Platform engineering and internal developer tooling",
+        "why": "Her job is to give many product squads a shared, reliable way to run on the database.",
+        "intensity": 4,
+        "evidence": [
+          "audience: Platform teams on Postgres or MySQL",
+          "request: product now targets platform teams at larger companies"
+        ]
+      },
+      {
+        "topic": "Developer tooling and CLI workflows",
+        "why": "She likes tools that fit existing web, CLI, and Slack habits instead of adding a new console to learn.",
+        "intensity": 4,
+        "evidence": [
+          "platforms: Slack",
+          "platforms: Web",
+          "platforms: CLI",
+          "category: developer tools"
+        ]
+      },
+      {
+        "topic": "Observability tool comparisons",
+        "why": "She benchmarks APM tools for cost and noise at her company's scale before adding another dashboard.",
+        "intensity": 4,
+        "evidence": [
+          "competitors: Datadog",
+          "competitors: pganalyze",
+          "problems: APM tools that are expensive and noisy"
+        ]
+      },
+      {
+        "topic": "Vendor security reviews and procurement",
+        "why": "She has to get any new tool through a security questionnaire and a budget conversation before rollout.",
+        "intensity": 4,
+        "evidence": [
+          "request: SSO for larger companies",
+          "request: $499/month Business tier"
+        ]
+      },
+      {
+        "topic": "Postgres performance writing",
+        "why": "She reads practical query-tuning write-ups and shares fixes with other platform teams.",
+        "intensity": 3,
+        "evidence": [
+          "audience: platform teams running Postgres",
+          "audience: Platform teams on Postgres or MySQL"
+        ]
+      }
+    ],
+    "consumption": {
+      "beliefs": [
+        {
+          "statement": "A monitoring tool should prove itself on one of my slow endpoints before I take it to security review.",
+          "strength": 5,
+          "evidence": [
+            "useCases: Debug a slow endpoint",
+            "benefits: Set up in 5 minutes"
+          ]
+        },
+        {
+          "statement": "No SSO means no rollout — the security review stops the purchase cold.",
+          "strength": 5,
+          "evidence": [
+            "request: SSO for larger companies",
+            "request: product now targets platform teams at larger companies"
+          ]
+        },
+        {
+          "statement": "Freemium lets a squad pilot on Hobby, but org-wide rollout means buying the $499/month Business tier.",
+          "strength": 4,
+          "evidence": [
+            "pricing: freemium",
+            "priceTiers: Hobby $0",
+            "request: $499/month Business tier"
+          ]
+        },
+        {
+          "statement": "$499 a month is cheap next to another DBA hire or an hour of degraded traffic.",
+          "strength": 4,
+          "evidence": [
+            "benefits: Cut p95 latency without a DBA",
+            "request: $499/month Business tier"
+          ]
+        },
+        {
+          "statement": "APM pricing should not balloon as services and traffic grow.",
+          "strength": 4,
+          "evidence": [
+            "problems: APM tools that are expensive and noisy",
+            "competitors: Datadog"
+          ]
+        },
+        {
+          "statement": "Performance alerts belong in Slack, where the on-call rotation already reacts to incidents.",
+          "strength": 4,
+          "evidence": [
+            "features: Slack alerts",
+            "platforms: Slack"
+          ]
+        },
+        {
+          "statement": "Index advice is only trustworthy if I can see the explain-plan diff behind it.",
+          "strength": 4,
+          "evidence": [
+            "features: Index suggestions",
+            "features: Explain plan diff"
+          ]
+        },
+        {
+          "statement": "A tool that takes more than a few minutes to set up will not survive a busy sprint.",
+          "strength": 4,
+          "evidence": [
+            "benefits: Set up in 5 minutes"
+          ]
+        }
+      ],
+      "preferences": {
+        "pricing": "Pilot a squad on the $0 Hobby tier, then buy the $499/month Business tier with SSO for the whole platform org.",
+        "willingnessToPay": "Up to $499/month for the Business tier with SSO if it covers every squad and replaces a DBA hire; expects to justify it in a one-page budget request.",
+        "channels": [
+          "Slack",
+          "Web",
+          "CLI",
+          "Peer recommendations from platform engineers",
+          "Internal security review and procurement"
+        ],
+        "decisionDrivers": [
+          "SSO that clears security review",
+          "Five-minute setup",
+          "Query fingerprinting that names the slow query",
+          "Index suggestions with explain-plan diffs",
+          "Slack alerts on p95 regressions",
+          "Lower cost and noise than Datadog or pganalyze"
+        ],
+        "dealBreakers": [
+          "No SSO",
+          "Per-seat pricing that punishes org-wide rollout",
+          "Long sales-led onboarding before a trial",
+          "Noisy alerts that create false urgency",
+          "No support for Postgres or MySQL"
+        ],
+        "trustSignals": [
+          "SSO available to test on a trial Business plan",
+          "Explain-plan diff visible in the product",
+          "Free Hobby tier",
+          "Recommendations from platform teams at other large companies"
+        ],
+        "researchStyle": "Runs the free Hobby tier against a real slow endpoint, checks query fingerprints and index suggestions, then puts SSO on a Business trial and sends the security questionnaire before comparing cost against Datadog and pganalyze.",
+        "brandValues": [
+          "Technical honesty",
+          "Friendly help",
+          "A little nerdy",
+          "Low-ceremony setup"
+        ]
+      }
+    },
+    "avatar": {
+      "bodyShape": "bean",
+      "headShape": "round",
+      "skinTone": "#c98a5b",
+      "hair": {
+        "style": "short",
+        "color": "#2b1b12"
+      },
+      "eyes": "glasses",
+      "expression": "curious",
+      "outfit": {
+        "top": "hoodie",
+        "color": "#5b5bd6",
+        "pattern": "plain"
+      },
+      "accessories": [
+        "headphones",
+        "lanyard",
+        "watch"
+      ],
+      "prop": {
+        "kind": "laptop",
+        "color": "#2d2d3a"
+      },
+      "pose": "holding-prop",
+      "palette": {
+        "primary": "#5b5bd6",
+        "secondary": "#00c2a8",
+        "accent": "#ffcf6e",
+        "background": "#f7f5ff"
+      },
+      "material": "clay",
+      "rationale": "Same claymation developer in the brand indigo hoodie with teal accent and a laptop, so she stays recognisable; the added lanyard signals a bigger company with badges and security reviews, while glasses, headphones and a curious expression keep the friendly, technical, slightly nerdy feel."
+    }
+  }
+}

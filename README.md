@@ -14,8 +14,8 @@ Inference uses the opencode API with DeepSeek 4.1 flash.
 
 | Step | What | State |
 |---|---|---|
-| 1 | Input intake + preflight check | **this repo, done** |
-| 2 | Versioned persona generation (DeepSeek via `GuardedLlm`) | next |
+| 1 | Input intake + preflight check | done |
+| 2 | Versioned persona generation (DeepSeek via `GuardedLlm`) | **done** |
 | 3 | Claymation parts kit + renderer (Three.js → glTF), fed by a JSON avatar spec | planned |
 | 4 | Internal web UI to run, view, edit and re-run personas | planned |
 
@@ -72,7 +72,6 @@ unless the report passed **and** its `factsHash` (values, confidence,
 provenance and corpus size) matches the facts given. Callers supply only
 product-agnostic instructions; `GuardedLlm` writes the checked facts into the
 prompt itself, so a passing report can't be reused for different inputs.
-Step 2 builds on this.
 
 ### opencode API
 
@@ -80,6 +79,46 @@ Step 2 builds on this.
 cp .env.example .env   # optional: the CLI loads ./.env; OPENCODE_API_KEY or RA_OPENCODE_API_KEY from the environment also works
 npm run cli -- check-api   # free: lists models, confirms OPENCODE_MODEL exists
 ```
+
+## Step 2: personas
+
+```
+npm run cli -- persona --meta product.json --doc onepager.md [--request "skew senior"]
+npm run cli -- revise personas/<id> --request "they now sell to platform teams"
+npm run cli -- show personas/<id>        # latest; or personas/<id>@1, or a vNNN.json
+```
+
+`persona` runs preflight first and stops with the missing-inputs report (no
+paid call) if it fails. Otherwise it makes one DeepSeek call in JSON mode,
+validates the output with zod, and saves `personas/<product>-<name>/v001.json`.
+If the output doesn't validate, it makes **one** repair call that lists the
+errors, then gives up.
+
+Each persona has:
+
+- **Interests**: topic, why, intensity 1–5, and the product facts it rests on.
+- **Consumption beliefs and preferences**: beliefs with strength and evidence;
+  pricing, willingness to pay, channels, decision drivers, deal-breakers, trust
+  signals, research style, values.
+- **Avatar spec** for step 3: closed lists (body, head, hair, eyes,
+  expression, outfit, accessories, prop, pose, material) plus a #rrggbb
+  palette, so the parts kit never has to guess.
+
+`revise` re-reads the inputs saved with the persona (or new ones you pass),
+re-runs preflight, and asks the model to keep the character but change what
+the new facts or `--request` call for. It writes the next file (`v002.json`)
+with `parentVersion`, the model's change note, the facts hash, the model that
+served it and token usage. Earlier versions are never overwritten.
+
+See `examples/tracewell-priya-raman/` for a real v1 and v2. Each took one
+call, about 2–4k input and 5k output tokens (list price ≈ $0.003–0.004, paid
+from the Go allowance) and about a minute.
+
+### OpenCode Go
+
+Go rejects chat calls without an `x-opencode-session` header, and asks clients
+to send their own user agent. `GuardedLlm` sends `avatar-gen/0.1` and one
+session id per instance; each persona run uses a new one, and its repair call reuses it.
 
 ## Layout
 
@@ -89,9 +128,11 @@ src/
   extract/     html.ts (page signals), text.ts (heuristics), facts.ts (merge → ProductFacts)
   preflight/   requirements.ts (rules), index.ts (scoring, report, factsHash), format.ts
   llm/         opencode.ts (OpenAI-compatible client + GuardedLlm)
+  persona/     schema.ts (persona + avatar spec), prompt.ts, generate.ts (generate/revise), store.ts (versions on disk), format.ts
   pipeline.ts  prepareRun(): intake → facts → preflight
   cli.ts
-test/          vitest suites + fixtures (fake site, metadata, md, pdf)
+test/          vitest suites + fixtures (fake site, metadata, md, pdf, a real persona)
+examples/      a real persona, v1 and a revised v2
 ```
 
 ## Known limits
@@ -99,7 +140,9 @@ test/          vitest suites + fixtures (fake site, metadata, md, pdf)
 - Extraction is heuristic by design, so it is free and can run before any
   spend. On big corporate sites it picks up some noise (nav-like cards, generic
   sentences). The preflight still blocks correctly when a key fact is missing.
-  Step 2 hands the source text to DeepSeek, which does the real reading.
+  Step 2 sends DeepSeek the extracted facts, not the raw page text, so noise
+  in the facts reaches the persona. Sending source text too would mean
+  widening the facts hash so the guard still covers it.
 - Brand colours come from `theme-color` and inline styles only; external CSS
   isn't fetched.
 - Scanned PDFs (images only) yield no text and are flagged.

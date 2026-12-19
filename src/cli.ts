@@ -2,31 +2,64 @@
 import { parseArgs } from "node:util";
 import { readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { prepareRun } from "./pipeline.js";
+import { dirname, resolve } from "node:path";
+import { prepareRun, type PreparedRun } from "./pipeline.js";
 import { formatReport } from "./preflight/format.js";
-import { ConfigError, OpencodeClient, loadLlmConfig } from "./llm/opencode.js";
+import { ConfigError, GuardedLlm, OpencodeClient, PreflightBlockedError, loadLlmConfig } from "./llm/opencode.js";
+import { PersonaOutputError, generatePersona, revisePersona } from "./persona/generate.js";
+import { DEFAULT_PERSONA_ROOT, loadVersion, newPersonaId, saveVersion } from "./persona/store.js";
+import { formatPersona } from "./persona/format.js";
+import type { PersonaVersion } from "./persona/schema.js";
 
-const HELP = `avatar-gen — product persona + avatar generator (step 1: intake and preflight)
+const HELP = `avatar-gen — product personas and claymation avatar specs
 
 Usage:
-  avatar-gen preflight [--url URL]... [--meta FILE.json]... [--doc FILE]... [options]
+  avatar-gen preflight [inputs] [--json] [--out FILE]
+  avatar-gen persona   [inputs] [--request TEXT] [--root DIR] [--json]
+  avatar-gen revise    PERSONA [inputs] [--request TEXT] [--json]
+  avatar-gen show      PERSONA [--json]
   avatar-gen check-api
 
-preflight   Read inputs, extract product facts, and check there is enough to
-            produce interests, consumption beliefs/preferences and a 3D avatar
-            spec. Makes no paid call. Exits 0 when ready, 2 when not.
+Inputs:
   --url URL         Landing page (also reads up to --pages same-site pricing/features/about pages)
   --meta FILE       Product metadata JSON (name, audience, pricing, brandColors…)
   --doc FILE        Document: .md .txt .html .pdf (or .json metadata)
   --pages N         Extra same-site pages to read per URL (default 4, 0 to disable)
   --render          Load URLs in headless Chromium (needs Playwright) for JS-only sites
   --min-score X     Per-output score threshold (default 0.6)
-  --json            Print the full report and facts as JSON
-  --out FILE        Also write the JSON (sources, facts, report) to FILE
 
+preflight   Read inputs, extract product facts, and check there is enough to
+            produce interests, consumption beliefs/preferences and a 3D avatar
+            spec. Makes no paid call. Exits 0 when ready, 2 when not.
+persona     Preflight, then (only if it passes) one paid model call to create
+            version 1 of a persona under --root (default ./personas).
+revise      Make the next version of PERSONA (a persona folder). Re-reads the
+            inputs saved with it unless you pass new ones, re-runs preflight,
+            and applies --request, e.g. --request "they now sell to agencies".
+show        Print a persona. PERSONA is a folder (latest), folder@N, or a vNNN.json file.
 check-api   Free call to the opencode API: confirms the key works and that
             OPENCODE_MODEL is in the model list.
 `;
+
+const INPUT_OPTIONS = {
+  url: { type: "string", multiple: true },
+  meta: { type: "string", multiple: true },
+  doc: { type: "string", multiple: true },
+  pages: { type: "string" },
+  render: { type: "boolean" },
+  "min-score": { type: "string" },
+  json: { type: "boolean" },
+  out: { type: "string" },
+  request: { type: "string" },
+  root: { type: "string" },
+} as const;
+
+type Values = ReturnType<typeof parseCli>["values"];
+type Inputs = NonNullable<PersonaVersion["inputs"]>;
+
+function parseCli(args: string[]) {
+  return parseArgs({ args, options: INPUT_OPTIONS, allowPositionals: true });
+}
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -35,47 +68,110 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (cmd === "check-api") return checkApi();
-  if (cmd !== "preflight") {
+  if (!["preflight", "persona", "revise", "show"].includes(cmd)) {
     process.stderr.write(`unknown command: ${cmd}\n\n${HELP}`);
     return 64;
   }
+  const { values, positionals } = parseCli(rest);
+  if (cmd === "show") return show(positionals[0], values);
+  if (cmd === "revise") return revise(positionals[0], values);
 
-  const { values } = parseArgs({
-    args: rest,
-    options: {
-      url: { type: "string", multiple: true },
-      meta: { type: "string", multiple: true },
-      doc: { type: "string", multiple: true },
-      pages: { type: "string" },
-      render: { type: "boolean" },
-      "min-score": { type: "string" },
-      json: { type: "boolean" },
-      out: { type: "string" },
-    },
-  });
+  const inputs = inputsFrom(values);
+  const run = await prepare(inputs, values);
+  if (cmd === "preflight") {
+    const json = JSON.stringify(
+      { report: run.report, facts: run.facts, sources: run.sources.map(({ html: _h, ...s }) => s) },
+      null,
+      2,
+    );
+    if (values.out) await writeFile(values.out, json);
+    process.stdout.write((values.json ? json : formatReport(run.report, run.facts)) + "\n");
+    return run.report.ready ? 0 : 2;
+  }
+  return persona(run, inputs, values);
+}
 
+function inputsFrom(values: Values): Inputs {
+  return {
+    urls: values.url ?? [],
+    metadata: (values.meta ?? []).map((p) => resolve(p)),
+    documents: (values.doc ?? []).map((p) => resolve(p)),
+  };
+}
+
+async function prepare(inputs: Inputs, values: Values): Promise<PreparedRun> {
   const metadata = await Promise.all(
-    (values.meta ?? []).map(async (p) => JSON.parse(await readFile(p, "utf8")) as Record<string, unknown>),
+    inputs.metadata.map(async (p) => JSON.parse(await readFile(p, "utf8")) as Record<string, unknown>),
   );
   const urlOpts: { maxExtraPages?: number; render?: boolean } = {};
   if (values.pages !== undefined) urlOpts.maxExtraPages = Number(values.pages);
   if (values.render) urlOpts.render = true;
   const pfOpts: { minScore?: number } = {};
   if (values["min-score"] !== undefined) pfOpts.minScore = Number(values["min-score"]);
+  return prepareRun({ urls: inputs.urls, metadata, documents: inputs.documents }, { url: urlOpts, preflight: pfOpts });
+}
 
-  const run = await prepareRun(
-    { urls: values.url ?? [], metadata, documents: values.doc ?? [] },
-    { url: urlOpts, preflight: pfOpts },
-  );
+/** Stops before any paid call when preflight fails, and says what to add. */
+function gate(run: PreparedRun): boolean {
+  if (run.report.ready) {
+    process.stderr.write(`Preflight passed (~${run.report.estimatedInputTokens} input tokens of facts). Calling the model…\n`);
+    return true;
+  }
+  process.stdout.write(formatReport(run.report, run.facts) + "\n\nNo paid call made.\n");
+  return false;
+}
 
-  const json = JSON.stringify(
-    { report: run.report, facts: run.facts, sources: run.sources.map(({ html: _h, ...s }) => s) },
-    null,
-    2,
-  );
-  if (values.out) await writeFile(values.out, json);
-  process.stdout.write((values.json ? json : formatReport(run.report, run.facts)) + "\n");
-  return run.report.ready ? 0 : 2;
+async function persona(run: PreparedRun, inputs: Inputs, values: Values): Promise<number> {
+  if (!gate(run)) return 2;
+  const llm = new GuardedLlm(loadLlmConfig());
+  const opts = values.request ? { request: values.request } : {};
+  const draft = await generatePersona(llm, run, opts);
+  const root = values.root ?? DEFAULT_PERSONA_ROOT;
+  const v: PersonaVersion = { personaId: newPersonaId(root, draft.product.name, draft.persona.name), ...draft, inputs };
+  return report(v, await saveVersion(root, v), values);
+}
+
+async function revise(ref: string | undefined, values: Values): Promise<number> {
+  if (!ref) {
+    process.stderr.write("revise needs a persona folder, e.g. avatar-gen revise personas/acme-maya\n");
+    return 64;
+  }
+  const previous = await loadVersion(ref);
+  const given = inputsFrom(values);
+  const hasNew = given.urls.length + given.metadata.length + given.documents.length > 0;
+  const inputs = hasNew ? given : previous.inputs;
+  if (!inputs) {
+    process.stderr.write("This persona has no saved inputs; pass --url/--meta/--doc.\n");
+    return 64;
+  }
+  const run = await prepare(inputs, values);
+  if (!gate(run)) return 2;
+  const llm = new GuardedLlm(loadLlmConfig());
+  const opts = values.request ? { request: values.request } : {};
+  const v: PersonaVersion = { ...(await revisePersona(llm, run, previous, opts)), inputs };
+  const root = personaRoot(ref);
+  return report(v, await saveVersion(root, v), values);
+}
+
+/** The folder that holds persona folders, from a folder, folder@N or version-file ref. */
+function personaRoot(ref: string): string {
+  const folder = /\.json$/i.test(ref) ? dirname(ref) : ref.replace(/@\d+$/, "");
+  return dirname(resolve(folder));
+}
+
+async function show(ref: string | undefined, values: Values): Promise<number> {
+  if (!ref) {
+    process.stderr.write("show needs a persona folder or version file\n");
+    return 64;
+  }
+  const v = await loadVersion(ref);
+  process.stdout.write((values.json ? JSON.stringify(v, null, 2) : formatPersona(v)) + "\n");
+  return 0;
+}
+
+function report(v: PersonaVersion, path: string, values: Values): number {
+  process.stdout.write((values.json ? JSON.stringify(v, null, 2) : formatPersona(v)) + `\n\nSaved ${path}\n`);
+  return 0;
 }
 
 async function checkApi(): Promise<number> {
@@ -105,7 +201,9 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (e: unknown) => {
-    process.stderr.write(`error: ${e instanceof Error ? e.message : String(e)}\n`);
+    if (e instanceof PersonaOutputError) process.stderr.write(`last model output:\n${e.raw.slice(0, 2000)}\n`);
+    const prefix = e instanceof ConfigError ? "config: " : e instanceof PreflightBlockedError ? "" : "error: ";
+    process.stderr.write(`${prefix}${e instanceof Error ? e.message : String(e)}\n`);
     process.exitCode = 1;
   },
 );
