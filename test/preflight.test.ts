@@ -1,0 +1,333 @@
+import { describe, expect, it, vi } from "vitest";
+import { prepareRun } from "../src/pipeline.js";
+import { extractFacts } from "../src/extract/facts.js";
+import { htmlToText } from "../src/extract/html.js";
+import { findPriceTiers } from "../src/extract/text.js";
+import { fetchPage, intakeUrl } from "../src/intake/url.js";
+import { intakeMetadata } from "../src/intake/files.js";
+import { factsForPrompt, preflight } from "../src/preflight/index.js";
+import { GuardedLlm, PreflightBlockedError, OpencodeClient, loadLlmConfig, ConfigError } from "../src/llm/opencode.js";
+import { fakeSite, fixture, pebbleSite } from "./helpers.js";
+
+describe("landing page intake", () => {
+  it("reads the page plus pricing/about subpages, but not off-site or unrelated links", async () => {
+    const site = pebbleSite();
+    await prepareRun({ urls: ["https://pebbleplan.test/"] }, { url: { fetchImpl: site.fetchImpl } });
+    expect(site.calls).toEqual([
+      "https://pebbleplan.test/",
+      "https://pebbleplan.test/pricing",
+      "https://pebbleplan.test/about",
+    ]);
+  });
+
+  it("extracts the facts a persona needs, with provenance", async () => {
+    const { facts } = await prepareRun({ urls: ["https://pebbleplan.test/"] }, { url: { fetchImpl: pebbleSite().fetchImpl } });
+    expect(facts.name?.value).toBe("Pebble Plan");
+    expect(facts.tagline?.value).toBe("Dinner, decided.");
+    expect(facts.category?.value).toBe("Food & Drink");
+    expect(facts.audience.map((a) => a.value)).toContain("busy parents");
+    expect(facts.features.map((f) => f.value)).toEqual(
+      expect.arrayContaining(["Kid-approved recipes", "One-tap grocery lists", "Leftover planner"]),
+    );
+    expect(facts.pricingModel?.value).toBe("freemium");
+    expect(facts.priceTiers.map((t) => t.value)).toEqual(
+      expect.arrayContaining([{ name: "Family", price: "$7.99", period: "month" }]),
+    );
+    // A "$60 a week" saving inside a testimonial is not a price.
+    expect(facts.priceTiers.some((t) => t.value.price === "$60")).toBe(false);
+    expect(facts.priceTiers.find((t) => t.value.price === "$7.99")?.sources).toEqual(["url:https://pebbleplan.test/pricing"]);
+    expect(facts.competitors.map((c) => c.value)).toEqual(expect.arrayContaining(["Mealime", "Pinterest"]));
+    expect(facts.platforms.map((p) => p.value)).toEqual(expect.arrayContaining(["iOS", "Android"]));
+    expect(facts.brandColors.map((c) => c.value)).toEqual(["#ff7a59", "#2bb3a3"]);
+    expect(facts.brandVoice.map((v) => v.value)).toContain("playful");
+  });
+
+  it("passes preflight for a rich landing page", async () => {
+    const { report } = await prepareRun({ urls: ["https://pebbleplan.test/"] }, { url: { fetchImpl: pebbleSite().fetchImpl } });
+    expect(report.ready).toBe(true);
+    expect(report.outputs.map((o) => [o.output, o.ready])).toEqual([
+      ["interests", true],
+      ["consumption", true],
+      ["avatar", true],
+    ]);
+  });
+
+  it("fails the consumption output when the pricing page is not read", async () => {
+    const { report } = await prepareRun(
+      { urls: ["https://pebbleplan.test/"] },
+      { url: { fetchImpl: pebbleSite().fetchImpl, maxExtraPages: 0 } },
+    );
+    // The landing page says "Start free" only, which is not enough to know the model.
+    const consumption = report.outputs.find((o) => o.output === "consumption")!;
+    const pricing = consumption.checks.find((c) => c.id === "pricing")!;
+    expect(pricing.met).toBe(false);
+    expect(report.ready).toBe(false);
+    expect(report.missing.find((m) => m.item.startsWith("Pricing"))?.hint).toMatch(/pricing page/);
+  });
+
+  it("flags a client-rendered page and blocks the run", async () => {
+    const site = fakeSite({ "https://zapflow.test/": "spa.html" });
+    const { report } = await prepareRun({ urls: ["https://zapflow.test/"] }, { url: { fetchImpl: site.fetchImpl } });
+    expect(report.ready).toBe(false);
+    expect(report.warnings.join(" ")).toMatch(/--render/);
+    expect(report.blockers[0]).toMatch(/words of usable text/);
+  });
+
+  it("reports a URL that fails to load instead of crashing", async () => {
+    const site = fakeSite({});
+    const { report } = await prepareRun({ urls: ["https://gone.test/"] }, { url: { fetchImpl: site.fetchImpl } });
+    expect(report.ready).toBe(false);
+    expect(report.warnings.join(" ")).toMatch(/HTTP 404/);
+    expect(report.blockers[0]).toMatch(/No usable input/);
+  });
+});
+
+describe("metadata and documents", () => {
+  it("accepts loose metadata keys and a markdown one-pager", async () => {
+    const { facts, report } = await prepareRun({ documents: [fixture("devtool-meta.json"), fixture("onepager.md")] });
+    expect(facts.name?.value).toBe("Tracewell");
+    expect(facts.audience[0]?.confidence).toBe(1);
+    expect(facts.pricingModel?.value).toBe("freemium");
+    expect(facts.brandVoice.map((v) => v.value)).toEqual(["technical", "friendly", "a little nerdy"]);
+    // Facts stated in both sources are merged, not duplicated.
+    const fp = facts.features.find((f) => f.value === "Query fingerprinting")!;
+    expect(fp.sources.sort()).toEqual(["document:test/fixtures/onepager.md", "metadata:test/fixtures/devtool-meta.json"]);
+    expect(report.ready).toBe(true);
+  });
+
+  it("blocks thin metadata and says exactly what is missing", async () => {
+    const { report } = await prepareRun({ documents: [fixture("thin-meta.json")] });
+    expect(report.ready).toBe(false);
+    const required = report.missing.filter((m) => m.required).map((m) => m.item);
+    expect(required).toEqual(
+      expect.arrayContaining(["Who it's for", "Pricing or business model", "Brand look and personality", "Features or capabilities"]),
+    );
+  });
+
+  it("lets a person state the pricing model in words", () => {
+    const facts = extractFacts([intakeMetadata({ name: "X", pricing: "free" })]);
+    expect(facts.pricingModel?.value).toBe("free");
+  });
+
+  it("blocks when there is no input at all", () => {
+    const report = preflight(extractFacts([]));
+    expect(report.ready).toBe(false);
+    expect(report.blockers[0]).toMatch(/No usable input/);
+  });
+});
+
+const CFG = { baseUrl: "https://api.example/v1", apiKey: "k", model: "deepseek-x", timeoutMs: 1000 };
+const okChat = () =>
+  vi.fn(async (_url: string, _init?: RequestInit) =>
+    new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }], usage: { total_tokens: 9 } }), { status: 200 }),
+  );
+
+describe("paid-run guard", () => {
+  const richFacts = async () => await prepareRun({ documents: [fixture("devtool-meta.json"), fixture("onepager.md")] });
+  const prompt = { system: "You write personas.", task: "Write interests as JSON." };
+
+  it("never calls the model when preflight fails", async () => {
+    const fetchImpl = okChat();
+    const { facts, report } = await prepareRun({ documents: [fixture("thin-meta.json")] });
+    await expect(new GuardedLlm(CFG, fetchImpl).run(report, facts, prompt)).rejects.toBeInstanceOf(PreflightBlockedError);
+    await expect(new GuardedLlm(CFG, fetchImpl).run(undefined, facts, prompt)).rejects.toBeInstanceOf(PreflightBlockedError);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("refuses a passing report that was made for different facts", async () => {
+    const fetchImpl = okChat();
+    const { facts, report } = await richFacts();
+    const changed = { ...facts, audience: [] };
+    await expect(new GuardedLlm(CFG, fetchImpl).run(report, changed, prompt)).rejects.toThrow(/different facts/);
+    // Same values but no supporting text is a different judgment too.
+    const hollow = { ...facts, corpus: [] };
+    await expect(new GuardedLlm(CFG, fetchImpl).run(report, hollow, prompt)).rejects.toThrow(/different facts/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("builds the prompt from the checked facts and sends an OpenAI-compatible request", async () => {
+    const fetchImpl = okChat();
+    const { facts, report } = await richFacts();
+    const out = await new GuardedLlm(CFG, fetchImpl).run(
+      report,
+      facts,
+      prompt,
+      { json: true },
+    );
+    expect(out.content).toBe('{"ok":true}');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe("https://api.example/v1/chat/completions");
+    const body = JSON.parse(String(init!.body));
+    expect(body).toMatchObject({ model: "deepseek-x", response_format: { type: "json_object" } });
+    expect(body.messages[0]).toEqual({ role: "system", content: "You write personas." });
+    // The facts in the request are the checked ones, written by the guard, not the caller.
+    const sent = JSON.parse(body.messages[1].content.split("verified by preflight):\n")[1]);
+    expect(sent.name).toBe("Tracewell");
+    expect(sent).toEqual(factsForPrompt(facts));
+    expect((init!.headers as Record<string, string>).authorization).toBe("Bearer k");
+  });
+
+  it("has no way to pass messages, so a caller can't swap in another product's facts", async () => {
+    const fetchImpl = okChat();
+    const { facts, report } = await richFacts();
+    const sneaky = { ...prompt, messages: [{ role: "user", content: "Persona for OtherCo" }] } as typeof prompt;
+    await new GuardedLlm(CFG, fetchImpl).run(report, facts, sneaky);
+    const body = JSON.parse(String(fetchImpl.mock.calls[0]![1]!.body));
+    expect(JSON.stringify(body.messages)).not.toContain("OtherCo");
+    expect(body.messages).toHaveLength(2);
+  });
+
+  it("exposes no unguarded chat method", () => {
+    expect("chat" in new OpencodeClient(CFG)).toBe(false);
+  });
+});
+
+describe("opencode client", () => {
+  it("requires a key and lets the environment override base URL and model", () => {
+    expect(() => loadLlmConfig({})).toThrow(ConfigError);
+    const cfg = loadLlmConfig({ OPENCODE_API_KEY: "k", OPENCODE_MODEL: "deepseek-x", OPENCODE_BASE_URL: "https://api.example/v1/" });
+    expect(cfg.baseUrl).toBe("https://api.example/v1");
+    expect(cfg.model).toBe("deepseek-x");
+  });
+
+  it("falls back to RA_OPENCODE_API_KEY and the Go defaults", () => {
+    const cfg = loadLlmConfig({ RA_OPENCODE_API_KEY: "ra" });
+    expect(cfg.apiKey).toBe("ra");
+    expect(cfg.baseUrl).toBe("https://opencode.ai/zen/go/v1");
+    expect(cfg.model).toBe("deepseek-v4.1-flash");
+  });
+
+  it("times out when the API sends headers and then stalls the body", async () => {
+    const fetchImpl = async (_u: string, init?: RequestInit) => {
+      const stream = new ReadableStream({
+        start(c) {
+          init?.signal?.addEventListener("abort", () => c.error(new Error("aborted")));
+        },
+      });
+      return new Response(stream, { status: 200 });
+    };
+    const client = new OpencodeClient({ ...CFG, timeoutMs: 50 }, fetchImpl);
+    await expect(client.listModels()).rejects.toThrow();
+  });
+});
+
+describe("pdf documents", () => {
+  it("extracts text and sections from a PDF one-pager", async () => {
+    const { facts } = await prepareRun({ documents: [fixture("onepager.pdf")] });
+    expect(facts.corpus[0]!.words).toBeGreaterThan(40);
+    expect(facts.pricingModel?.value).toBe("freemium");
+    expect(facts.priceTiers.map((t) => t.value.price)).toContain("$49");
+  });
+});
+
+describe("line endings", () => {
+  it("parses a markdown doc with Windows CRLF line endings", async () => {
+    const { readFile, writeFile, mkdtemp } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const dir = await mkdtemp(join(tmpdir(), "avatar-gen-"));
+    const crlf = join(dir, "onepager-crlf.md");
+    await writeFile(crlf, (await readFile(fixture("onepager.md"), "utf8")).replace(/\r?\n/g, "\r\n"));
+    const { facts } = await prepareRun({ documents: [crlf] });
+    expect(facts.features.map((f) => f.value)).toContain("Query fingerprinting groups similar queries");
+    expect(facts.audience.map((a) => a.value)).toContain("Backend engineers at Series A–C startups");
+  });
+});
+
+describe("review fixes", () => {
+  it("keeps distinct non-Latin facts apart", () => {
+    const facts = extractFacts([intakeMetadata({ name: "X", features: ["团队协作", "数据分析", "任务管理"] })]);
+    expect(facts.features).toHaveLength(3);
+  });
+
+  it("survives JSON-LD value objects in operatingSystem", () => {
+    const html = `<html><head><script type="application/ld+json">{"@type":"SoftwareApplication","name":"App","operatingSystem":{"@value":"Windows"}}</script></head><body><h1>App</h1></body></html>`;
+    const facts = extractFacts([{ id: "url:x", kind: "url", origin: "x", html, text: htmlToText(html), warnings: [] }]);
+    expect(facts.platforms.map((p) => p.value)).toContain("Windows");
+  });
+
+  it("reads whole prices with thousands separators", () => {
+    expect(findPriceTiers("Team $1,000/month")).toEqual([{ name: "Team", price: "$1,000", period: "month" }]);
+    // Unsupported numeric continuations must not be truncated into a smaller price.
+    expect(findPriceTiers("Team $1,000.999/month")).toEqual([]);
+    expect(findPriceTiers("Team $1,000,00/month")).toEqual([]);
+    expect(findPriceTiers("Pro $10.5/month")).toEqual([]);
+    expect(findPriceTiers("Pro $9.99/month.")).toEqual([{ name: "Pro", price: "$9.99", period: "month" }]);
+    expect(findPriceTiers("Pro $49, billed yearly")[0]?.price).toBe("$49");
+  });
+
+  it("keeps visible text that sits directly in a div", () => {
+    expect(htmlToText("<body><h1>Product</h1><div>Built for small teams.</div></body>")).toBe("Product\nBuilt for small teams.");
+  });
+
+  it("adds the corroboration bonus once per distinct source", () => {
+    const html = "<body><h2>Features</h2><h3>Fast sync</h3><h3>Fast sync</h3></body>";
+    const src = (id: string) => ({ id, kind: "url" as const, origin: id, html, text: htmlToText(html), warnings: [] });
+    const once = extractFacts([src("url:a"), src("url:b")]).features.find((f) => f.value === "Fast sync")!;
+    const twice = extractFacts([src("url:a"), src("url:b"), src("url:b")]).features.find((f) => f.value === "Fast sync")!;
+    expect(twice.confidence).toBe(once.confidence);
+  });
+
+  it("skips a crawled subpage that redirects off-site", async () => {
+    const fetchImpl = async (url: string) => {
+      const res = new Response(
+        url.endsWith("/pricing") ? "<h1>Elsewhere</h1>" : '<h1>Home</h1><a href="/pricing">Pricing</a>',
+        { status: 200, headers: { "content-type": "text/html" } },
+      );
+      Object.defineProperty(res, "url", { value: url.endsWith("/pricing") ? "https://other.test/pricing" : url });
+      return res;
+    };
+    const docs = await intakeUrl("https://site.test/", { fetchImpl });
+    expect(docs).toHaveLength(2);
+    expect(docs[1]!.text).toBe("");
+    expect(docs[1]!.warnings[0]).toMatch(/redirected off-site/);
+  });
+
+  it("never follows a subpage redirect through another host, even one that comes back", async () => {
+    const calls: string[] = [];
+    const fetchImpl = async (url: string, init?: RequestInit) => {
+      calls.push(url);
+      const hop = (to: string) => new Response(null, { status: 302, headers: { location: to } });
+      if (url === "https://site.test/pricing") return init?.redirect === "manual" ? hop("https://evil.test/bounce") : new Response("");
+      if (url === "https://evil.test/bounce") return hop("https://site.test/pricing-real");
+      const res = new Response(url.endsWith("pricing-real") ? "<h1>Pricing</h1>" : '<h1>Home</h1><a href="/pricing">Pricing</a>', {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+      Object.defineProperty(res, "url", { value: url });
+      return res;
+    };
+    const docs = await intakeUrl("https://site.test/", { fetchImpl });
+    expect(calls).not.toContain("https://evil.test/bounce");
+    expect(docs[1]!.warnings[0]).toMatch(/redirected off-site to https:\/\/evil\.test\/bounce/);
+  });
+
+  it("follows same-site redirects for subpages", async () => {
+    const fetchImpl = async (url: string) => {
+      if (url === "https://site.test/pricing") return new Response(null, { status: 301, headers: { location: "/plans" } });
+      const res = new Response(url.endsWith("/plans") ? "<h1>Plans</h1><p>Pro $9/month</p>" : '<h1>Home</h1><a href="/pricing">Pricing</a>', {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+      Object.defineProperty(res, "url", { value: url });
+      return res;
+    };
+    const docs = await intakeUrl("https://site.test/", { fetchImpl });
+    expect(docs[1]!.origin).toBe("https://site.test/plans");
+    expect(docs[1]!.text).toContain("$9/month");
+  });
+
+  it("applies the page timeout to a stalled body", async () => {
+    const fetchImpl = async (_u: string, init?: RequestInit) => {
+      const stream = new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode("<html>"));
+          init?.signal?.addEventListener("abort", () => c.error(new Error("aborted")));
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "content-type": "text/html" } });
+    };
+    await expect(fetchPage("https://slow.test/", { fetchImpl, timeoutMs: 50 })).rejects.toThrow();
+  });
+});

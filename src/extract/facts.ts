@@ -1,0 +1,356 @@
+import type { Fact, PriceTier, PricingModel, ProductFacts, ProductMetadata, SourceDoc } from "../types.js";
+import { PricingModel as PricingModelSchema } from "../types.js";
+import { extractHtmlSignals, clean, wordCount, type Section } from "./html.js";
+import {
+  findAudience,
+  findBenefits,
+  findBrandVoice,
+  findCompetitors,
+  findPlatforms,
+  findPriceTiers,
+  findProblems,
+  findSocialProof,
+  findUseCases,
+  inferCategory,
+  inferPricingModel,
+} from "./text.js";
+
+/** Confidence by how a fact was obtained. Metadata is a person telling us directly. */
+export const CONFIDENCE = {
+  metadata: 1,
+  structured: 0.85, // JSON-LD, og: tags
+  prominent: 0.7, // h1, meta description, section items under a matching heading
+  heuristic: 0.5, // regex over body text
+  weak: 0.35, // fallbacks
+} as const;
+
+const LIST_CAPS: Partial<Record<keyof ProductFacts, number>> = {
+  audience: 8,
+  problems: 8,
+  features: 15,
+  benefits: 10,
+  useCases: 10,
+  priceTiers: 8,
+  socialProof: 6,
+  competitors: 6,
+  platforms: 10,
+  brandColors: 5,
+  brandVoice: 4,
+};
+
+type ListKey =
+  | "audience"
+  | "problems"
+  | "features"
+  | "benefits"
+  | "useCases"
+  | "socialProof"
+  | "competitors"
+  | "platforms"
+  | "brandColors"
+  | "brandVoice";
+type ScalarKey = "name" | "tagline" | "description" | "category";
+
+class FactBuilder {
+  facts: ProductFacts = {
+    audience: [],
+    problems: [],
+    features: [],
+    benefits: [],
+    useCases: [],
+    priceTiers: [],
+    socialProof: [],
+    competitors: [],
+    platforms: [],
+    brandColors: [],
+    brandVoice: [],
+    corpus: [],
+    warnings: [],
+  };
+  private pricingVotes: Fact<PricingModel>[] = [];
+
+  scalar(key: ScalarKey, value: string | undefined, source: string, confidence: number) {
+    const v = value && clean(value);
+    if (!v) return;
+    const cur = this.facts[key];
+    if (cur && norm(cur.value) === norm(v)) {
+      // Same value: keep every source that said it, and the best confidence.
+      if (!cur.sources.includes(source)) cur.sources.push(source);
+      cur.confidence = Math.max(cur.confidence, confidence);
+    } else if (!cur || confidence > cur.confidence) this.facts[key] = { value: v, sources: [source], confidence };
+  }
+
+  list(key: ListKey, values: Iterable<string>, source: string, confidence: number) {
+    const arr = this.facts[key];
+    for (const raw of values) {
+      const v = clean(raw);
+      if (!v || v.length > 300) continue;
+      const k = norm(v);
+      const hit = arr.find((f) => {
+        const e = norm(f.value);
+        // Same fact phrased longer elsewhere ("Query fingerprinting groups similar queries").
+        return e === k || (k.length > 12 && e.includes(k)) || (e.length > 12 && k.startsWith(e));
+      });
+      if (hit) {
+        const newSource = !hit.sources.includes(source);
+        if (newSource) hit.sources.push(source);
+        // Corroboration by a distinct source raises trust a little, once per source.
+        hit.confidence = Math.min(1, Math.max(hit.confidence, confidence) + (newSource ? 0.1 : 0));
+      } else arr.push({ value: v, sources: [source], confidence });
+    }
+  }
+
+  tiers(values: PriceTier[], source: string, confidence: number) {
+    for (const t of values) {
+      const k = `${t.name ?? ""}|${t.price}|${t.period ?? ""}`.toLowerCase();
+      const hit = this.facts.priceTiers.find(
+        (f) => `${f.value.name ?? ""}|${f.value.price}|${f.value.period ?? ""}`.toLowerCase() === k,
+      );
+      if (hit) {
+        if (!hit.sources.includes(source)) hit.sources.push(source);
+      } else this.facts.priceTiers.push({ value: t, sources: [source], confidence });
+    }
+  }
+
+  pricing(model: PricingModel, source: string, confidence: number) {
+    if (model !== "unknown") this.pricingVotes.push({ value: model, sources: [source], confidence });
+  }
+
+  finish(): ProductFacts {
+    if (this.pricingVotes.length) {
+      // Highest-confidence vote wins; freemium beats subscription/free when both are seen.
+      const votes = [...this.pricingVotes].sort((a, b) => b.confidence - a.confidence);
+      const top = votes[0]!;
+      const seen = new Set(votes.map((v) => v.value));
+      let value = top.value;
+      if (top.confidence < CONFIDENCE.metadata && seen.has("free") && (seen.has("subscription") || seen.has("freemium")))
+        value = "freemium";
+      this.facts.pricingModel = {
+        value,
+        sources: [...new Set(votes.filter((v) => v.value === value || value === "freemium").flatMap((v) => v.sources))],
+        confidence: top.confidence,
+      };
+    }
+    for (const [k, cap] of Object.entries(LIST_CAPS) as [keyof ProductFacts, number][]) {
+      const arr = this.facts[k];
+      if (Array.isArray(arr)) {
+        (arr as Fact<unknown>[]).sort((a, b) => b.confidence - a.confidence || b.sources.length - a.sources.length);
+        arr.splice(cap);
+      }
+    }
+    return this.facts;
+  }
+}
+
+/** Turn intake sources into one set of product facts. No network, no LLM. */
+export function extractFacts(sources: SourceDoc[]): ProductFacts {
+  const b = new FactBuilder();
+  for (const src of sources) {
+    b.facts.warnings.push(...src.warnings);
+    b.facts.corpus.push({ sourceId: src.id, words: wordCount(src.text) });
+    if (src.kind === "metadata" && src.data) fromMetadata(b, src.data as ProductMetadata, src.id);
+    // Crawled subpages describe the product less directly than the page given to us.
+    if (src.html) fromHtml(b, src.html, src.id, src.kind === "url" && !src.primary ? 0.85 : 1);
+    else if (src.kind === "document") fromSections(b, markdownSections(src.text), src.id);
+    fromText(b, src.text, src.id, src.kind === "metadata");
+  }
+  const allText = sources.map((s) => s.text).join("\n");
+  if (!b.facts.category) {
+    const cat = inferCategory(allText);
+    if (cat) b.scalar("category", cat.category, "inferred:all-sources", Math.max(CONFIDENCE.weak, cat.score * CONFIDENCE.prominent));
+  }
+  return b.finish();
+}
+
+function fromMetadata(b: FactBuilder, m: ProductMetadata, id: string) {
+  const c = CONFIDENCE.metadata;
+  b.scalar("name", m.name, id, c);
+  b.scalar("tagline", m.tagline, id, c);
+  b.scalar("description", m.description, id, c);
+  b.scalar("category", m.category, id, c);
+  b.list("audience", arr(m.audience), id, c);
+  b.list("problems", arr(m.problems), id, c);
+  b.list("features", arr(m.features), id, c);
+  b.list("benefits", arr(m.benefits), id, c);
+  b.list("useCases", arr(m.useCases), id, c);
+  b.list("competitors", arr(m.competitors), id, c);
+  b.list("platforms", arr(m.platforms), id, c);
+  b.list("brandColors", arr(m.brandColors).map((s) => s.toLowerCase()), id, c);
+  b.list("brandVoice", arr(m.brandVoice).map((s) => s.toLowerCase()), id, c);
+  b.list("socialProof", arr(m.socialProof), id, c);
+  if (m.pricingModel) b.pricing(m.pricingModel, id, c);
+  if (m.pricing !== undefined) {
+    const tiers = pricingFromMetadata(m.pricing);
+    b.tiers(tiers, id, c);
+    const asText = typeof m.pricing === "string" ? m.pricing : JSON.stringify(m.pricing);
+    const model = inferPricingModel(asText, tiers);
+    b.pricing(model, id, c * 0.9);
+    // A person stating pricing at all ("free", "contact us") is a pricing signal.
+    if (model === "unknown" && !tiers.length && typeof m.pricing === "string") {
+      const direct = PricingModelSchema.safeParse(m.pricing.toLowerCase().trim());
+      if (direct.success) b.pricing(direct.data, id, c);
+    }
+  }
+}
+
+function pricingFromMetadata(p: unknown): PriceTier[] {
+  if (typeof p === "string") return findPriceTiers(p);
+  if (typeof p === "number") return [{ price: `$${p}` }];
+  const items = Array.isArray(p) ? p : p && typeof p === "object" ? Object.entries(p).map(([name, v]) => (typeof v === "object" ? { name, ...v } : { name, price: v })) : [];
+  const out: PriceTier[] = [];
+  for (const it of items) {
+    if (typeof it === "string") out.push(...findPriceTiers(it));
+    else if (it && typeof it === "object") {
+      const o = it as Record<string, unknown>;
+      const price = o.price ?? o.amount ?? o.cost;
+      if (price === undefined || price === null) continue;
+      const tier: PriceTier = { price: typeof price === "number" ? `$${price}` : String(price) };
+      if (o.name ?? o.tier ?? o.plan) tier.name = String(o.name ?? o.tier ?? o.plan);
+      if (o.period ?? o.interval ?? o.billing) tier.period = String(o.period ?? o.interval ?? o.billing);
+      out.push(tier);
+    }
+  }
+  return out;
+}
+
+const FEATURE_HEADING = /feature|what you get|everything you need|capabilit|how it works|why |tools|what (?:it|we) do|benefits|toolkit|includes/i;
+const USECASE_HEADING = /use cases?|solutions|perfect for|great for|for (?:teams|you)|ways to use|what (?:people|teams) use it for/i;
+const AUDIENCE_HEADING = /who (?:it'?s|this is|we'?re) for|built for|made for|designed for/i;
+const PAGE_CHROME =
+  /^(?:table of contents|reading time|read more|learn more|sign (?:in|up)|log ?in|get started|contact(?: us)?|privacy|terms|cookies?|blog|careers|resources|documentation|related|share this|on this page|skip to|(?:customer|community|success) stories)/i;
+const PROBLEM_HEADING = /problem|struggle|pain|sound familiar|the old way|tired of/i;
+
+function fromHtml(b: FactBuilder, html: string, id: string, scale = 1) {
+  const s = extractHtmlSignals(html);
+  const [S, P, W] = [CONFIDENCE.structured, CONFIDENCE.prominent, CONFIDENCE.weak].map((c) => c * scale) as [number, number, number];
+
+  for (const ld of s.jsonLd) {
+    const type = String(ld["@type"] ?? "");
+    if (/Product|SoftwareApplication|WebApplication|MobileApplication|Organization|Brand|Service/i.test(type)) {
+      b.scalar("name", str(ld.name), id, S);
+      b.scalar("description", str(ld.description), id, S);
+      b.scalar("category", str(ld.applicationCategory) ?? str(ld.category), id, S);
+      b.list("platforms", strList(ld.operatingSystem), id, S);
+      const offers = arrObj(ld.offers);
+      b.tiers(
+        offers
+          .filter((o) => o.price !== undefined)
+          .map((o) => {
+            const t: PriceTier = { price: `${o.priceCurrency === "USD" || !o.priceCurrency ? "$" : `${String(o.priceCurrency)} `}${String(o.price)}` };
+            if (o.name) t.name = String(o.name);
+            return t;
+          }),
+        id,
+        S,
+      );
+      const rating = ld.aggregateRating as Record<string, unknown> | undefined;
+      if (rating?.ratingValue)
+        b.list("socialProof", [`Rated ${String(rating.ratingValue)}${rating.reviewCount ? ` from ${String(rating.reviewCount)} reviews` : ""}`], id, S);
+    }
+  }
+
+  // On a product page of a bigger site the title names the product ("GitHub Copilot · …")
+  // while og:site_name names the company ("GitHub"); prefer the product.
+  const titleHead = s.title?.split(/\s[|–—\-:·]\s/)[0]?.trim();
+  if (titleHead && s.ogSiteName && titleHead !== s.ogSiteName && titleHead.includes(s.ogSiteName) && wordCount(titleHead) <= 5)
+    b.scalar("name", titleHead, id, S + 0.01);
+  b.scalar("name", s.ogSiteName, id, S);
+  b.scalar("name", titleHead, id, W);
+  b.scalar("tagline", s.h1, id, P);
+  b.scalar("tagline", s.ogTitle, id, W);
+  b.scalar("description", s.metaDescription ?? s.ogDescription, id, P);
+  b.scalar("description", s.heroText, id, W);
+
+  if (s.themeColor) b.list("brandColors", [s.themeColor.toLowerCase()], id, P);
+  b.list("brandColors", s.cssColors, id, W);
+  b.list("socialProof", s.quotes.map((q) => `“${q}”`), id, P);
+  b.list("brandVoice", findBrandVoice([s.h1, s.heroText, ...s.sections.map((x) => x.heading)].join(" "), `${s.h1 ?? ""} ${s.heroText ?? ""}`), id, P);
+
+  fromSections(b, s.sections, id);
+}
+
+function fromSections(b: FactBuilder, sections: Section[], id: string) {
+  const { prominent: P, weak: W } = CONFIDENCE;
+  let sawFeatureSection = false;
+  for (const sec of sections) {
+    const items = sec.items.filter((i) => wordCount(i) >= 2 && wordCount(i) <= 20);
+    if (FEATURE_HEADING.test(sec.heading)) {
+      sawFeatureSection = true;
+      b.list("features", items, id, P);
+    }
+    if (USECASE_HEADING.test(sec.heading)) b.list("useCases", items, id, P);
+    if (AUDIENCE_HEADING.test(sec.heading)) b.list("audience", items.filter((i) => wordCount(i) <= 8), id, P);
+    if (PROBLEM_HEADING.test(sec.heading)) b.list("problems", [...items, ...sec.paragraphs.filter((p) => wordCount(p) <= 30)], id, P);
+  }
+  if (!sawFeatureSection) {
+    // Fallback: short card titles anywhere on the page usually name features.
+    const cards = sections
+      .filter((s) => !/pric|plans?\b|faq|question/i.test(s.heading))
+      .flatMap((s) => s.items)
+      .filter((i) => wordCount(i) >= 2 && wordCount(i) <= 8 && !/[$€£¥]\s?\d/.test(i) && !PAGE_CHROME.test(i));
+    b.list("features", cards.slice(0, 12), id, W);
+  }
+}
+
+function fromText(b: FactBuilder, text: string, id: string, isMetadata: boolean) {
+  // Metadata text was already mapped field by field; only pricing/platform cues are still useful.
+  const H = CONFIDENCE.heuristic;
+  if (!isMetadata) {
+    b.list("audience", findAudience(text), id, H);
+    b.list("problems", findProblems(text), id, H);
+    b.list("benefits", findBenefits(text), id, H);
+    b.list("useCases", findUseCases(text), id, H);
+    b.list("socialProof", findSocialProof(text), id, H);
+    b.list("competitors", findCompetitors(text), id, H);
+    b.list("brandVoice", findBrandVoice(text), id, CONFIDENCE.weak);
+    const tiers = findPriceTiers(text);
+    b.tiers(tiers, id, H);
+    b.pricing(inferPricingModel(text, tiers), id, H);
+  }
+  b.list("platforms", findPlatforms(text), id, isMetadata ? CONFIDENCE.prominent : H);
+}
+
+/** Markdown/plain-text documents: treat `#` lines and `Title:` lines as headings. */
+export function markdownSections(text: string): Section[] {
+  const out: Section[] = [];
+  let cur: Section | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const h = line.match(/^(#{1,4})\s+(.+)$/) ?? line.match(/^()([A-Z][\w '’&/-]{2,40}):\s*$/);
+    if (h) {
+      cur = { heading: clean(h[2]!), level: h[1]?.length || 2, items: [], paragraphs: [] };
+      out.push(cur);
+      continue;
+    }
+    const li = line.match(/^\s*(?:[-*+•]|\d+[.)])\s+(.+)$/);
+    if (cur && li) cur.items.push(clean(li[1]!.replace(/\*\*/g, "")));
+    else if (cur && line.trim()) cur.paragraphs.push(clean(line));
+  }
+  return out;
+}
+
+function arr(v: string | string[] | undefined): string[] {
+  if (!v) return [];
+  if (Array.isArray(v)) return v.map(String);
+  return v.split(/\s*[;\n]\s*|\s*,\s*(?=[A-Za-z#])/).filter(Boolean);
+}
+
+function arrObj(v: unknown): Record<string, unknown>[] {
+  if (!v) return [];
+  return (Array.isArray(v) ? v : [v]).filter((x): x is Record<string, unknown> => !!x && typeof x === "object");
+}
+
+/** JSON-LD text that may be a string, an array, or {"@value": …} objects. */
+function strList(v: unknown): string[] {
+  const one = (x: unknown): string | undefined =>
+    typeof x === "string" ? x : x && typeof x === "object" ? str((x as Record<string, unknown>)["@value"]) : undefined;
+  const items = Array.isArray(v) ? v.map(one) : [one(v)];
+  return items.filter((x): x is string => !!x).flatMap((x) => arr(x));
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === "string" ? v : undefined;
+}
+
+function norm(s: string): string {
+  return s.toLowerCase().replace(/[^\p{L}\p{N}#]+/gu, " ").trim();
+}
