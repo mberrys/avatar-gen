@@ -1,18 +1,33 @@
+import { randomBytes } from "node:crypto";
+import type { z } from "zod";
 import type { ChatResult, GuardedLlm, PromptSpec } from "../llm/opencode.js";
 import type { PreparedRun } from "../pipeline.js";
-import { generatePrompt, repairPrompt, revisePrompt } from "./prompt.js";
-import { Persona, type PersonaVersion } from "./schema.js";
+import { drawIdentity, identityOf, type IdentityDraw } from "./identity.js";
+import { PROMPT_VERSION, framePrompt, generatePrompt, repairPrompt, revisePrompt } from "./prompt.js";
+import {
+  FrameOutput, Persona, PersonaOutput, SCHEMA_VERSION,
+  type ContrastCell, type PersonaVersion,
+} from "./schema.js";
+import { checkPersona } from "./validate.js";
 
 /** The guarded path to the model; nothing here can reach the chat endpoint another way. */
 type Llm = Pick<GuardedLlm, "run">;
+type Run = Pick<PreparedRun, "facts" | "report">;
+type Usage = PersonaVersion["usage"];
 
 export interface PersonaRunOptions {
-  /** Free-text steer from the team, e.g. "skew younger" or "they now sell to agencies". */
+  /** Free-text steer from the team, e.g. "they now sell to agencies". */
   request?: string;
   /** DeepSeek reasons before it answers; too low a limit leaves no room for the json. */
   maxTokens?: number;
   temperature?: number;
   now?: () => Date;
+  /** Seed for the identity draw; random when absent. Never reaches the model. */
+  identitySeed?: number;
+  /** The contrast cell this persona is built for (set.ts). */
+  cell?: ContrastCell;
+  /** Set membership to record on the version. */
+  set?: { setId: string; index: number; of: number };
 }
 
 export class PersonaOutputError extends Error {
@@ -23,21 +38,32 @@ export class PersonaOutputError extends Error {
 
 /** At most one repair call when the json does not validate: retries cost money. */
 const MAX_CALLS = 2;
+const DEFAULT_TEMPERATURE = 0.7;
 
-interface ModelOutput {
-  persona: Persona;
-  changeNote?: string;
+export const emptyUsage = (): Usage => ({ promptTokens: 0, completionTokens: 0, calls: 0 });
+
+interface Called<T> {
+  value: T;
+  /** Top-level keys the schema does not know, e.g. a revise's changeNote. */
+  extra: Record<string, unknown>;
+  warnings: string[];
   model: string;
-  usage: PersonaVersion["usage"];
+  usage: Usage;
 }
 
-async function callForPersona(
+/**
+ * One model answer that must parse against `schema` and pass `check`. A failure gets one
+ * repair call with the errors named; after that we stop rather than spend more.
+ */
+async function callChecked<S extends z.ZodObject>(
   llm: Llm,
-  run: Pick<PreparedRun, "facts" | "report">,
+  run: Run,
   base: PromptSpec,
+  schema: S,
+  check: (value: z.infer<S>) => { errors: string[]; warnings: string[] },
   opts: PersonaRunOptions,
-): Promise<ModelOutput> {
-  const usage: PersonaVersion["usage"] = { promptTokens: 0, completionTokens: 0, calls: 0 };
+): Promise<Called<z.infer<S>>> {
+  const usage = emptyUsage();
   let prompt = base;
   let lastError = "";
   let lastRaw = "";
@@ -46,7 +72,7 @@ async function callForPersona(
   for (let i = 0; i < MAX_CALLS; i++) {
     const res: ChatResult = await llm.run(run.report, run.facts, prompt, {
       json: true,
-      temperature: opts.temperature ?? 0.7,
+      temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
       maxTokens: opts.maxTokens ?? 8000,
     });
     addUsage(usage, res);
@@ -57,31 +83,56 @@ async function callForPersona(
     if (!parsed.ok) {
       lastError = parsed.error;
     } else {
-      const { changeNote, ...rest } = parsed.value as Record<string, unknown>;
-      const check = Persona.safeParse(rest);
-      if (check.success) {
-        const out: ModelOutput = { persona: check.data, model, usage };
-        if (typeof changeNote === "string" && changeNote.trim()) out.changeNote = changeNote.trim();
-        return out;
+      const raw = parsed.value as Record<string, unknown>;
+      const known = new Set(Object.keys(schema.shape));
+      const extra = Object.fromEntries(Object.entries(raw).filter(([k]) => !known.has(k)));
+      const body = Object.fromEntries(Object.entries(raw).filter(([k]) => known.has(k)));
+      const shape = schema.safeParse(body);
+      if (shape.success) {
+        const { errors, warnings } = check(shape.data);
+        if (!errors.length) return { value: shape.data, extra, warnings, model, usage };
+        lastError = errors.slice(0, 12).map((e) => `- ${e}`).join("\n");
+      } else {
+        lastError = shape.error.issues
+          .slice(0, 12)
+          .map((iss) => `- ${iss.path.join(".") || "(root)"}: ${iss.message}`)
+          .join("\n");
       }
-      lastError = check.error.issues
-        .slice(0, 12)
-        .map((iss) => `- ${iss.path.join(".") || "(root)"}: ${iss.message}`)
-        .join("\n");
     }
     prompt = repairPrompt(base, res.content, lastError);
   }
-  throw new PersonaOutputError(`Model output did not match the persona schema after ${MAX_CALLS} calls:\n${lastError}`, lastRaw);
+  throw new PersonaOutputError(`Model output did not pass the persona checks after ${MAX_CALLS} calls:\n${lastError}`, lastRaw);
 }
+
+/** The model's persona plus the identity drawn in code: the only place the two meet. */
+export function assemblePersona(out: PersonaOutput, draw: Pick<IdentityDraw, "name" | "identity">): Persona {
+  const { styling, ...text } = out;
+  return Persona.parse({ name: draw.name, ...text, avatar: { ...draw.identity, ...styling } });
+}
+
+function personaCall(llm: Llm, run: Run, prompt: PromptSpec, opts: PersonaRunOptions) {
+  return callChecked(llm, run, prompt, PersonaOutput, (o) => checkPersona(o, run.facts, opts.request), opts);
+}
+
+/** Candidate buying situations for a set: one call, checked like a persona. */
+export async function frameSituations(llm: Llm, run: Run, count: number, opts: PersonaRunOptions = {}) {
+  return callChecked(llm, run, framePrompt(count, opts.request), FrameOutput, () => ({ errors: [], warnings: [] }), opts);
+}
+
+export const randomSeed = () => randomBytes(4).readUInt32BE(0);
 
 /** First version of a persona for a product. The preflight report must be passing. */
 export async function generatePersona(
   llm: Llm,
-  run: Pick<PreparedRun, "facts" | "report">,
+  run: Run,
   opts: PersonaRunOptions = {},
 ): Promise<Omit<PersonaVersion, "personaId">> {
-  const out = await callForPersona(llm, run, generatePrompt(opts.request), opts);
+  // The prompt is built before, and without, the identity draw.
+  const out = await personaCall(llm, run, generatePrompt(opts.request, opts.cell), opts);
+  const seed = opts.identitySeed ?? randomSeed();
+  const draw = drawIdentity(seed);
   return {
+    schemaVersion: SCHEMA_VERSION,
     version: 1,
     parentVersion: null,
     createdAt: (opts.now?.() ?? new Date()).toISOString(),
@@ -91,49 +142,77 @@ export async function generatePersona(
     product: productRef(run),
     model: out.model,
     usage: out.usage,
-    persona: out.persona,
+    persona: assemblePersona(out.value, draw),
+    ...(opts.set && opts.cell ? { set: { ...opts.set, cell: opts.cell } } : {}),
+    generation: { promptVersion: PROMPT_VERSION, temperature: opts.temperature ?? DEFAULT_TEMPERATURE, identitySeed: seed },
+    ...(out.warnings.length ? { warnings: out.warnings } : {}),
   };
 }
 
 /**
  * Next version of an existing persona, from fresh facts (re-run preflight on
  * the product's current inputs first) and an optional request from the team.
+ * The name and identity parts carry over unchanged, so the character stays
+ * recognisable; the model never sees them.
  */
 export async function revisePersona(
   llm: Llm,
-  run: Pick<PreparedRun, "facts" | "report">,
+  run: Run,
   previous: PersonaVersion,
   opts: PersonaRunOptions = {},
 ): Promise<PersonaVersion> {
-  const out = await callForPersona(llm, run, revisePrompt(previous, opts.request), opts);
+  const out = await personaCall(llm, run, revisePrompt(previous, opts.request), opts);
+  const note = typeof out.extra.changeNote === "string" && out.extra.changeNote.trim() ? out.extra.changeNote.trim() : undefined;
+  const draw = { name: previous.persona.name, identity: identityOf(previous.persona.avatar) };
   return {
     personaId: previous.personaId,
+    schemaVersion: SCHEMA_VERSION,
     version: previous.version + 1,
     parentVersion: previous.version,
     createdAt: (opts.now?.() ?? new Date()).toISOString(),
     kind: "revise",
-    changeNote: out.changeNote ?? "Revised (the model gave no change note).",
+    changeNote: note ?? "Revised (the model gave no change note).",
     ...(opts.request ? { request: opts.request } : {}),
     product: productRef(run),
     model: out.model,
     usage: out.usage,
-    persona: out.persona,
+    persona: assemblePersona(out.value, draw),
+    ...(previous.set ? { set: previous.set } : {}),
+    generation: {
+      promptVersion: PROMPT_VERSION,
+      temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
+      identitySeed: previous.generation?.identitySeed ?? null,
+    },
+    ...(out.warnings.length ? { warnings: out.warnings } : {}),
   };
 }
 
-function productRef(run: Pick<PreparedRun, "facts" | "report">): PersonaVersion["product"] {
+function productRef(run: Run): PersonaVersion["product"] {
   const ref: PersonaVersion["product"] = { factsHash: run.report.factsHash };
   if (run.facts.name?.value) ref.name = run.facts.name.value;
   return ref;
 }
 
-function addUsage(u: PersonaVersion["usage"], res: ChatResult) {
+export function addUsage(u: Usage, res: Pick<ChatResult, "usage">) {
   u.calls += 1;
   u.promptTokens += res.usage?.prompt_tokens ?? 0;
   u.completionTokens += res.usage?.completion_tokens ?? 0;
   const oc = res.usage?.opencode;
   if (typeof oc?.list_cost === "number") u.listCostUsd = round6((u.listCostUsd ?? 0) + oc.list_cost);
   if (oc?.billing_source) u.billing = oc.billing_source;
+}
+
+/** Adds one usage record into another (a set's frame call into its first persona). */
+export function mergeUsage(into: Usage, from: Usage): Usage {
+  const out: Usage = {
+    promptTokens: into.promptTokens + from.promptTokens,
+    completionTokens: into.completionTokens + from.completionTokens,
+    calls: into.calls + from.calls,
+  };
+  if (into.listCostUsd !== undefined || from.listCostUsd !== undefined) out.listCostUsd = round6((into.listCostUsd ?? 0) + (from.listCostUsd ?? 0));
+  const billing = into.billing ?? from.billing;
+  if (billing) out.billing = billing;
+  return out;
 }
 
 function parseJson(text: string): { ok: true; value: unknown } | { ok: false; error: string } {

@@ -1,0 +1,351 @@
+{
+  "segmentation": {
+    "situation": {
+      "trigger": "An endpoint got slow in production and nobody can tell which query is to blame",
+      "when": "during an incident or right after a latency alert",
+      "where": "at work, in the production stack",
+      "withWhom": "the backend team on call",
+      "currentAlternative": "a general APM tool and manual EXPLAIN runs",
+      "provenance": "stated",
+      "evidence": [
+        "problems: Slow pages with no clue which query is to blame",
+        "useCases: Debug a slow endpoint"
+      ]
+    },
+    "job": {
+      "verb": "find",
+      "object": "the query behind a slow endpoint",
+      "context": "in production, without a DBA",
+      "dimension": "functional",
+      "provenance": "stated",
+      "evidence": [
+        "useCases: Debug a slow endpoint",
+        "benefits: Cut p95 latency without a DBA"
+      ]
+    },
+    "outcomes": [
+      {
+        "direction": "minimize",
+        "metric": "time to find",
+        "object": "the query behind a latency regression",
+        "addressedBy": "features: Query fingerprinting",
+        "provenance": "inferred",
+        "evidence": [
+          "features: Query fingerprinting",
+          "problems: Slow pages with no clue which query is to blame"
+        ]
+      },
+      {
+        "direction": "minimize",
+        "metric": "likelihood of",
+        "object": "a migration slowing production",
+        "addressedBy": "features: Explain plan diff",
+        "provenance": "stated",
+        "evidence": [
+          "useCases: Review a migration before deploy"
+        ]
+      }
+    ],
+    "forces": {
+      "push": [
+        "Slow pages with no clue which query is to blame"
+      ],
+      "pull": [
+        "Cut p95 latency without a DBA",
+        "Set up in 5 minutes"
+      ],
+      "anxiety": [
+        "Another noisy, expensive tool"
+      ],
+      "habit": [
+        "General APM dashboards"
+      ],
+      "evidence": [
+        "problems: APM tools that are expensive and noisy",
+        "benefits: Set up in 5 minutes"
+      ]
+    },
+    "involvement": {
+      "value": "medium",
+      "provenance": "category-norm",
+      "evidence": [
+        "category: database performance monitoring"
+      ]
+    },
+    "risk": {
+      "value": {
+        "dominant": "performance",
+        "also": [
+          "time",
+          "financial"
+        ]
+      },
+      "provenance": "category-norm",
+      "evidence": [
+        "category: database performance monitoring",
+        "problems: APM tools that are expensive and noisy"
+      ]
+    },
+    "priceOrientation": {
+      "value": "value-conscious",
+      "provenance": "inferred",
+      "evidence": [
+        "problems: APM tools that are expensive and noisy",
+        "pricingModel: freemium"
+      ]
+    },
+    "adoption": {
+      "value": "early-adopter",
+      "provenance": "hypothesis",
+      "evidence": [
+        "audience: Backend engineers at Series A–C startups"
+      ]
+    },
+    "categoryUsage": {
+      "value": "heavy",
+      "provenance": "hypothesis",
+      "evidence": [
+        "audience: Platform teams on Postgres or MySQL"
+      ]
+    },
+    "valueEmphasis": [
+      {
+        "value": "self-direction",
+        "attribute": "Set up in 5 minutes",
+        "consequence": "they can fix performance on their own, without waiting for a DBA",
+        "provenance": "hypothesis",
+        "evidence": [
+          "benefits: Set up in 5 minutes"
+        ]
+      }
+    ],
+    "b2b": {
+      "role": "initiator",
+      "buyClass": "modified-rebuy",
+      "buyingGroup": "small-team",
+      "decisionCriteria": [
+        "time to first insight",
+        "noise of alerts",
+        "predictable price"
+      ],
+      "careerRisk": "low",
+      "provenance": "inferred",
+      "evidence": [
+        "priceTiers: Team $49/month",
+        "competitors: Datadog"
+      ]
+    }
+  },
+  "archetype": "The slow-endpoint debugger",
+  "claimedAudience": "backend engineers at startups; platform teams on Postgres",
+  "tagline": "Ships fast, watches p95, hates noisy dashboards.",
+  "summary": "A backend engineer who has become the de facto database owner. They debug slow endpoints, review migrations, and want a fast, low-noise way to find the query behind a latency regression and get the fix into production without hiring a DBA.",
+  "demographics": {
+    "ageRange": null,
+    "occupation": "Backend engineer acting as database owner",
+    "lifeStage": null,
+    "setting": "Startup product engineering team running Postgres or MySQL",
+    "provenance": "stated",
+    "evidence": [
+      "audience: Backend engineers at Series A–C startups",
+      "audience: Platform teams on Postgres or MySQL"
+    ]
+  },
+  "goals": [
+    "Find the exact query behind a slow endpoint in minutes, not hours.",
+    "Cut p95 latency without waiting on a DBA or a long platform migration.",
+    "Get alerted in Slack when performance regresses, before users complain.",
+    "Review index changes and explain-plan diffs before deploying a migration."
+  ],
+  "frustrations": [
+    "Slow pages with no clue which query is to blame.",
+    "APM tools that are expensive and noisy.",
+    "Not knowing which query made the page slow.",
+    "Being the default DBA on top of normal backend work."
+  ],
+  "interests": [
+    {
+      "topic": "Postgres query planning and indexing",
+      "why": "Index suggestions and explain-plan diffs match how they already debug slow SQL.",
+      "intensity": 5,
+      "evidence": [
+        "audience: Platform teams on Postgres or MySQL",
+        "features: Index suggestions",
+        "features: Explain plan diff"
+      ],
+      "provenance": "inferred"
+    },
+    {
+      "topic": "On-call and incident response",
+      "why": "They want p95 regressions surfaced in Slack before users report them.",
+      "intensity": 4,
+      "evidence": [
+        "features: Slack alerts when p95 regresses",
+        "problems: Slow pages with no clue which query is to blame"
+      ],
+      "provenance": "inferred"
+    },
+    {
+      "topic": "Startup backend architecture",
+      "why": "They work where shipping speed and production latency both matter.",
+      "intensity": 4,
+      "evidence": [
+        "audience: Backend engineers at Series A–C startups",
+        "benefits: Set up in 5 minutes"
+      ],
+      "provenance": "inferred"
+    },
+    {
+      "topic": "Developer tooling and CLI workflows",
+      "why": "They like tools that fit existing web, CLI, and Slack habits.",
+      "intensity": 4,
+      "evidence": [
+        "platforms: Slack",
+        "platforms: Web",
+        "platforms: CLI",
+        "category: developer tools"
+      ],
+      "provenance": "hypothesis"
+    },
+    {
+      "topic": "Observability tool comparisons",
+      "why": "They benchmark APM tools for cost and noise before adding another dashboard.",
+      "intensity": 3,
+      "evidence": [
+        "competitors: Datadog",
+        "competitors: pganalyze",
+        "problems: APM tools that are expensive and noisy"
+      ],
+      "provenance": "hypothesis"
+    },
+    {
+      "topic": "Postgres performance writing",
+      "why": "They read practical query-tuning write-ups and shares fixes with peers.",
+      "intensity": 3,
+      "evidence": [
+        "audience: platform teams running Postgres",
+        "audience: Platform teams on Postgres or MySQL"
+      ],
+      "provenance": "hypothesis"
+    }
+  ],
+  "consumption": {
+    "beliefs": [
+      {
+        "statement": "A monitoring tool should prove itself on my own slow endpoint before I trust it.",
+        "strength": 5,
+        "evidence": [
+          "useCases: Debug a slow endpoint",
+          "benefits: Set up in 5 minutes"
+        ],
+        "provenance": "inferred"
+      },
+      {
+        "statement": "Freemium should let my team evaluate the product without a sales call.",
+        "strength": 4,
+        "evidence": [
+          "pricingModel: freemium",
+          "priceTiers: Hobby $0"
+        ],
+        "provenance": "inferred"
+      },
+      {
+        "statement": "APM pricing should not balloon as production traffic and data grow.",
+        "strength": 4,
+        "evidence": [
+          "problems: APM tools that are expensive and noisy",
+          "competitors: Datadog"
+        ],
+        "provenance": "inferred"
+      },
+      {
+        "statement": "Performance alerts belong in Slack, where the team already reacts to incidents.",
+        "strength": 4,
+        "evidence": [
+          "features: Slack alerts",
+          "platforms: Slack"
+        ],
+        "provenance": "inferred"
+      },
+      {
+        "statement": "Index advice is only trustworthy if I can see the explain-plan diff behind it.",
+        "strength": 4,
+        "evidence": [
+          "features: Index suggestions",
+          "features: Explain plan diff"
+        ],
+        "provenance": "inferred"
+      },
+      {
+        "statement": "I should be able to cut p95 without hiring a DBA.",
+        "strength": 5,
+        "evidence": [
+          "benefits: Cut p95 latency without a DBA"
+        ],
+        "provenance": "inferred"
+      }
+    ],
+    "preferences": {
+      "pricing": "Freemium: start on $0 Hobby, move to $49/month Team when the team needs shared monitoring.",
+      "willingnessToPay": "Up to $49/month for a team plan if it clearly saves on-call time and avoids a DBA hire.",
+      "channels": [
+        "Slack",
+        "Web",
+        "CLI",
+        "Peer recommendations from backend engineers"
+      ],
+      "decisionDrivers": [
+        "Five-minute setup",
+        "Query fingerprinting that names the slow query",
+        "Index suggestions with explain-plan diffs",
+        "Slack alerts on p95 regressions",
+        "Lower cost and noise than Datadog or pganalyze"
+      ],
+      "dealBreakers": [
+        "Long sales-led onboarding before a trial",
+        "Noisy alerts that create false urgency",
+        "Pricing that scales unpredictably like APM tools",
+        "No support for Postgres or MySQL"
+      ],
+      "trustSignals": [
+        "Free Hobby tier",
+        "Explain-plan diff visible in the product",
+        "Slack alert examples",
+        "Recommendations from other backend engineers"
+      ],
+      "researchStyle": "Tries the free tier on a real slow endpoint, clicks through query fingerprints and index suggestions, then compares setup and cost against Datadog and pganalyze.",
+      "brandValues": [
+        "Technical honesty",
+        "Friendly help",
+        "A little nerdy",
+        "Low-ceremony setup"
+      ]
+    }
+  },
+  "styling": {
+    "eyes": "glasses",
+    "expression": "curious",
+    "outfit": {
+      "top": "hoodie",
+      "color": "#5b5bd6",
+      "pattern": "plain"
+    },
+    "accessories": [
+      "headphones",
+      "watch"
+    ],
+    "prop": {
+      "kind": "laptop",
+      "color": "#2d2d3a"
+    },
+    "pose": "holding-prop",
+    "palette": {
+      "primary": "#5b5bd6",
+      "secondary": "#00c2a8",
+      "accent": "#ffcf6e",
+      "background": "#f7f5ff"
+    },
+    "material": "clay",
+    "rationale": "A clay figure in the brand indigo hoodie with a teal accent and a laptop: friendly, technical, a little nerdy, like the brand voice."
+  }
+}

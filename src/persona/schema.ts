@@ -14,31 +14,140 @@ const Level = z.number().int().min(1).max(5);
 /** Short pointers to the product facts behind a claim ("audience: solo founders"). */
 const Evidence = z.array(z.string().min(1)).min(1).max(4);
 
+/**
+ * How a claim is supported. Segmentation research (see the persona segmentation report)
+ * shows a landing page carries real signal about buying situations and category norms,
+ * and almost none about a person's psychology, so every claim says which it is.
+ */
+export const PROVENANCE = ["stated", "inferred", "category-norm", "hypothesis"] as const;
+export const Provenance = z.enum(PROVENANCE);
+export type Provenance = z.infer<typeof Provenance>;
+const Tri = z.enum(["low", "medium", "high"]);
+const Grounded = { provenance: Provenance, evidence: Evidence };
+const graded = <T extends z.ZodType>(value: T) => z.object({ value, ...Grounded });
+
 export const Interest = z.object({
   topic: z.string().min(2),
+  /** Must say how the interest connects to the job or the buying situation. */
   why: z.string().min(5),
   intensity: Level,
-  evidence: Evidence,
+  ...Grounded,
 });
 
 export const Belief = z.object({
   statement: z.string().min(5),
   strength: Level,
-  evidence: Evidence,
+  ...Grounded,
 });
 
 export const ConsumptionProfile = z.object({
   beliefs: z.array(Belief).min(3).max(8),
   preferences: z.object({
     pricing: z.string().min(3),
+    /** Relative to the stated price tiers; never an invented number. */
     willingnessToPay: z.string().min(3),
     channels: z.array(z.string()).min(1).max(6),
     decisionDrivers: z.array(z.string()).min(2).max(6),
     dealBreakers: z.array(z.string()).min(1).max(5),
     trustSignals: z.array(z.string()).min(1).max(5),
     researchStyle: z.string().min(3),
+    /** The brand's personality as its copy signals it: a property of the product, not the person. */
     brandValues: z.array(z.string()).min(1).max(5),
   }),
+});
+
+/* ---------- segmentation: the persona's core, independent of identity ---------- */
+
+/** Perceived-risk components (Jacoby & Kaplan 1972, plus time). */
+export const RISKS = ["financial", "performance", "physical", "psychological", "social", "time"] as const;
+/** Schwartz's ten basic values. */
+export const SCHWARTZ_VALUES = [
+  "self-direction", "stimulation", "hedonism", "achievement", "power",
+  "security", "conformity", "tradition", "benevolence", "universalism",
+] as const;
+export const ADOPTION = ["innovator", "early-adopter", "early-majority", "late-majority", "laggard"] as const;
+export const PRICE_ORIENTATION = ["price-conscious", "value-conscious", "deal-prone", "quality-signal", "prestige"] as const;
+export const CATEGORY_USAGE = ["light", "medium", "heavy"] as const;
+
+/** The buying situation (Belk 1975; category entry point "W's"). */
+export const BuyingSituation = z.object({
+  /** Why now: the moment that sends them looking. */
+  trigger: z.string().min(5),
+  when: z.string().nullable(),
+  where: z.string().nullable(),
+  withWhom: z.string().nullable(),
+  /** What they use today: "nothing", "a spreadsheet", a competitor. */
+  currentAlternative: z.string().min(2),
+  ...Grounded,
+});
+
+/** Job statement grammar: verb + object + context. */
+export const JobStatement = z.object({
+  verb: z.string().min(2),
+  object: z.string().min(2),
+  context: z.string().min(3),
+  dimension: z.enum(["functional", "emotional", "social"]),
+  ...Grounded,
+});
+
+/** Desired outcome: direction + metric + object. Never importance or satisfaction numbers. */
+export const DesiredOutcome = z.object({
+  direction: z.enum(["minimize", "increase"]),
+  metric: z.string().min(3),
+  object: z.string().min(3),
+  /** The product claim that answers it, as "<fact key>: <claim>", or null. */
+  addressedBy: z.string().nullable(),
+  ...Grounded,
+});
+
+/** Organisational buying: buying-centre role (Webster & Wind 1972) and buy class (Robinson et al. 1967). */
+export const B2BLayer = z.object({
+  role: z.enum(["initiator", "user", "influencer", "gatekeeper", "decider", "buyer"]),
+  buyClass: z.enum(["new-task", "modified-rebuy", "straight-rebuy"]),
+  buyingGroup: z.enum(["solo", "small-team", "committee"]),
+  decisionCriteria: z.array(z.string()).min(1).max(5),
+  careerRisk: Tri,
+  ...Grounded,
+});
+
+/** A Schwartz value reached through a means-end ladder: attribute -> consequence -> value. */
+export const ValueEmphasis = z.object({
+  value: z.enum(SCHWARTZ_VALUES),
+  attribute: z.string().min(3),
+  consequence: z.string().min(5),
+  provenance: z.literal("hypothesis"),
+  evidence: Evidence,
+});
+
+export const Segmentation = z.object({
+  situation: BuyingSituation,
+  job: JobStatement,
+  outcomes: z.array(DesiredOutcome).min(1).max(4),
+  /** The seller's intended forces of progress, read from the copy; always seller claims. */
+  forces: z.object({
+    push: z.array(z.string()).max(3),
+    pull: z.array(z.string()).max(3),
+    anxiety: z.array(z.string()).max(3),
+    habit: z.array(z.string()).max(3),
+    evidence: Evidence,
+  }),
+  involvement: graded(Tri),
+  risk: graded(z.object({ dominant: z.enum(RISKS), also: z.array(z.enum(RISKS)).max(2) })),
+  priceOrientation: graded(z.enum(PRICE_ORIENTATION)),
+  adoption: graded(z.enum(ADOPTION)),
+  categoryUsage: graded(z.enum(CATEGORY_USAGE)),
+  valueEmphasis: z.array(ValueEmphasis).max(2).optional(),
+  b2b: B2BLayer.optional(),
+});
+export type Segmentation = z.infer<typeof Segmentation>;
+
+/** Every field nullable: unknown beats invented. Life stage only as a product-relevant situation. */
+export const Demographics = z.object({
+  ageRange: z.string().nullable(),
+  occupation: z.string().nullable(),
+  lifeStage: z.string().nullable(),
+  setting: z.string().nullable(),
+  ...Grounded,
 });
 
 export const BODY_SHAPES = ["bean", "round", "pear", "tall", "stocky", "broad", "fat"] as const;
@@ -113,33 +222,85 @@ export const AvatarSpec = z.object({
   pose: z.enum(POSES),
   palette: z.object({ primary: Hex, secondary: Hex, accent: Hex, background: Hex }),
   material: z.enum(MATERIALS),
-  /** One line on why these choices fit the persona and brand. */
+  /** One line on why the styling (outfit, prop, pose, palette) fits the situation and brand. Never about identity. */
   rationale: z.string().min(10),
 });
 
-export const Persona = z.object({
-  name: z.string().min(2),
+/** Avatar parts that show who the persona is. Drawn in code (identity.ts), never by the text model. */
+const IDENTITY_KEYS = {
+  bodyShape: true, headShape: true, skinTone: true, hair: true,
+  headCovering: true, facialHair: true, mobility: true, assistive: true,
+} as const;
+export const AvatarIdentity = AvatarSpec.pick(IDENTITY_KEYS);
+export type AvatarIdentity = z.infer<typeof AvatarIdentity>;
+/** Avatar parts that may follow the persona's situation and the brand: chosen by the model. */
+export const AvatarStyling = AvatarSpec.omit(IDENTITY_KEYS);
+export type AvatarStyling = z.infer<typeof AvatarStyling>;
+export const IDENTITY_PARTS = Object.keys(IDENTITY_KEYS) as (keyof typeof IDENTITY_KEYS)[];
+
+/**
+ * What the text model returns. Key order matters: a model writes json left to right, so
+ * segmentation comes first and there is no name, so nothing identity-coded can steer
+ * the behavioural fields.
+ */
+export const PersonaOutput = z.object({
+  segmentation: Segmentation,
+  /** Situation-based, e.g. "The month-end reconciler". */
   archetype: z.string().min(3),
+  /** The seller's stated target audience, kept as a claim. */
+  claimedAudience: z.string().nullable(),
   tagline: z.string().min(5),
   summary: z.string().min(30),
-  demographics: z.object({
-    ageRange: z.string(),
-    occupation: z.string(),
-    lifeStage: z.string(),
-    setting: z.string(),
-  }),
+  demographics: Demographics,
   goals: z.array(z.string()).min(2).max(6),
   frustrations: z.array(z.string()).min(2).max(6),
-  interests: z.array(Interest).min(4).max(10),
+  interests: z.array(Interest).min(3).max(8),
   consumption: ConsumptionProfile,
+  styling: AvatarStyling,
+});
+export type PersonaOutput = z.infer<typeof PersonaOutput>;
+
+/**
+ * A stored persona. Versions saved before schema 2 lack segmentation and provenance,
+ * so those load as absent here; new versions always carry them (PersonaOutput checks).
+ */
+export const Persona = z.object({
+  /** Chosen in code together with the identity parts. */
+  name: z.string().min(2),
+  segmentation: Segmentation.optional(),
+  archetype: z.string().min(3),
+  claimedAudience: z.string().nullable().optional(),
+  tagline: z.string().min(5),
+  summary: z.string().min(30),
+  demographics: Demographics.partial({ provenance: true, evidence: true }),
+  goals: z.array(z.string()).min(2).max(6),
+  frustrations: z.array(z.string()).min(2).max(6),
+  interests: z.array(Interest.partial({ provenance: true })).min(3).max(10),
+  consumption: ConsumptionProfile.extend({
+    beliefs: z.array(Belief.partial({ provenance: true })).min(3).max(8),
+  }),
+  /** Identity draw merged with the model's styling. */
   avatar: AvatarSpec,
 });
 export type Persona = z.infer<typeof Persona>;
 export type AvatarSpec = z.infer<typeof AvatarSpec>;
 
+/** The contrast cell a persona was built for (code assigns it; see set.ts). */
+export const ContrastCell = z.object({
+  situation: z.string().nullable(),
+  adoption: z.enum(ADOPTION).nullable(),
+  priceOrientation: z.enum(PRICE_ORIENTATION).nullable(),
+  categoryUsage: z.enum(CATEGORY_USAGE).nullable(),
+});
+export type ContrastCell = z.infer<typeof ContrastCell>;
+
+/** Current persona schema version; files without one are 1. */
+export const SCHEMA_VERSION = 2;
+
 /** A saved version of a persona, with everything needed to trace and reproduce it. */
 export const PersonaVersion = z.object({
   personaId: z.string(),
+  schemaVersion: z.number().int().min(1).default(1),
   version: z.number().int().min(1),
   parentVersion: z.number().int().min(1).nullable(),
   createdAt: z.string(),
@@ -161,6 +322,16 @@ export const PersonaVersion = z.object({
     billing: z.string().optional(),
   }),
   persona: Persona,
+  /** Set membership, when the persona was made as one of a contrasting set. */
+  set: z
+    .object({ setId: z.string(), index: z.number().int().min(0), of: z.number().int().min(1), cell: ContrastCell })
+    .optional(),
+  /** How it was made, so a run can be compared and reproduced. */
+  generation: z
+    .object({ promptVersion: z.string(), temperature: z.number(), identitySeed: z.number().int().nullable() })
+    .optional(),
+  /** Non-fatal check findings shown with the persona (validate.ts). */
+  warnings: z.array(z.string()).optional(),
   /**
    * Clip weights a ClipSelector chose for this version (src/motion/selector.ts), stored so
    * the idle program can be rebuilt without calling the selector again.
@@ -170,3 +341,23 @@ export const PersonaVersion = z.object({
     .optional(),
 });
 export type PersonaVersion = z.infer<typeof PersonaVersion>;
+
+/** The frame call's answer: candidate buying situations a set of personas is built around. */
+export const FrameOutput = z.object({
+  /** The product category in buyers' words, cited by category-norm claims. */
+  category: z.string().min(2),
+  situations: z
+    .array(
+      z.object({
+        /** Short, distinct name for the situation, e.g. "first slow-query incident". */
+        label: z.string().min(3),
+        trigger: z.string().min(5),
+        currentAlternative: z.string().min(2),
+        provenance: Provenance,
+        evidence: Evidence,
+      }),
+    )
+    .min(2)
+    .max(6),
+});
+export type FrameOutput = z.infer<typeof FrameOutput>;

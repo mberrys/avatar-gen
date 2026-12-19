@@ -6,7 +6,8 @@ import { dirname, resolve } from "node:path";
 import { prepareRun, type PreparedRun } from "./pipeline.js";
 import { formatReport } from "./preflight/format.js";
 import { ConfigError, GuardedLlm, OpencodeClient, PreflightBlockedError, loadLlmConfig } from "./llm/opencode.js";
-import { PersonaOutputError, generatePersona, revisePersona } from "./persona/generate.js";
+import { PersonaOutputError, revisePersona } from "./persona/generate.js";
+import { DEFAULT_SET_SIZE, MAX_SET_SIZE, generatePersonaSet } from "./persona/set.js";
 import { DEFAULT_PERSONA_ROOT, loadVersion, newPersonaId, saveVersion } from "./persona/store.js";
 import { formatPersona } from "./persona/format.js";
 import type { PersonaVersion } from "./persona/schema.js";
@@ -15,7 +16,7 @@ const HELP = `avatar-gen — product personas and claymation avatar specs
 
 Usage:
   avatar-gen preflight [inputs] [--json] [--out FILE]
-  avatar-gen persona   [inputs] [--request TEXT] [--root DIR] [--json]
+  avatar-gen persona   [inputs] [--count N] [--request TEXT] [--root DIR] [--json]
   avatar-gen revise    PERSONA [inputs] [--request TEXT] [--json]
   avatar-gen show      PERSONA [--json]
   avatar-gen check-api
@@ -31,8 +32,11 @@ Inputs:
 preflight   Read inputs, extract product facts, and check there is enough to
             produce interests, consumption beliefs/preferences and a 3D avatar
             spec. Makes no paid call. Exits 0 when ready, 2 when not.
-persona     Preflight, then (only if it passes) one paid model call to create
-            version 1 of a persona under --root (default ./personas).
+persona     Preflight, then (only if it passes) create version 1 of a set of
+            --count contrasting personas (default ${DEFAULT_SET_SIZE}, max ${MAX_SET_SIZE}) under --root
+            (default ./personas). Costs 1 call to frame the buying situations
+            plus 1 call per persona (each may need 1 repair). --count 1 makes a
+            single persona in 1 call. Appearance is drawn in code, never by the model.
 revise      Make the next version of PERSONA (a persona folder). Re-reads the
             inputs saved with it unless you pass new ones, re-runs preflight,
             and applies --request, e.g. --request "they now sell to agencies".
@@ -52,6 +56,7 @@ const INPUT_OPTIONS = {
   out: { type: "string" },
   request: { type: "string" },
   root: { type: "string" },
+  count: { type: "string" },
 } as const;
 
 type Values = ReturnType<typeof parseCli>["values"];
@@ -122,13 +127,21 @@ function gate(run: PreparedRun): boolean {
 }
 
 async function persona(run: PreparedRun, inputs: Inputs, values: Values): Promise<number> {
+  const count = values.count === undefined ? DEFAULT_SET_SIZE : Number(values.count);
+  if (!Number.isInteger(count) || count < 1 || count > MAX_SET_SIZE) {
+    process.stderr.write(`--count must be a whole number from 1 to ${MAX_SET_SIZE}\n`);
+    return 64;
+  }
   if (!gate(run)) return 2;
   const llm = new GuardedLlm(loadLlmConfig());
-  const opts = values.request ? { request: values.request } : {};
-  const draft = await generatePersona(llm, run, opts);
+  const drafts = await generatePersonaSet(llm, run, { count, ...(values.request ? { request: values.request } : {}) });
   const root = values.root ?? DEFAULT_PERSONA_ROOT;
-  const v: PersonaVersion = { personaId: newPersonaId(root, draft.product.name, draft.persona.name), ...draft, inputs };
-  return report(v, await saveVersion(root, v), values);
+  for (const draft of drafts) {
+    const v: PersonaVersion = { personaId: newPersonaId(root, draft.product.name, draft.persona.name), ...draft, inputs };
+    report(v, await saveVersion(root, v), values);
+    if (drafts.length > 1) process.stdout.write("\n");
+  }
+  return 0;
 }
 
 async function revise(ref: string | undefined, values: Values): Promise<number> {
