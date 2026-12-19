@@ -35,7 +35,10 @@ export function formatPersona(v: PersonaVersion): string {
     `  Values: ${c.preferences.brandValues.join(", ")}`,
     "",
     "AVATAR (claymation spec)",
-    `  ${a.material} ${a.bodyShape} body, ${a.headShape} head, ${a.hair.style} hair ${a.hair.color}, ${a.eyes} eyes, ${a.expression}`,
+    `  ${a.material} ${a.bodyShape} body, ${a.headShape} head, skin ${a.skinTone}, ${a.hair.style} hair ${a.hair.color}, ${a.eyes} eyes, ${a.expression}`,
+    ...(a.headCovering !== "none" || a.facialHair !== "none" || a.mobility !== "standing" || a.assistive.length
+      ? [`  head covering: ${a.headCovering}; facial hair: ${a.facialHair}; mobility: ${a.mobility}; assistive: ${a.assistive.join(", ") || "none"}`]
+      : []),
     `  ${a.outfit.pattern} ${a.outfit.top} ${a.outfit.color}; accessories: ${a.accessories.join(", ") || "none"}; prop: ${a.prop.kind} ${a.prop.color}; pose: ${a.pose}`,
     `  palette ${a.palette.primary} ${a.palette.secondary} ${a.palette.accent} on ${a.palette.background}`,
     `  ${a.rationale}`,
