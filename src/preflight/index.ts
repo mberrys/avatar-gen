@@ -146,8 +146,13 @@ export function factsForPrompt(f: ProductFacts) {
   };
 }
 
+/**
+ * Fingerprint of everything preflight judged: values, confidence, provenance
+ * and corpus size. Warnings are left out because they don't change readiness.
+ */
 export function factsHash(f: ProductFacts): string {
-  return createHash("sha256").update(JSON.stringify(factsForPrompt(f))).digest("hex").slice(0, 16);
+  const { warnings: _w, ...judged } = f;
+  return createHash("sha256").update(JSON.stringify(judged)).digest("hex").slice(0, 16);
 }
 
 function round(n: number): number {

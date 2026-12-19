@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { extname, basename } from "node:path";
+import { extname, relative, resolve, sep } from "node:path";
 import { ProductMetadata, type SourceDoc } from "../types.js";
 import { htmlToText } from "../extract/html.js";
 
@@ -91,10 +91,10 @@ const HTML_EXT = new Set([".html", ".htm"]);
 /** Read a document from disk: markdown, text, HTML, PDF or a JSON metadata file. */
 export async function intakeDocument(path: string): Promise<SourceDoc> {
   const ext = extname(path).toLowerCase();
-  const id = `document:${basename(path)}`;
+  const id = `document:${docKey(path)}`;
   if (ext === ".json") {
     const raw = JSON.parse(await readFile(path, "utf8"));
-    return { ...intakeMetadata(raw, path), id: `metadata:${basename(path)}` };
+    return { ...intakeMetadata(raw, path), id: `metadata:${docKey(path)}` };
   }
   if (ext === ".pdf") {
     const { extractText, getDocumentProxy } = await import("unpdf");
@@ -116,4 +116,10 @@ export async function intakeDocument(path: string): Promise<SourceDoc> {
 
 function toLf(s: string): string {
   return s.replace(/\r\n?/g, "\n");
+}
+
+/** Path relative to the working directory, with / separators, so two files with the same name stay distinct. */
+function docKey(path: string): string {
+  const rel = relative(process.cwd(), resolve(path));
+  return (rel && !rel.startsWith("..") ? rel : resolve(path)).split(sep).join("/");
 }

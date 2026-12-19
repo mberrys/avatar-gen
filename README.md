@@ -66,15 +66,17 @@ Rules live in `src/preflight/requirements.ts`.
 
 ### Spending guard
 
-`GuardedLlm.run(report, facts, messages)` is the only path to a paid call. It
-throws `PreflightBlockedError` unless the report passed **and** its
-`factsHash` matches the facts being sent. So a passing report can't be reused
-for different inputs. Step 2 builds on this.
+`GuardedLlm.run(report, facts, buildMessages)` is the only path to a paid
+call; the chat transport isn't exported. It throws `PreflightBlockedError`
+unless the report passed **and** its `factsHash` (values, confidence,
+provenance and corpus size) matches the facts given. The prompt is then built
+by `buildMessages` from those checked facts, so a passing report can't be
+reused for different inputs. Step 2 builds on this.
 
 ### opencode API
 
 ```
-cp .env.example .env   # optional: OPENCODE_API_KEY or RA_OPENCODE_API_KEY from env works
+cp .env.example .env   # optional: the CLI loads ./.env; OPENCODE_API_KEY or RA_OPENCODE_API_KEY from the environment also works
 npm run cli -- check-api   # free: lists models, confirms OPENCODE_MODEL exists
 ```
 

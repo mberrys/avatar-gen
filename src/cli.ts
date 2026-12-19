@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { prepareRun } from "./pipeline.js";
 import { formatReport } from "./preflight/format.js";
 import { ConfigError, OpencodeClient, loadLlmConfig } from "./llm/opencode.js";
@@ -89,6 +90,13 @@ async function checkApi(): Promise<number> {
     process.stderr.write(`${e instanceof ConfigError ? "Config: " : ""}${e instanceof Error ? e.message : String(e)}\n`);
     return 1;
   }
+}
+
+// Load ./.env when present (Node >= 22.12 has process.loadEnvFile). Real env vars win.
+if (existsSync(".env")) {
+  const before = { ...process.env };
+  process.loadEnvFile(".env");
+  Object.assign(process.env, before);
 }
 
 main(process.argv.slice(2)).then(

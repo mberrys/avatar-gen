@@ -73,8 +73,11 @@ class FactBuilder {
     const v = value && clean(value);
     if (!v) return;
     const cur = this.facts[key];
-    if (!cur || confidence > cur.confidence) this.facts[key] = { value: v, sources: [source], confidence };
-    else if (norm(cur.value) === norm(v) && !cur.sources.includes(source)) cur.sources.push(source);
+    if (cur && norm(cur.value) === norm(v)) {
+      // Same value: keep every source that said it, and the best confidence.
+      if (!cur.sources.includes(source)) cur.sources.push(source);
+      cur.confidence = Math.max(cur.confidence, confidence);
+    } else if (!cur || confidence > cur.confidence) this.facts[key] = { value: v, sources: [source], confidence };
   }
 
   list(key: ListKey, values: Iterable<string>, source: string, confidence: number) {
@@ -89,9 +92,10 @@ class FactBuilder {
         return e === k || (k.length > 12 && e.includes(k)) || (e.length > 12 && k.startsWith(e));
       });
       if (hit) {
-        if (!hit.sources.includes(source)) hit.sources.push(source);
-        // Corroboration by a second source raises trust a little.
-        hit.confidence = Math.min(1, Math.max(hit.confidence, confidence) + (hit.sources.length > 1 ? 0.1 : 0));
+        const newSource = !hit.sources.includes(source);
+        if (newSource) hit.sources.push(source);
+        // Corroboration by a distinct source raises trust a little, once per source.
+        hit.confidence = Math.min(1, Math.max(hit.confidence, confidence) + (newSource ? 0.1 : 0));
       } else arr.push({ value: v, sources: [source], confidence });
     }
   }
@@ -226,7 +230,7 @@ function fromHtml(b: FactBuilder, html: string, id: string, scale = 1) {
       b.scalar("name", str(ld.name), id, S);
       b.scalar("description", str(ld.description), id, S);
       b.scalar("category", str(ld.applicationCategory) ?? str(ld.category), id, S);
-      b.list("platforms", arr(ld.operatingSystem as string | string[] | undefined), id, S);
+      b.list("platforms", strList(ld.operatingSystem), id, S);
       const offers = arrObj(ld.offers);
       b.tiers(
         offers
@@ -335,10 +339,18 @@ function arrObj(v: unknown): Record<string, unknown>[] {
   return (Array.isArray(v) ? v : [v]).filter((x): x is Record<string, unknown> => !!x && typeof x === "object");
 }
 
+/** JSON-LD text that may be a string, an array, or {"@value": …} objects. */
+function strList(v: unknown): string[] {
+  const one = (x: unknown): string | undefined =>
+    typeof x === "string" ? x : x && typeof x === "object" ? str((x as Record<string, unknown>)["@value"]) : undefined;
+  const items = Array.isArray(v) ? v.map(one) : [one(v)];
+  return items.filter((x): x is string => !!x).flatMap((x) => arr(x));
+}
+
 function str(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined;
 }
 
 function norm(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9#]+/g, " ").trim();
+  return s.toLowerCase().replace(/[^\p{L}\p{N}#]+/gu, " ").trim();
 }

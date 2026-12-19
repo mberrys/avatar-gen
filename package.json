@@ -15,7 +15,7 @@
     "cli": "tsx src/cli.ts"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "dependencies": {
     "cheerio": "^1.2.0",

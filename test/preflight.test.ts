@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { extractFacts } from "../src/extract/facts.js";
+import { htmlToText } from "../src/extract/html.js";
+import { findPriceTiers } from "../src/extract/text.js";
+import { fetchPage, intakeUrl } from "../src/intake/url.js";
 import { intakeMetadata } from "../src/intake/files.js";
 import { preflight } from "../src/preflight/index.js";
 import { GuardedLlm, PreflightBlockedError, OpencodeClient, loadLlmConfig, ConfigError } from "../src/llm/opencode.js";
@@ -88,7 +91,7 @@ describe("metadata and documents", () => {
     expect(facts.brandVoice.map((v) => v.value)).toEqual(["technical", "friendly", "a little nerdy"]);
     // Facts stated in both sources are merged, not duplicated.
     const fp = facts.features.find((f) => f.value === "Query fingerprinting")!;
-    expect(fp.sources.sort()).toEqual(["document:onepager.md", "metadata:devtool-meta.json"]);
+    expect(fp.sources.sort()).toEqual(["document:test/fixtures/onepager.md", "metadata:test/fixtures/devtool-meta.json"]);
     expect(report.ready).toBe(true);
   });
 
@@ -113,30 +116,56 @@ describe("metadata and documents", () => {
   });
 });
 
+const CFG = { baseUrl: "https://api.example/v1", apiKey: "k", model: "deepseek-x", timeoutMs: 1000 };
+const okChat = () =>
+  vi.fn(async (_url: string, _init?: RequestInit) =>
+    new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }], usage: { total_tokens: 9 } }), { status: 200 }),
+  );
+
 describe("paid-run guard", () => {
-  const richFacts = async () => (await prepareRun({ documents: [fixture("devtool-meta.json"), fixture("onepager.md")] }));
+  const richFacts = async () => await prepareRun({ documents: [fixture("devtool-meta.json"), fixture("onepager.md")] });
+  const noMessages = () => [];
 
   it("never calls the model when preflight fails", async () => {
-    const chat = vi.fn();
+    const fetchImpl = okChat();
     const { facts, report } = await prepareRun({ documents: [fixture("thin-meta.json")] });
-    await expect(new GuardedLlm({ chat }).run(report, facts, [])).rejects.toBeInstanceOf(PreflightBlockedError);
-    await expect(new GuardedLlm({ chat }).run(undefined, facts, [])).rejects.toBeInstanceOf(PreflightBlockedError);
-    expect(chat).not.toHaveBeenCalled();
+    await expect(new GuardedLlm(CFG, fetchImpl).run(report, facts, noMessages)).rejects.toBeInstanceOf(PreflightBlockedError);
+    await expect(new GuardedLlm(CFG, fetchImpl).run(undefined, facts, noMessages)).rejects.toBeInstanceOf(PreflightBlockedError);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("refuses a passing report that was made for different facts", async () => {
-    const chat = vi.fn();
+    const fetchImpl = okChat();
     const { facts, report } = await richFacts();
     const changed = { ...facts, audience: [] };
-    await expect(new GuardedLlm({ chat }).run(report, changed, [])).rejects.toThrow(/different facts/);
-    expect(chat).not.toHaveBeenCalled();
+    await expect(new GuardedLlm(CFG, fetchImpl).run(report, changed, noMessages)).rejects.toThrow(/different facts/);
+    // Same values but no supporting text is a different judgment too.
+    const hollow = { ...facts, corpus: [] };
+    await expect(new GuardedLlm(CFG, fetchImpl).run(report, hollow, noMessages)).rejects.toThrow(/different facts/);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("calls the model once preflight passes", async () => {
-    const chat = vi.fn().mockResolvedValue({ content: "{}", model: "m" });
+  it("builds the prompt from the checked facts and sends an OpenAI-compatible request", async () => {
+    const fetchImpl = okChat();
     const { facts, report } = await richFacts();
-    await new GuardedLlm({ chat }).run(report, facts, [{ role: "user", content: "hi" }], { json: true });
-    expect(chat).toHaveBeenCalledOnce();
+    const out = await new GuardedLlm(CFG, fetchImpl).run(
+      report,
+      facts,
+      (checked) => [{ role: "user", content: `Persona for ${checked.name}` }],
+      { json: true },
+    );
+    expect(out.content).toBe('{"ok":true}');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe("https://api.example/v1/chat/completions");
+    const body = JSON.parse(String(init!.body));
+    expect(body).toMatchObject({ model: "deepseek-x", response_format: { type: "json_object" } });
+    expect(body.messages[0].content).toBe("Persona for Tracewell");
+    expect((init!.headers as Record<string, string>).authorization).toBe("Bearer k");
+  });
+
+  it("exposes no unguarded chat method", () => {
+    expect("chat" in new OpencodeClient(CFG)).toBe(false);
   });
 });
 
@@ -155,18 +184,17 @@ describe("opencode client", () => {
     expect(cfg.model).toBe("deepseek-v4.1-flash");
   });
 
-  it("sends an OpenAI-compatible chat request with JSON mode", async () => {
-    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) =>
-      new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }], usage: { total_tokens: 9 } }), { status: 200 }),
-    );
-    const client = new OpencodeClient({ baseUrl: "https://api.example/v1", apiKey: "k", model: "deepseek-x", timeoutMs: 1000 }, fetchImpl);
-    const out = await client.chat([{ role: "user", content: "hi" }], { json: true });
-    expect(out.content).toBe('{"ok":true}');
-    const [url, init] = fetchImpl.mock.calls[0]!;
-    expect(url).toBe("https://api.example/v1/chat/completions");
-    const body = JSON.parse(String(init!.body));
-    expect(body).toMatchObject({ model: "deepseek-x", response_format: { type: "json_object" } });
-    expect((init!.headers as Record<string, string>).authorization).toBe("Bearer k");
+  it("times out when the API sends headers and then stalls the body", async () => {
+    const fetchImpl = async (_u: string, init?: RequestInit) => {
+      const stream = new ReadableStream({
+        start(c) {
+          init?.signal?.addEventListener("abort", () => c.error(new Error("aborted")));
+        },
+      });
+      return new Response(stream, { status: 200 });
+    };
+    const client = new OpencodeClient({ ...CFG, timeoutMs: 50 }, fetchImpl);
+    await expect(client.listModels()).rejects.toThrow();
   });
 });
 
@@ -190,5 +218,63 @@ describe("line endings", () => {
     const { facts } = await prepareRun({ documents: [crlf] });
     expect(facts.features.map((f) => f.value)).toContain("Query fingerprinting groups similar queries");
     expect(facts.audience.map((a) => a.value)).toContain("Backend engineers at Series A–C startups");
+  });
+});
+
+describe("review fixes", () => {
+  it("keeps distinct non-Latin facts apart", () => {
+    const facts = extractFacts([intakeMetadata({ name: "X", features: ["团队协作", "数据分析", "任务管理"] })]);
+    expect(facts.features).toHaveLength(3);
+  });
+
+  it("survives JSON-LD value objects in operatingSystem", () => {
+    const html = `<html><head><script type="application/ld+json">{"@type":"SoftwareApplication","name":"App","operatingSystem":{"@value":"Windows"}}</script></head><body><h1>App</h1></body></html>`;
+    const facts = extractFacts([{ id: "url:x", kind: "url", origin: "x", html, text: htmlToText(html), warnings: [] }]);
+    expect(facts.platforms.map((p) => p.value)).toContain("Windows");
+  });
+
+  it("reads whole prices with thousands separators", () => {
+    expect(findPriceTiers("Team $1,000/month")).toEqual([{ name: "Team", price: "$1,000", period: "month" }]);
+    expect(findPriceTiers("Pro $49, billed yearly")[0]?.price).toBe("$49");
+  });
+
+  it("keeps visible text that sits directly in a div", () => {
+    expect(htmlToText("<body><h1>Product</h1><div>Built for small teams.</div></body>")).toBe("Product\nBuilt for small teams.");
+  });
+
+  it("adds the corroboration bonus once per distinct source", () => {
+    const html = "<body><h2>Features</h2><h3>Fast sync</h3><h3>Fast sync</h3></body>";
+    const src = (id: string) => ({ id, kind: "url" as const, origin: id, html, text: htmlToText(html), warnings: [] });
+    const once = extractFacts([src("url:a"), src("url:b")]).features.find((f) => f.value === "Fast sync")!;
+    const twice = extractFacts([src("url:a"), src("url:b"), src("url:b")]).features.find((f) => f.value === "Fast sync")!;
+    expect(twice.confidence).toBe(once.confidence);
+  });
+
+  it("skips a crawled subpage that redirects off-site", async () => {
+    const fetchImpl = async (url: string) => {
+      const res = new Response(
+        url.endsWith("/pricing") ? "<h1>Elsewhere</h1>" : '<h1>Home</h1><a href="/pricing">Pricing</a>',
+        { status: 200, headers: { "content-type": "text/html" } },
+      );
+      Object.defineProperty(res, "url", { value: url.endsWith("/pricing") ? "https://other.test/pricing" : url });
+      return res;
+    };
+    const docs = await intakeUrl("https://site.test/", { fetchImpl });
+    expect(docs).toHaveLength(2);
+    expect(docs[1]!.text).toBe("");
+    expect(docs[1]!.warnings[0]).toMatch(/redirected off-site/);
+  });
+
+  it("applies the page timeout to a stalled body", async () => {
+    const fetchImpl = async (_u: string, init?: RequestInit) => {
+      const stream = new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode("<html>"));
+          init?.signal?.addEventListener("abort", () => c.error(new Error("aborted")));
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "content-type": "text/html" } });
+    };
+    await expect(fetchPage("https://slow.test/", { fetchImpl, timeoutMs: 50 })).rejects.toThrow();
   });
 });

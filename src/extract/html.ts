@@ -3,20 +3,23 @@ import * as cheerio from "cheerio";
 const NOISE = "script,style,noscript,template,svg,iframe,canvas";
 const CHROME = "nav,footer,header nav,[role=navigation],[aria-hidden=true],.cookie,#cookie-banner";
 
-/** Visible text of a page, one block per line, nav/footer chrome removed. */
+const BLOCKS =
+  "address,article,aside,blockquote,br,dd,div,dl,dt,figcaption,figure,footer,form,h1,h2,h3,h4,h5,h6,header,hr,li,main,ol,p,pre,section,summary,table,td,th,tr,ul";
+
+/**
+ * Visible text of a page, one block per line, nav/footer chrome removed.
+ * Every text node is kept (including text sitting directly in a <div>);
+ * block elements only decide where the line breaks go.
+ */
 export function htmlToText(html: string): string {
   const $ = cheerio.load(html);
   $(NOISE).remove();
   $(CHROME).remove();
-  const blocks: string[] = [];
-  $("h1,h2,h3,h4,p,li,blockquote,td,th,figcaption,dd,dt,summary,button,a.button,span.price").each((_, el) => {
-    // Skip containers whose text is already captured via a child block.
-    if ($(el).find("p,li,h1,h2,h3,h4,blockquote").length) return;
-    const t = clean($(el).text());
-    if (t) blocks.push(t);
+  $(BLOCKS).each((_, el) => {
+    $(el).prepend("\n").append("\n");
   });
-  if (blocks.length === 0) return clean($("body").text());
-  return dedupeLines(blocks).join("\n");
+  const raw = $("body").length ? $("body").text() : $.root().text();
+  return dedupeLines(raw.split(/\n+/).map(clean).filter(Boolean)).join("\n");
 }
 
 export interface Section {

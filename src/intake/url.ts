@@ -13,6 +13,8 @@ export interface UrlIntakeOptions {
   maxBytes?: number;
   /** Render with headless Chromium (Playwright) for client-rendered sites. */
   render?: boolean;
+  /** For crawled subpages: reject a page that redirects to another host. */
+  sameHostAs?: string;
 }
 
 const USER_AGENT = "avatar-gen-preflight/0.1 (+internal product persona tool)";
@@ -33,7 +35,7 @@ export async function intakeUrl(url: string, opts: UrlIntakeOptions = {}): Promi
     const links = discoverSubpages(first.html, first.origin).slice(0, max);
     const extra = await Promise.all(
       links.map((l) =>
-        fetchPage(l, opts).catch(
+        fetchPage(l, { ...opts, sameHostAs: new URL(first.origin).host }).catch(
           (e: unknown): SourceDoc => ({
             id: `url:${l}`,
             kind: "url",
@@ -56,26 +58,29 @@ export async function fetchPage(url: string, opts: UrlIntakeOptions = {}): Promi
   let html: string;
   let finalUrl = url;
   if (opts.render) {
-    html = await renderWithPlaywright(url, opts.timeoutMs ?? 20000);
+    ({ html, finalUrl } = await renderWithPlaywright(url, opts.timeoutMs ?? 20000));
   } else {
     const f = opts.fetchImpl ?? (globalThis.fetch as FetchLike);
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 15000);
-    let res: Response;
+    // The deadline covers the whole exchange, body included, not just the headers.
     try {
-      res = await f(url, {
+      const res = await f(url, {
         headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml" },
         redirect: "follow",
         signal: ctrl.signal,
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+      const type = res.headers.get("content-type") ?? "";
+      if (type && !/html|xml|text\/plain/i.test(type)) throw new Error(`not an HTML page (${type}): ${url}`);
+      finalUrl = res.url || url;
+      html = await readCapped(res, opts.maxBytes ?? 3_000_000);
     } finally {
       clearTimeout(t);
     }
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-    const type = res.headers.get("content-type") ?? "";
-    if (type && !/html|xml|text\/plain/i.test(type)) throw new Error(`not an HTML page (${type}): ${url}`);
-    finalUrl = res.url || url;
-    html = await readCapped(res, opts.maxBytes ?? 3_000_000);
+  }
+  if (opts.sameHostAs && new URL(finalUrl).host !== opts.sameHostAs) {
+    throw new Error(`${url} redirected off-site to ${finalUrl}; skipped`);
   }
 
   const text = htmlToText(html);
@@ -146,7 +151,7 @@ async function readCapped(res: Response, max: number): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-async function renderWithPlaywright(url: string, timeoutMs: number): Promise<string> {
+async function renderWithPlaywright(url: string, timeoutMs: number): Promise<{ html: string; finalUrl: string }> {
   let pw: { chromium: { launch: (o?: object) => Promise<any> } };
   try {
     pw = (await import("playwright" as string)) as typeof pw;
@@ -161,8 +166,10 @@ async function renderWithPlaywright(url: string, timeoutMs: number): Promise<str
   const browser = await pw.chromium.launch();
   try {
     const page = await browser.newPage({ userAgent: USER_AGENT });
-    await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
-    return (await page.content()) as string;
+    const res = await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
+    // goto() resolves on 404/500 too; treat those like the fetch path does.
+    if (res && !res.ok()) throw new Error(`HTTP ${res.status()} for ${url}`);
+    return { html: (await page.content()) as string, finalUrl: page.url() as string };
   } finally {
     await browser.close();
   }
