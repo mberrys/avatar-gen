@@ -74,7 +74,7 @@ for different inputs. Step 2 builds on this.
 ### opencode API
 
 ```
-cp .env.example .env   # fill OPENCODE_API_KEY and OPENCODE_MODEL
+cp .env.example .env   # optional: OPENCODE_API_KEY or RA_OPENCODE_API_KEY from env works
 npm run cli -- check-api   # free: lists models, confirms OPENCODE_MODEL exists
 ```
 

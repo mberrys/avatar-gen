@@ -25,15 +25,20 @@ export class PreflightBlockedError extends Error {
   }
 }
 
+/** OpenCode Go (subscription) endpoint and DeepSeek V4.1 Flash id, both confirmed with `check-api`. */
+export const DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1";
+export const DEFAULT_MODEL = "deepseek-v4.1-flash";
+
 export function loadLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfig {
-  const missing = ["OPENCODE_API_KEY", "OPENCODE_MODEL"].filter((k) => !env[k]);
-  if (missing.length) {
-    throw new ConfigError(`Set ${missing.join(" and ")} (see .env.example). Run \`avatar-gen check-api\` to list model ids.`);
+  // RA_OPENCODE_API_KEY is the name already set on Michael's machine.
+  const apiKey = env.OPENCODE_API_KEY || env.RA_OPENCODE_API_KEY;
+  if (!apiKey) {
+    throw new ConfigError("Set OPENCODE_API_KEY or RA_OPENCODE_API_KEY (see .env.example).");
   }
   return {
-    baseUrl: (env.OPENCODE_BASE_URL || "https://opencode.ai/zen/v1").replace(/\/+$/, ""),
-    apiKey: env.OPENCODE_API_KEY!,
-    model: env.OPENCODE_MODEL!,
+    baseUrl: (env.OPENCODE_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, ""),
+    apiKey,
+    model: env.OPENCODE_MODEL || DEFAULT_MODEL,
     timeoutMs: Number(env.OPENCODE_TIMEOUT_MS || 120000),
   };
 }

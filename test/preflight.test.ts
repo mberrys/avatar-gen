@@ -141,10 +141,18 @@ describe("paid-run guard", () => {
 });
 
 describe("opencode client", () => {
-  it("requires key and model from the environment", () => {
+  it("requires a key and lets the environment override base URL and model", () => {
     expect(() => loadLlmConfig({})).toThrow(ConfigError);
     const cfg = loadLlmConfig({ OPENCODE_API_KEY: "k", OPENCODE_MODEL: "deepseek-x", OPENCODE_BASE_URL: "https://api.example/v1/" });
     expect(cfg.baseUrl).toBe("https://api.example/v1");
+    expect(cfg.model).toBe("deepseek-x");
+  });
+
+  it("falls back to RA_OPENCODE_API_KEY and the Go defaults", () => {
+    const cfg = loadLlmConfig({ RA_OPENCODE_API_KEY: "ra" });
+    expect(cfg.apiKey).toBe("ra");
+    expect(cfg.baseUrl).toBe("https://opencode.ai/zen/go/v1");
+    expect(cfg.model).toBe("deepseek-v4.1-flash");
   });
 
   it("sends an OpenAI-compatible chat request with JSON mode", async () => {
