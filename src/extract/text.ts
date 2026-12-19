@@ -73,7 +73,7 @@ export function findUseCases(text: string): string[] {
 // ---------- pricing ----------
 
 const PRICE_RE =
-  /(?:([A-Z][\w+ ]{1,20}?)\s*[:\-–]?\s*)?((?:US)?[$€£¥]\s?\d{1,3}(?:,\d{3})+(?:\.\d{2})?(?!\d)|(?:US)?[$€£¥]\s?\d{1,6}(?:[.,]\d{2})?(?!\d|,\d)|\d{1,3}(?:,\d{3})+(?:\.\d{2})?\s?(?:USD|EUR|GBP)|\d{1,6}(?:[.,]\d{2})?\s?(?:USD|EUR|GBP))\s*(?:\/|per\s+|a\s+)?\s*(mo(?:nth)?|yr|year|annum|week|user(?:\/mo(?:nth)?)?|seat(?:\/mo(?:nth)?)?|member|one[- ]time|lifetime)?\b/g;
+  /(?:([A-Z][\w+ ]{1,20}?)\s*[:\-–]?\s*)?((?:US)?[$€£¥]\s?\d{1,3}(?:,\d{3})+(?:\.\d{2})?(?![.,]?\d)|(?:US)?[$€£¥]\s?\d{1,6}(?:[.,]\d{2})?(?![.,]?\d)|\d{1,3}(?:,\d{3})+(?:\.\d{2})?\s?(?:USD|EUR|GBP)|\d{1,6}(?:[.,]\d{2})?\s?(?:USD|EUR|GBP))\s*(?:\/|per\s+|a\s+)?\s*(mo(?:nth)?|yr|year|annum|week|user(?:\/mo(?:nth)?)?|seat(?:\/mo(?:nth)?)?|member|one[- ]time|lifetime)?\b/g;
 
 export function findPriceTiers(text: string): PriceTier[] {
   const tiers: PriceTier[] = [];

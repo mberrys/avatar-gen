@@ -249,6 +249,11 @@ describe("review fixes", () => {
 
   it("reads whole prices with thousands separators", () => {
     expect(findPriceTiers("Team $1,000/month")).toEqual([{ name: "Team", price: "$1,000", period: "month" }]);
+    // Unsupported numeric continuations must not be truncated into a smaller price.
+    expect(findPriceTiers("Team $1,000.999/month")).toEqual([]);
+    expect(findPriceTiers("Team $1,000,00/month")).toEqual([]);
+    expect(findPriceTiers("Pro $10.5/month")).toEqual([]);
+    expect(findPriceTiers("Pro $9.99/month.")).toEqual([{ name: "Pro", price: "$9.99", period: "month" }]);
     expect(findPriceTiers("Pro $49, billed yearly")[0]?.price).toBe("$49");
   });
 
