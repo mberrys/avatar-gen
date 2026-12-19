@@ -149,7 +149,7 @@ examples/      a real persona, v1 and a revised v2
 
 ## Idle animation (design prototype)
 
-`src/motion/` turns an avatar spec into an **idle program**: which shared clips play, on which body channels, how often and at what tempo. Parts provide tags (`handheld`, `eyewear`, `dangle`), behaviours require tags, so one clip is shared by every part with the tag, and two parts that meet can unlock a combo (headphones + laptop = typing on the beat). The library lists 162 behaviours (158 clips); the clips themselves come from the Blender bake. The scheduler deals clips from a shuffle bag, so a typical avatar (54 playable clips) goes about 4 minutes before its first repeat.
+`src/motion/` turns an avatar spec into an **idle program**: which shared clips play, on which body channels, how often and at what tempo. Parts provide tags (`handheld`, `eyewear`, `dangle`), behaviours require tags, so one clip is shared by every part with the tag, and two parts that meet can unlock a combo (headphones + laptop = typing on the beat). The library lists 182 behaviours (178 clips); the clips themselves come from the Blender bake. The scheduler deals clips from a shuffle bag, so a typical avatar (54 playable clips) goes about 4 minutes before its first repeat.
 
 ```ts
 import { resolveIdleProgram, scheduleIdle, repeatStats } from "avatar-gen";

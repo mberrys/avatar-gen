@@ -19,6 +19,33 @@ const HAIR: Record<AvatarSpec["hair"]["style"], string[]> = {
   ponytail: ["long-hair", "hair-dangle", "ponytail"],
   mohawk: ["short-hair", "bouncy"],
   beanie: ["headwear"],
+  coily: ["textured", "volume"],
+  locs: ["textured", "long-hair", "hair-dangle", "locs"],
+  "box-braids": ["textured", "long-hair", "hair-dangle", "braids"],
+  cornrows: ["textured", "short-hair"],
+  twists: ["textured", "hair-dangle"],
+  puffs: ["textured", "puffs", "bouncy"],
+  "high-top-fade": ["textured", "short-hair", "volume"],
+};
+
+/** Hijab, turban and headwrap cover the hair: hair-touch clips and hair springs are off. A kippah does not. */
+const HEAD_COVERINGS: Record<AvatarSpec["headCovering"], string[]> = {
+  none: [],
+  hijab: ["head-covering", "covers-hair"],
+  turban: ["head-covering", "covers-hair"],
+  headwrap: ["head-covering", "covers-hair"],
+  kippah: ["kippah"],
+};
+const FACIAL_HAIR: Record<AvatarSpec["facialHair"], string[]> = {
+  none: [],
+  stubble: ["stubble"],
+  beard: ["beard"],
+  moustache: ["moustache"],
+};
+const ASSISTIVE: Record<AvatarSpec["assistive"][number], string[]> = {
+  cane: ["cane"],
+  "hearing-aids": ["hearing-aid"],
+  "prosthetic-arm": ["prosthetic-arm"],
 };
 
 const EYES: Record<AvatarSpec["eyes"], string[]> = {
@@ -98,13 +125,31 @@ export function partsFor(spec: AvatarSpec): PartManifest[] {
   const parts: PartManifest[] = [
     { part: `body/${spec.bodyShape}`, tags: [`body:${spec.bodyShape}`] },
     { part: `head/${spec.headShape}`, tags: [`head:${spec.headShape}`] },
-    { part: `hair/${spec.hair.style}`, tags: HAIR[spec.hair.style] },
+    // A hair-covering wrap hides the hair, so the hair's own tags (and its clips) drop out.
+    { part: `hair/${spec.hair.style}`, tags: HEAD_COVERINGS[spec.headCovering].includes("covers-hair") ? [] : HAIR[spec.hair.style] },
+    { part: `covering/${spec.headCovering}`, tags: HEAD_COVERINGS[spec.headCovering] },
+    { part: `facial-hair/${spec.facialHair}`, tags: FACIAL_HAIR[spec.facialHair] },
     { part: `eyes/${spec.eyes}`, tags: EYES[spec.eyes] },
     { part: `top/${spec.outfit.top}`, tags: TOPS[spec.outfit.top] },
     // Persona traits are parts too: expression and pose select behaviours the same way.
     { part: `expression/${spec.expression}`, tags: [`mood:${spec.expression}`] },
     { part: `pose/${spec.pose}`, tags: [`pose:${spec.pose}`], holds: POSE_HOLDS[spec.pose] },
   ];
+  if (spec.mobility === "wheelchair") {
+    // Seated: the feet rest on the footplate, so no clip may move them.
+    parts.push({
+      part: "mobility/wheelchair",
+      tags: ["seated", "wheelchair"],
+      holds: [
+        { channel: "foot_L", rest: false },
+        { channel: "foot_R", rest: false },
+      ],
+    });
+  }
+  for (const a of new Set(spec.assistive)) {
+    // A cane can lean on the body for a moment, so its hand can be borrowed.
+    parts.push({ part: `assistive/${a}`, tags: ASSISTIVE[a], ...(a === "cane" ? { holds: [{ channel: "hand_L" as Channel, rest: true }] } : {}) });
+  }
   for (const acc of new Set(spec.accessories)) {
     if (acc !== "none") parts.push({ part: `accessory/${acc}`, tags: ACCESSORIES[acc] });
   }

@@ -48,6 +48,10 @@ function randomSpecs(n: number, seed = 7): AvatarSpec[] {
       prop: { kind: pick(S.PROPS), color: "#000000" },
       pose: pick(S.POSES),
       material: pick(S.MATERIALS),
+      headCovering: r() < 0.15 ? pick(S.HEAD_COVERINGS) : "none",
+      facialHair: r() < 0.3 ? pick(S.FACIAL_HAIR) : "none",
+      mobility: r() < 0.1 ? "wheelchair" : "standing",
+      assistive: r() < 0.1 ? [pick(S.ASSISTIVE)] : [],
     });
   });
 }
@@ -116,6 +120,32 @@ describe("resolveIdleProgram", () => {
     expect(p.events.map((e) => e.id)).not.toContain("hair_tuck");
     expect(p.procedural).toContain("dangle_spring");
     expect(p.procedural).not.toContain("hair_spring");
+  });
+
+  it("keeps hair-touch clips off a hijab, turban or headwrap, and gives the covering its own", () => {
+    for (const headCovering of ["hijab", "turban", "headwrap"] as const) {
+      const p = resolveIdleProgram(spec({ hair: { style: "long", color: "#000000" }, headCovering }));
+      const ids = p.events.map((e) => e.id);
+      for (const id of ["hair_tuck", "hair_flip", "scratch_head", "pat_hair", "twirl_loc"]) expect(ids, `${headCovering} ${id}`).not.toContain(id);
+      expect(ids).toContain("adjust_covering");
+      expect(p.procedural).not.toContain("hair_spring");
+    }
+  });
+
+  it("never moves the feet of a wheelchair user, and keeps the pool full with seated clips", () => {
+    const p = resolveIdleProgram(spec({ mobility: "wheelchair" }));
+    for (const e of p.events) {
+      expect(e.channels.some((c) => c.startsWith("foot_")), e.id).toBe(false);
+      if (e.mirror) expect(e.mirror.channels.some((c) => c.startsWith("foot_")), e.id).toBe(false);
+    }
+    const ids = p.events.map((e) => e.id);
+    expect(ids).toEqual(expect.arrayContaining(["wheel_nudge", "seated_lean_back"]));
+    expect(ids).not.toContain("small_hop");
+  });
+
+  it("gives textured hair and facial hair their own care clips", () => {
+    expect(resolveIdleProgram(spec({ hair: { style: "locs", color: "#000000" } })).events.map((e) => e.id)).toContain("twirl_loc");
+    expect(resolveIdleProgram(spec({ facialHair: "beard" })).events.map((e) => e.id)).toContain("stroke_beard");
   });
 
   it("only types on a laptop in the holding pose", () => {
@@ -283,5 +313,20 @@ describe("scheduleIdle", () => {
     expect(median(first)).toBeGreaterThanOrEqual(180);
     expect(pct(first, 0.05)).toBeGreaterThanOrEqual(120);
     expect(median(share)).toBeLessThanOrEqual(0.2);
+  });
+});
+
+describe("appearance schema", () => {
+  it("snaps any skin hex to the curated scale and loads the old body name", () => {
+    const a = S.AvatarSpec.parse({ ...BASE, skinTone: "#00ff00", bodyShape: "chunky" });
+    expect(S.SKIN_TONES).toContain(a.skinTone);
+    expect(a.bodyShape).toBe("stocky");
+    expect(S.SKIN_TONES).toHaveLength(19);
+    expect(S.AvatarSpec.parse({ ...BASE, skinTone: "#292420" }).skinTone).toBe("#292420");
+  });
+
+  it("defaults the new fields so older persona versions still load", () => {
+    const a = S.AvatarSpec.parse(BASE);
+    expect(a).toMatchObject({ headCovering: "none", facialHair: "none", mobility: "standing", assistive: [] });
   });
 });

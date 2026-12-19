@@ -41,9 +41,40 @@ export const ConsumptionProfile = z.object({
   }),
 });
 
-export const BODY_SHAPES = ["bean", "round", "pear", "tall", "chunky"] as const;
+export const BODY_SHAPES = ["bean", "round", "pear", "tall", "stocky", "broad", "fat"] as const;
 export const HEAD_SHAPES = ["round", "oval", "square", "egg"] as const;
-export const HAIR_STYLES = ["bald", "buzz", "short", "curly", "bob", "long", "bun", "ponytail", "mohawk", "beanie"] as const;
+export const HAIR_STYLES = [
+  "bald", "buzz", "short", "curly", "bob", "long", "bun", "ponytail", "mohawk", "beanie",
+  "coily", "locs", "box-braids", "cornrows", "twists", "puffs", "high-top-fade",
+] as const;
+export const HEAD_COVERINGS = ["none", "hijab", "turban", "headwrap", "kippah"] as const;
+export const FACIAL_HAIR = ["none", "stubble", "beard", "moustache"] as const;
+export const MOBILITY = ["standing", "wheelchair"] as const;
+export const ASSISTIVE = ["cane", "hearing-aids", "prosthetic-arm"] as const;
+
+/**
+ * The skin scale: the 10 Monk Skin Tone (MST) reference colours and a midpoint between
+ * each neighbouring pair, light to dark. A skin tone is always one of these; any other
+ * hex (an older persona, or a model's guess) snaps to the nearest, so skin can never
+ * come out grey, green, pure black or a brand colour.
+ */
+const MST = ["#f6ede4", "#f3e7db", "#f7ead0", "#eadaba", "#d7bd96", "#a07e56", "#825c43", "#604134", "#3a312a", "#292420"];
+const mix = (a: string, b: string) =>
+  "#" + [1, 3, 5].map((i) => Math.round((parseInt(a.slice(i, i + 2), 16) + parseInt(b.slice(i, i + 2), 16)) / 2).toString(16).padStart(2, "0")).join("");
+export const SKIN_TONES: readonly string[] = MST.flatMap((t, i) => (i < MST.length - 1 ? [t, mix(t, MST[i + 1]!)] : [t]));
+
+export function nearestSkinTone(hex: string): string {
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [r, g, b] = rgb(hex);
+  let best = SKIN_TONES[0]!;
+  let bestD = Infinity;
+  for (const t of SKIN_TONES) {
+    const [r2, g2, b2] = rgb(t);
+    const d = 2 * (r! - r2!) ** 2 + 4 * (g! - g2!) ** 2 + 3 * (b! - b2!) ** 2;
+    if (d < bestD) [best, bestD] = [t, d];
+  }
+  return best;
+}
 export const EYE_STYLES = ["dots", "round", "sleepy", "sparkle", "glasses"] as const;
 export const EXPRESSIONS = ["smile", "grin", "focused", "curious", "calm", "determined", "surprised"] as const;
 export const TOPS = ["tee", "hoodie", "sweater", "shirt", "blazer", "apron", "lab-coat", "jacket", "overalls"] as const;
@@ -56,10 +87,20 @@ export const POSES = ["wave", "thumbs-up", "hands-on-hips", "holding-prop", "thi
 export const MATERIALS = ["clay", "plasticine", "soft-vinyl"] as const;
 
 export const AvatarSpec = z.object({
-  bodyShape: z.enum(BODY_SHAPES),
+  /** "chunky" was renamed "stocky"; older versions still load. */
+  bodyShape: z.preprocess((v) => (v === "chunky" ? "stocky" : v), z.enum(BODY_SHAPES)),
   headShape: z.enum(HEAD_SHAPES),
-  skinTone: Hex,
+  /** One of SKIN_TONES; any other #rrggbb snaps to the nearest. */
+  skinTone: z.preprocess(
+    (v) => (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? nearestSkinTone(v.toLowerCase()) : v),
+    z.enum(SKIN_TONES as [string, ...string[]]),
+  ),
   hair: z.object({ style: z.enum(HAIR_STYLES), color: Hex }),
+  headCovering: z.enum(HEAD_COVERINGS).default("none"),
+  facialHair: z.enum(FACIAL_HAIR).default("none"),
+  mobility: z.enum(MOBILITY).default("standing"),
+  /** Part of who the persona is, never a joke. */
+  assistive: z.array(z.enum(ASSISTIVE)).max(2).default([]),
   eyes: z.enum(EYE_STYLES),
   expression: z.enum(EXPRESSIONS),
   outfit: z.object({ top: z.enum(TOPS), color: Hex, pattern: z.enum(["plain", "stripes", "dots", "logo"]) }),
