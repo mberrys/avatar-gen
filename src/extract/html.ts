@@ -1,0 +1,162 @@
+import * as cheerio from "cheerio";
+
+const NOISE = "script,style,noscript,template,svg,iframe,canvas";
+const CHROME = "nav,footer,header nav,[role=navigation],[aria-hidden=true],.cookie,#cookie-banner";
+
+/** Visible text of a page, one block per line, nav/footer chrome removed. */
+export function htmlToText(html: string): string {
+  const $ = cheerio.load(html);
+  $(NOISE).remove();
+  $(CHROME).remove();
+  const blocks: string[] = [];
+  $("h1,h2,h3,h4,p,li,blockquote,td,th,figcaption,dd,dt,summary,button,a.button,span.price").each((_, el) => {
+    // Skip containers whose text is already captured via a child block.
+    if ($(el).find("p,li,h1,h2,h3,h4,blockquote").length) return;
+    const t = clean($(el).text());
+    if (t) blocks.push(t);
+  });
+  if (blocks.length === 0) return clean($("body").text());
+  return dedupeLines(blocks).join("\n");
+}
+
+export interface Section {
+  heading: string;
+  level: number;
+  /** Short items under this heading: list items, sub-headings, card titles. */
+  items: string[];
+  /** Paragraph text under this heading. */
+  paragraphs: string[];
+}
+
+export interface HtmlSignals {
+  title?: string;
+  metaDescription?: string;
+  ogTitle?: string;
+  ogDescription?: string;
+  ogSiteName?: string;
+  themeColor?: string;
+  h1?: string;
+  heroText?: string;
+  jsonLd: Record<string, unknown>[];
+  sections: Section[];
+  quotes: string[];
+  cssColors: string[];
+}
+
+export function extractHtmlSignals(html: string): HtmlSignals {
+  const $ = cheerio.load(html);
+  const meta = (sel: string) => clean($(sel).attr("content") ?? "") || undefined;
+
+  const jsonLd: Record<string, unknown>[] = [];
+  $('script[type="application/ld+json"]').each((_, el) => {
+    try {
+      const parsed = JSON.parse($(el).text());
+      const items = Array.isArray(parsed) ? parsed : parsed["@graph"] ? parsed["@graph"] : [parsed];
+      for (const it of items) if (it && typeof it === "object") jsonLd.push(it);
+    } catch {
+      /* ignore malformed JSON-LD */
+    }
+  });
+
+  const cssColors = collectCssColors($);
+  const themeColor = meta('meta[name="theme-color"]');
+
+  $(NOISE).remove();
+  $(CHROME).remove();
+
+  const h1 = clean($("h1").first().text()) || undefined;
+  let heroText: string | undefined;
+  const h1El = $("h1").first();
+  if (h1El.length) {
+    const near = h1El.nextAll("p").first().text() || h1El.parent().find("p").first().text();
+    heroText = clean(near) || undefined;
+  }
+
+  // Walk headings in document order and attach following content to each.
+  const sections: Section[] = [];
+  let current: Section | undefined;
+  $("h1,h2,h3,h4,p,li,dt").each((_, el) => {
+    const tag = el.tagName.toLowerCase();
+    const t = clean($(el).text());
+    if (!t) return;
+    if (/^h[1-4]$/.test(tag)) {
+      const level = Number(tag[1]);
+      if (level <= 2 || !current) {
+        current = { heading: t, level, items: [], paragraphs: [] };
+        sections.push(current);
+      } else {
+        current.items.push(t); // h3/h4 inside a section reads like a card title
+      }
+    } else if (current) {
+      if ((tag === "li" || tag === "dt") && wordCount(t) <= 30) current.items.push(t);
+      else if (tag === "p") current.paragraphs.push(t);
+    }
+  });
+
+  const quotes: string[] = [];
+  $('blockquote, [class*="testimonial"] p, [class*="review"] p, [class*="quote"] p').each((_, el) => {
+    const t = clean($(el).text());
+    if (t && wordCount(t) >= 5 && wordCount(t) <= 80) quotes.push(t);
+  });
+
+  return {
+    title: clean($("title").first().text()) || undefined,
+    metaDescription: meta('meta[name="description"]'),
+    ogTitle: meta('meta[property="og:title"]'),
+    ogDescription: meta('meta[property="og:description"]'),
+    ogSiteName: meta('meta[property="og:site_name"]'),
+    themeColor,
+    h1,
+    heroText,
+    jsonLd,
+    sections,
+    quotes: dedupeLines(quotes),
+    cssColors,
+  };
+}
+
+const HEX = /#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi;
+const NEUTRAL = /^#(?:fff(?:fff)?|000(?:000)?|([0-9a-f])\1\1|([0-9a-f]{2})\2\2)$/i;
+
+/** Most-used non-grey hex colours in inline <style> and style="" attributes. */
+function collectCssColors($: cheerio.CheerioAPI): string[] {
+  const counts = new Map<string, number>();
+  const css = [$("style").text(), ...$("[style]").map((_, el) => $(el).attr("style") ?? "").get()].join("\n");
+  for (const m of css.matchAll(HEX)) {
+    let c = m[0].toLowerCase();
+    if (c.length === 4) c = `#${c[1]}${c[1]}${c[2]}${c[2]}${c[3]}${c[3]}`;
+    if (NEUTRAL.test(c) || isGreyish(c)) continue;
+    counts.set(c, (counts.get(c) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([c]) => c);
+}
+
+/** Greys, near-whites (page backgrounds) and near-blacks (body text) aren't brand colours. */
+function isGreyish(hex: string): boolean {
+  const n = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const max = Math.max(...n);
+  const min = Math.min(...n);
+  const lightness = (max + min) / 2 / 255;
+  return max - min < 16 || lightness > 0.93 || lightness < 0.08;
+}
+
+export function clean(s: string): string {
+  return s.replace(/\s+/g, " ").trim();
+}
+
+function dedupeLines(lines: string[]): string[] {
+  const seen = new Set<string>();
+  return lines.filter((l) => {
+    const k = l.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+export function wordCount(s: string): number {
+  return s.split(/\s+/).filter(Boolean).length;
+}

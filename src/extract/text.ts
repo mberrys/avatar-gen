@@ -1,0 +1,229 @@
+/**
+ * Text heuristics that work on any source (page text, markdown, PDF text).
+ * They are deliberately conservative: a missed fact makes preflight ask for
+ * more input, while a wrong fact would silently steer the paid persona run.
+ */
+import type { PricingModel, PriceTier } from "../types.js";
+import { clean, wordCount } from "./html.js";
+
+export function sentences(text: string): string[] {
+  return text
+    .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9"“])/)
+    .map(clean)
+    .filter((s) => wordCount(s) >= 3 && wordCount(s) <= 45);
+}
+
+// ---------- audience ----------
+
+const ROLE_WORDS =
+  /\b(teams?|developers?|engineers?|designers?|marketers?|founders?|startups?|businesses|smbs?|enterprises?|agencies|freelancers?|creators?|students?|teachers?|educators?|parents?|families|kids|children|gamers?|players?|writers?|artists?|musicians?|researchers?|analysts?|managers?|leaders|executives|sales(?:people| teams)?|recruiters?|nurses?|doctors?|clinicians?|patients?|athletes?|runners?|travell?ers?|shoppers?|homeowners?|landlords?|investors?|traders?|owners?|professionals?|beginners?|everyone|people|users|humans|individuals|companies|organi[sz]ations|nonprofits|retailers?|restaurants?|chefs?|cooks?|pet owners?|seniors?|millennials|gen z)\b/i;
+
+const AUDIENCE_PATTERNS = [
+  /\b(?:built|designed|made|crafted|perfect|ideal|great|tailored)\s+for\s+([^.!?\n]{3,70})/gi,
+  /\b(?:helps?|empowers?|lets|enables)\s+([^.!?\n]{3,50}?)\s+(?:to|ship|build|create|manage|track|find|save|get|grow|stay)\b/gi,
+  /\btrusted by\s+(?:over\s+|more than\s+)?[\d,.]+\s*[km+]*\s+([^.!?\n]{3,50})/gi,
+  /\bfor\s+((?:busy|modern|small|growing|independent|remote|solo|new|first-time|professional|creative)\s[^.!?\n,]{3,50})/gi,
+  /\bwho (?:it'?s|this is) for:?\s*([^.!?\n]{3,80})/gi,
+];
+
+export function findAudience(text: string): string[] {
+  const out: string[] = [];
+  for (const re of AUDIENCE_PATTERNS) {
+    for (const m of text.matchAll(re)) {
+      const phrase = trimPhrase(m[1] ?? "");
+      if (phrase && ROLE_WORDS.test(phrase) && wordCount(phrase) <= 10) out.push(phrase);
+    }
+  }
+  return out;
+}
+
+function trimPhrase(p: string): string {
+  return clean(p)
+    .replace(/\s+(?:to|who|that|and get|with|by|in|at)\s.*$/i, "")
+    .replace(/^(?:the|all|every|any)\s+/i, "")
+    .replace(/[,;:\-–—]+$/, "")
+    .trim();
+}
+
+// ---------- problems, benefits, use cases ----------
+
+const PROBLEM_RE =
+  /\b(tired of|sick of|struggl\w*|frustrat\w*|hard to|difficult to|waste[sd]? |wasting|no more|stop (?:wasting|losing|guessing|juggling)|without the (?:hassle|headache|pain)|pain(?:ful)?\b|hassle|headache|overwhelm\w*|messy|chaos|juggl\w*|losing track|falls? through the cracks|expensive|time-consuming|tedious)\b/i;
+const BENEFIT_RE =
+  /\b(save[sd]?|faster|easier|effortless\w*|boost\w*|grow\w*|increase[sd]?|reduce[sd]?|cut\b|in (?:minutes|seconds)|instantly|automatically|peace of mind|never (?:miss|lose|forget)|stay (?:on top|organi[sz]ed|in sync)|so you can|more time|less time|10x|2x)\b/i;
+const USE_CASE_RE = /\b(?:use (?:it|\w+) (?:to|for)|perfect for|great for|ideal for|works for)\s+([^.!?\n]{4,80})/gi;
+
+export function findProblems(text: string): string[] {
+  return sentences(text).filter((s) => PROBLEM_RE.test(s) && wordCount(s) <= 30);
+}
+
+export function findBenefits(text: string): string[] {
+  return sentences(text).filter((s) => BENEFIT_RE.test(s) && wordCount(s) <= 25);
+}
+
+export function findUseCases(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(USE_CASE_RE)) {
+    const p = trimPhrase(m[1] ?? "");
+    if (p && wordCount(p) <= 12 && !ROLE_WORDS.test(p.split(" ")[0] ?? "")) out.push(p);
+  }
+  return out;
+}
+
+// ---------- pricing ----------
+
+const PRICE_RE =
+  /(?:([A-Z][\w+ ]{1,20}?)\s*[:\-–]?\s*)?((?:US)?[$€£¥]\s?\d{1,5}(?:[.,]\d{2})?|\d{1,5}(?:[.,]\d{2})?\s?(?:USD|EUR|GBP))\s*(?:\/|per\s+|a\s+)?\s*(mo(?:nth)?|yr|year|annum|week|user(?:\/mo(?:nth)?)?|seat(?:\/mo(?:nth)?)?|member|one[- ]time|lifetime)?\b/g;
+
+export function findPriceTiers(text: string): PriceTier[] {
+  const tiers: PriceTier[] = [];
+  for (const line of text.split(/\n/)) {
+    for (const m of line.matchAll(PRICE_RE)) {
+      const price = clean(m[2] ?? "");
+      if (!price) continue;
+      // Skip things like "$2M raised" or "saved $10,000".
+      const start = (m.index ?? 0) + (m[0].indexOf(m[2] ?? "") || 0);
+      const after = line.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 12);
+      const before = line.slice(Math.max(0, start - 25), start);
+      if (/^\s*(?:[kmb]\b|million|billion|raised|saved|in savings|off\b)/i.test(after)) continue;
+      if (/\b(?:save[sd]?|saving|about|worth|raised|spent|over|up to|earn(?:ed)?|lost)\s*$/i.test(before)) continue;
+      const name = m[1] && !/\b(only|just|from|starts?|at|for|price)\b/i.test(m[1]) ? clean(m[1]) : undefined;
+      const tier: PriceTier = { price };
+      if (name) tier.name = name;
+      if (m[3]) tier.period = normalizePeriod(m[3]);
+      tiers.push(tier);
+    }
+  }
+  return tiers;
+}
+
+function normalizePeriod(p: string): string {
+  const s = p.toLowerCase();
+  if (s.startsWith("mo")) return "month";
+  if (s === "yr" || s === "year" || s === "annum") return "year";
+  if (s.includes("one") || s === "lifetime") return "one-time";
+  return s;
+}
+
+export function inferPricingModel(text: string, tiers: PriceTier[]): PricingModel {
+  const t = text.toLowerCase();
+  const zeroTier = tiers.some((x) => /^\D*0(?:[.,]00)?\D*$/.test(x.price));
+  const hasFree = zeroTier ||
+    /\bfree (?:\w+ )?(?:forever|plan|tier|version)\b|\$0\b|\bfree to (?:use|download|play)\b|\b(?:100%|completely|totally) free\b/.test(t);
+  // "Start free" / "free trial" is a funnel cue, not a pricing model on its own.
+  const usage = /\bpay[- ]as[- ]you[- ]go\b|\bper (?:request|call|token|gb|api call|1,?000)\b|\busage[- ]based\b|\bmetered\b/.test(t);
+  const oneTime = /\bone[- ]time (?:payment|purchase|fee)\b|\blifetime (?:access|deal|license)\b|\bpay once\b/.test(t) ||
+    tiers.some((x) => x.period === "one-time");
+  const recurring = /\b(?:per|a|\/)\s?(?:month|mo|year|yr)\b|\bmonthly\b|\bannually\b|\bsubscription\b|\bbilled (?:monthly|yearly|annually)\b/.test(t) ||
+    tiers.some((x) => x.period === "month" || x.period === "year");
+  const enterprise = /\bcontact (?:sales|us for pricing)\b|\bcustom pricing\b|\brequest a (?:quote|demo)\b/.test(t);
+  const paid = tiers.some((x) => !/^\D*0(?:[.,]00)?\D*$/.test(x.price));
+
+  if (hasFree && (recurring || paid)) return "freemium";
+  if (usage) return "usage";
+  if (oneTime) return "one-time";
+  if (recurring) return "subscription";
+  if (hasFree && !paid) return "free";
+  if (enterprise) return "enterprise";
+  return "unknown";
+}
+
+// ---------- platforms, competitors, social proof ----------
+
+const PLATFORMS: [RegExp, string][] = [
+  [/\biOS\b|\biPhone\b|\bApp Store\b/, "iOS"],
+  [/\bAndroid\b|\bGoogle Play\b/, "Android"],
+  [/\bmacOS\b|\bMac app\b|\bfor Mac\b/, "macOS"],
+  [/\bWindows\b/, "Windows"],
+  [/\bLinux\b/, "Linux"],
+  [/\bChrome extension\b|\bbrowser extension\b|\bChrome Web Store\b/i, "Browser extension"],
+  [/\bweb app\b|\bin your browser\b|\bbrowser-based\b/i, "Web"],
+  [/\bAPI\b|\bSDK\b/, "API/SDK"],
+  [/\bSlack\b/, "Slack"],
+  [/\bShopify\b/, "Shopify"],
+  [/\bApple Watch\b|\bWear OS\b/, "Wearable"],
+  [/\bin[- ]store\b|\bretail locations?\b/i, "Physical retail"],
+];
+
+export function findPlatforms(text: string): string[] {
+  return PLATFORMS.filter(([re]) => re.test(text)).map(([, name]) => name);
+}
+
+// Keyword is case-insensitive; the captured names must be Capitalised (brand names).
+const COMPETITOR_RE =
+  /\b(?:[Aa]lternatives? to|[Vv]s\.?|[Vv]ersus|[Cc]ompared (?:to|with)|[Uu]nlike|[Ss]witch(?:ing)? from|[Rr]eplaces?|[Mm]igrat(?:e|ing) from)\s+((?:[A-Z][\w.&'-]*(?:\s+[A-Z][\w.&'-]*){0,2})(?:(?:,\s*|\s+(?:or|and)\s+)[A-Z][\w.&'-]*(?:\s+[A-Z][\w.&'-]*){0,2})*)/g;
+const NOT_A_BRAND = /^(The|Other|Traditional|Legacy|Spreadsheets?|Excel sheets|Manual|Old|Your|Our|We|You|It|This|That)$/i;
+
+export function findCompetitors(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(COMPETITOR_RE)) {
+    for (const part of (m[1] ?? "").split(/,\s*|\s+(?:or|and)\s+/)) {
+      const name = clean(part);
+      if (name && !NOT_A_BRAND.test(name) && !/\.\s/.test(name)) out.push(name);
+    }
+  }
+  return out;
+}
+
+const SOCIAL_RE =
+  /\b(trusted by|used by|loved by|join(?:ed)?\s+[\d,.]+[km+]*|[\d,.]+[km+]*\s+(?:users|customers|teams|downloads|reviews)|rated\s+[\d.]+|[\d.]+\s*(?:\/\s*5|stars?)|as seen (?:in|on)|featured (?:in|on))\b/i;
+
+export function findSocialProof(text: string): string[] {
+  return sentences(text).filter((s) => SOCIAL_RE.test(s) && wordCount(s) <= 25);
+}
+
+// ---------- brand voice and category ----------
+
+const VOICE_LEXICON: Record<string, RegExp> = {
+  playful: /\b(fun|playful|delight\w*|joy\w*|magic(?:al)?|whimsical|cute|silly|yay|🎉|✨)\b/gi,
+  friendly: /\b(friendly|welcom\w*|hey|hi there|together|community|we'?re here)\b/gi,
+  simple: /\b(simple|easy|effortless|no[- ]code|one[- ]click|intuitive|clutter[- ]free)\b/gi,
+  bold: /\b(bold|powerful|supercharge\w*|unleash|blazing|ultimate|revolutionary|game[- ]chang\w*)\b/gi,
+  premium: /\b(premium|luxury|crafted|artisan\w*|exclusive|elegant|refined)\b/gi,
+  calm: /\b(calm|mindful\w*|peace\w*|gentle|relax\w*|balance[d]?|wellbeing|well-being)\b/gi,
+  trustworthy: /\b(secure|security|privacy|private|trusted|reliable|compliant|SOC ?2|GDPR|HIPAA|encrypted)\b/gi,
+  technical: /\b(API|SDK|CLI|latency|throughput|open[- ]source|self[- ]host\w*|kubernetes|webhook\w*)\b/g,
+  professional: /\b(enterprise|workflow\w*|ROI|productivity|scal(?:e|able)|stakeholders?|compliance)\b/gi,
+  eco: /\b(sustainab\w*|eco[- ]friendly|carbon|recycl\w*|planet|organic|plant[- ]based)\b/gi,
+};
+
+/** Voice adjectives that appear at least twice (or once in the hero copy). */
+export function findBrandVoice(text: string, hero = ""): string[] {
+  const out: [string, number][] = [];
+  for (const [voice, re] of Object.entries(VOICE_LEXICON)) {
+    const n = (text.match(re)?.length ?? 0) + 2 * (hero.match(re)?.length ?? 0);
+    if (n >= 2) out.push([voice, n]);
+  }
+  return out.sort((a, b) => b[1] - a[1]).slice(0, 4).map(([v]) => v);
+}
+
+const CATEGORY_LEXICON: Record<string, RegExp> = {
+  "developer tools": /\b(developers?|API|SDK|CLI|code|deploy\w*|debug\w*|git(?:hub)?|devops|repos?)\b/gi,
+  "productivity & collaboration": /\b(productivity|tasks?|projects?|notes?|calendar|workflow\w*|collaborat\w*|docs|meetings?)\b/gi,
+  "finance & fintech": /\b(budget\w*|invest\w*|bank\w*|payments?|invoic\w*|expenses?|tax(?:es)?|savings?|crypto|accounting)\b/gi,
+  "health & fitness": /\b(health\w*|fitness|workouts?|sleep|nutrition|diet|wellness|meditat\w*|therapy|symptoms?)\b/gi,
+  education: /\b(learn\w*|courses?|students?|teachers?|lessons?|classroom|tutor\w*|study|quiz\w*)\b/gi,
+  "e-commerce & retail": /\b(shop\w*|store|cart|checkout|orders?|products?|retail|merchants?|inventory)\b/gi,
+  "marketing & sales": /\b(marketing|campaigns?|leads?|SEO|ads|conversion\w*|CRM|outreach|newsletter\w*|sales)\b/gi,
+  "design & creative": /\b(design\w*|creative|photos?|video\w*|editing|templates?|illustrat\w*|brand(?:ing)?)\b/gi,
+  "communication & social": /\b(chat|messag\w*|social|friends|community|share|posts?|followers?)\b/gi,
+  "security & privacy": /\b(security|secure|privacy|password\w*|encrypt\w*|threats?|compliance|vpn)\b/gi,
+  gaming: /\b(games?|gaming|players?|levels?|multiplayer|quests?)\b/gi,
+  "food & drink": /\b(recipes?|meals?|cook\w*|restaurants?|food|coffee|kitchen|grocer\w*)\b/gi,
+  "travel & hospitality": /\b(travel\w*|trips?|flights?|hotels?|bookings?|destinations?|itinerar\w*)\b/gi,
+  "AI & data": /\b(AI|machine learning|LLMs?|models?|data|analytics|dashboards?|insights?)\b/g,
+  "home & lifestyle": /\b(home|family|pets?|garden\w*|furniture|cleaning|baby|parent\w*)\b/gi,
+};
+
+/** Best-matching category, or undefined when no category clearly wins. */
+export function inferCategory(text: string): { category: string; score: number } | undefined {
+  const words = Math.max(1, wordCount(text));
+  const scores = Object.entries(CATEGORY_LEXICON)
+    .map(([cat, re]) => [cat, text.match(re)?.length ?? 0] as const)
+    .sort((a, b) => b[1] - a[1]);
+  const [top, second] = scores;
+  if (!top || top[1] < 3) return undefined;
+  // Require a clear lead so a generic page doesn't get a confident label.
+  if (second && top[1] < second[1] * 1.3) return undefined;
+  return { category: top[0], score: Math.min(1, top[1] / Math.max(5, words / 60)) };
+}

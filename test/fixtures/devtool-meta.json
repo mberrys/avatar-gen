@@ -1,0 +1,16 @@
+{
+  "productName": "Tracewell",
+  "tagline": "Find the slow query before your users do",
+  "description": "Tracewell is a database performance monitor that flags slow queries in production and suggests the index that fixes them.",
+  "industry": "developer tools",
+  "targetAudience": ["backend engineers at startups", "platform teams running Postgres"],
+  "pain_points": ["Slow pages with no clue which query is to blame", "APM tools that are expensive and noisy"],
+  "features": ["Query fingerprinting", "Index suggestions", "Slack alerts", "Explain plan diff", "Per-endpoint latency"],
+  "benefits": ["Cut p95 latency without a DBA", "Set up in 5 minutes"],
+  "use_cases": ["Debug a slow endpoint", "Review a migration before deploy"],
+  "pricing": [{"name": "Hobby", "price": 0}, {"name": "Team", "price": "$49", "period": "month"}],
+  "competitors": ["Datadog", "pganalyze"],
+  "platforms": ["Web", "Slack", "CLI"],
+  "brand_colors": ["#5b5bd6", "#00c2a8"],
+  "tone": "technical, friendly, a little nerdy"
+}

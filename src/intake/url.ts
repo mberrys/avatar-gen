@@ -1,0 +1,177 @@
+import { createRequire } from "node:module";
+import * as cheerio from "cheerio";
+import type { SourceDoc } from "../types.js";
+import { htmlToText } from "../extract/html.js";
+
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+export interface UrlIntakeOptions {
+  fetchImpl?: FetchLike;
+  /** Follow up to this many same-site links that look like pricing/features/about pages. */
+  maxExtraPages?: number;
+  timeoutMs?: number;
+  maxBytes?: number;
+  /** Render with headless Chromium (Playwright) for client-rendered sites. */
+  render?: boolean;
+}
+
+const USER_AGENT = "avatar-gen-preflight/0.1 (+internal product persona tool)";
+
+/** Same-site pages worth reading for persona facts, best first. */
+const SUBPAGE_PATTERNS: [RegExp, number][] = [
+  [/pric|plans?\b/i, 5],
+  [/feature|product|how-it-works|tour/i, 4],
+  [/about|story|mission/i, 3],
+  [/customer|case-stud|testimonial|use-case|solution|who-it|for-/i, 3],
+];
+
+export async function intakeUrl(url: string, opts: UrlIntakeOptions = {}): Promise<SourceDoc[]> {
+  const first = { ...(await fetchPage(url, opts)), primary: true };
+  const docs: SourceDoc[] = [first];
+  const max = opts.maxExtraPages ?? 4;
+  if (max > 0 && first.html) {
+    const links = discoverSubpages(first.html, first.origin).slice(0, max);
+    const extra = await Promise.all(
+      links.map((l) =>
+        fetchPage(l, opts).catch(
+          (e: unknown): SourceDoc => ({
+            id: `url:${l}`,
+            kind: "url",
+            origin: l,
+            text: "",
+            warnings: [`could not fetch ${l}: ${errMsg(e)}`],
+          }),
+        ),
+      ),
+    );
+    docs.push(...extra);
+  }
+  return docs;
+}
+
+export async function fetchPage(url: string, opts: UrlIntakeOptions = {}): Promise<SourceDoc> {
+  const parsed = new URL(url);
+  if (!/^https?:$/.test(parsed.protocol)) throw new Error(`only http(s) URLs are supported: ${url}`);
+
+  let html: string;
+  let finalUrl = url;
+  if (opts.render) {
+    html = await renderWithPlaywright(url, opts.timeoutMs ?? 20000);
+  } else {
+    const f = opts.fetchImpl ?? (globalThis.fetch as FetchLike);
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 15000);
+    let res: Response;
+    try {
+      res = await f(url, {
+        headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml" },
+        redirect: "follow",
+        signal: ctrl.signal,
+      });
+    } finally {
+      clearTimeout(t);
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    const type = res.headers.get("content-type") ?? "";
+    if (type && !/html|xml|text\/plain/i.test(type)) throw new Error(`not an HTML page (${type}): ${url}`);
+    finalUrl = res.url || url;
+    html = await readCapped(res, opts.maxBytes ?? 3_000_000);
+  }
+
+  const text = htmlToText(html);
+  const warnings: string[] = [];
+  const words = countWords(text);
+  if (words < 120 && opts.render) {
+    warnings.push(`${url} has only ${words} words of text even when rendered; add a docs page or metadata`);
+  } else if (words < 120 && looksClientRendered(html)) {
+    warnings.push(
+      `${url} returned only ${words} words of text and looks client-rendered; re-run with --render to load it in a headless browser`,
+    );
+  }
+  return { id: `url:${finalUrl}`, kind: "url", origin: finalUrl, html, text, warnings };
+}
+
+export function discoverSubpages(html: string, base: string): string[] {
+  const $ = cheerio.load(html);
+  const baseUrl = new URL(base);
+  const scored = new Map<string, number>();
+  $("a[href]").each((_, el) => {
+    const href = $(el).attr("href") ?? "";
+    let u: URL;
+    try {
+      u = new URL(href, baseUrl);
+    } catch {
+      return;
+    }
+    if (u.host !== baseUrl.host || !/^https?:$/.test(u.protocol)) return;
+    u.hash = "";
+    u.search = "";
+    if (u.pathname === baseUrl.pathname || u.pathname === "/") return;
+    // On a deep product page (e.g. /features/copilot), stay under that path so we
+    // don't read sibling products; site-wide pricing/about pages are still allowed.
+    const scope = baseUrl.pathname.replace(/\/+$/, "");
+    const siteWide = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:pricing|plans|about)(?:\/|$)/i.test(u.pathname);
+    if (scope.split("/").length > 2 && !u.pathname.startsWith(scope + "/") && !siteWide) return;
+    if (/\.(png|jpe?g|gif|svg|pdf|zip|mp4|webp)$/i.test(u.pathname)) return;
+    const hay = `${u.pathname} ${$(el).text()}`;
+    let score = 0;
+    for (const [re, s] of SUBPAGE_PATTERNS) if (re.test(hay)) score = Math.max(score, s);
+    if (score > 0) {
+      const key = u.toString();
+      scored.set(key, Math.max(scored.get(key) ?? 0, score));
+    }
+  });
+  return [...scored.entries()].sort((a, b) => b[1] - a[1]).map(([u]) => u);
+}
+
+function looksClientRendered(html: string): boolean {
+  return /<div[^>]+id=["'](root|app|__next|__nuxt)["']/i.test(html) || (html.match(/<script/gi)?.length ?? 0) > 5;
+}
+
+async function readCapped(res: Response, max: number): Promise<string> {
+  if (!res.body) return await res.text();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      break;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function renderWithPlaywright(url: string, timeoutMs: number): Promise<string> {
+  let pw: { chromium: { launch: (o?: object) => Promise<any> } };
+  try {
+    pw = (await import("playwright" as string)) as typeof pw;
+  } catch {
+    try {
+      // CommonJS resolution also honours NODE_PATH (globally installed Playwright).
+      pw = createRequire(import.meta.url)("playwright") as typeof pw;
+    } catch {
+      throw new Error("--render needs Playwright: npm i -D playwright && npx playwright install chromium");
+    }
+  }
+  const browser = await pw.chromium.launch();
+  try {
+    const page = await browser.newPage({ userAgent: USER_AGENT });
+    await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
+    return (await page.content()) as string;
+  } finally {
+    await browser.close();
+  }
+}
+
+export function countWords(text: string): number {
+  return text.split(/\s+/).filter((w) => /[a-z0-9]/i.test(w)).length;
+}
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
