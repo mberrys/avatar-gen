@@ -5,3 +5,8 @@ export { extractFacts, CONFIDENCE } from "./extract/facts.js";
 export * from "./preflight/index.js";
 export { formatReport } from "./preflight/format.js";
 export * from "./llm/opencode.js";
+export * from "./persona/schema.js";
+export * from "./persona/generate.js";
+export * from "./persona/store.js";
+export { formatPersona } from "./persona/format.js";
+export { generatePrompt, revisePrompt, repairPrompt } from "./persona/prompt.js";

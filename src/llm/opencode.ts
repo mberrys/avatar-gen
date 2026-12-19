@@ -7,10 +7,19 @@
  * the "check inputs before spending the run" rule, enforced in code rather
  * than by convention.
  */
+import { randomUUID } from "node:crypto";
 import type { ProductFacts } from "../types.js";
 import { factsForPrompt, factsHash, type PreflightReport } from "../preflight/index.js";
 
 import type { FetchLike } from "../intake/url.js";
+
+/** OpenCode Go asks clients to name themselves rather than send a generic HTTP-library agent. */
+export const USER_AGENT = "avatar-gen/0.1";
+
+/** A stable id per conversation; Go refuses chat calls without it (`x-opencode-session`). */
+export function newSessionId(): string {
+  return `ses_${randomUUID().replace(/-/g, "")}`;
+}
 
 export interface LlmConfig {
   baseUrl: string;
@@ -50,13 +59,22 @@ export interface ChatMessage {
   content: string;
 }
 
-export interface ChatResult {
-  content: string;
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-  model: string;
+export interface ChatUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  /** opencode's own billing detail, e.g. list cost in USD and whether Go allowance paid. */
+  opencode?: { billing_source?: string; list_cost?: number };
 }
 
-type ChatOpts = { json?: boolean; temperature?: number; maxTokens?: number };
+export interface ChatResult {
+  content: string;
+  usage?: ChatUsage;
+  model: string;
+  finishReason?: string;
+}
+
+export type ChatOpts = { json?: boolean; temperature?: number; maxTokens?: number };
 
 /** Free endpoints only. Paid chat calls are reachable solely through GuardedLlm. */
 export class OpencodeClient {
@@ -90,11 +108,23 @@ export interface PromptSpec {
  * the prompt itself, so a caller can't send a prompt about a different product.
  */
 export class GuardedLlm {
+  /**
+   * Sent as `x-opencode-session`, which OpenCode Go requires on chat calls.
+   * One GuardedLlm per conversation (a run and its repair call share it);
+   * call newSession() to start another.
+   */
+  sessionId: string = newSessionId();
+
   constructor(private cfg: LlmConfig, private fetchImpl: FetchLike = globalThis.fetch as FetchLike) {}
+
+  newSession(): string {
+    this.sessionId = newSessionId();
+    return this.sessionId;
+  }
 
   async run(report: PreflightReport | undefined, facts: ProductFacts, prompt: PromptSpec, opts: ChatOpts = {}): Promise<ChatResult> {
     assertRunnable(report, facts);
-    return chatRequest(this.cfg, this.fetchImpl, buildMessages(prompt, facts), opts);
+    return chatRequest(this.cfg, this.fetchImpl, this.sessionId, buildMessages(prompt, facts), opts);
   }
 }
 
@@ -119,30 +149,55 @@ export function assertRunnable(report: PreflightReport | undefined, facts: Produ
 
 // ---------- transport (module-private) ----------
 
-async function chatRequest(cfg: LlmConfig, fetchImpl: FetchLike, messages: ChatMessage[], opts: ChatOpts): Promise<ChatResult> {
+async function chatRequest(
+  cfg: LlmConfig,
+  fetchImpl: FetchLike,
+  sessionId: string,
+  messages: ChatMessage[],
+  opts: ChatOpts,
+): Promise<ChatResult> {
   const body: Record<string, unknown> = { model: cfg.model, messages, temperature: opts.temperature ?? 0.7 };
   if (opts.maxTokens) body.max_tokens = opts.maxTokens;
   if (opts.json) body.response_format = { type: "json_object" };
-  const data = (await requestJson(cfg, fetchImpl, "POST", "/chat/completions", body)) as {
-    choices?: { message?: { content?: string } }[];
-    usage?: ChatResult["usage"];
+  const data = (await requestJson(cfg, fetchImpl, "POST", "/chat/completions", body, sessionId)) as {
+    choices?: { message?: { content?: string }; finish_reason?: string }[];
+    usage?: ChatUsage;
     model?: string;
   };
-  const content = data.choices?.[0]?.message?.content;
-  if (typeof content !== "string") throw new Error("opencode API returned no message content");
+  const choice = data.choices?.[0];
+  const content = choice?.message?.content;
+  if (typeof content !== "string" || !content.trim()) {
+    // DeepSeek reasons first; a tight max_tokens can be spent before any answer is written.
+    const why = choice?.finish_reason === "length" ? " (hit max_tokens: raise the limit)" : "";
+    throw new Error(`opencode API returned no message content${why}`);
+  }
   const out: ChatResult = { content, model: data.model ?? cfg.model };
   if (data.usage) out.usage = data.usage;
+  if (choice?.finish_reason) out.finishReason = choice.finish_reason;
   return out;
 }
 
 /** One HTTP exchange under one deadline, response body included. */
-async function requestJson(cfg: LlmConfig, fetchImpl: FetchLike, method: string, path: string, body?: unknown): Promise<unknown> {
+async function requestJson(
+  cfg: LlmConfig,
+  fetchImpl: FetchLike,
+  method: string,
+  path: string,
+  body?: unknown,
+  sessionId?: string,
+): Promise<unknown> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), cfg.timeoutMs);
   try {
     const init: RequestInit = {
       method,
-      headers: { authorization: `Bearer ${cfg.apiKey}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${cfg.apiKey}`,
+        "content-type": "application/json",
+        // OpenCode Go: name the client, and route each conversation by its session id.
+        "user-agent": USER_AGENT,
+        ...(sessionId ? { "x-opencode-session": sessionId } : {}),
+      },
       signal: ctrl.signal,
     };
     if (body !== undefined) init.body = JSON.stringify(body);
