@@ -1,0 +1,34 @@
+{
+    "bodyShape":  "bean",
+    "headShape":  "round",
+    "skinTone":  "#c98a5b",
+    "hair":  {
+                 "style":  "short",
+                 "color":  "#2b1b12"
+             },
+    "eyes":  "glasses",
+    "expression":  "curious",
+    "outfit":  {
+                   "top":  "hoodie",
+                   "color":  "#5b5bd6",
+                   "pattern":  "plain"
+               },
+    "accessories":  [
+                        "headphones",
+                        "lanyard",
+                        "watch"
+                    ],
+    "prop":  {
+                 "kind":  "laptop",
+                 "color":  "#2d2d3a"
+             },
+    "pose":  "holding-prop",
+    "palette":  {
+                    "primary":  "#5b5bd6",
+                    "secondary":  "#00c2a8",
+                    "accent":  "#ffcf6e",
+                    "background":  "#f7f5ff"
+                },
+    "material":  "clay",
+    "rationale":  "Same claymation developer in the brand indigo hoodie with teal accent and a laptop, so she stays recognisable; the added lanyard signals a bigger company with badges and security reviews, while glasses, headphones and a curious expression keep the friendly, technical, slightly nerdy feel."
+}
