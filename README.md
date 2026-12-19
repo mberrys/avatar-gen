@@ -146,3 +146,15 @@ examples/      a real persona, v1 and a revised v2
 - Brand colours come from `theme-color` and inline styles only; external CSS
   isn't fetched.
 - Scanned PDFs (images only) yield no text and are flagged.
+
+## Idle animation (design prototype)
+
+`src/motion/` turns an avatar spec into an **idle program**: which shared clips play, on which body channels, how often and at what tempo. Parts provide tags (`handheld`, `eyewear`, `dangle`), behaviours require tags, so one clip is shared by every part with the tag, and two parts that meet can unlock a combo (headphones + laptop = typing on the beat). The library lists about 100 behaviours; the clips themselves come from the Blender bake.
+
+```ts
+import { resolveIdleProgram, scheduleIdle, repeatStats } from "avatar-gen";
+const program = resolveIdleProgram(persona.avatar, { personaId });  // < 0.1 ms, ~5-8 KB JSON
+const events = scheduleIdle(program, 600);                         // what plays in the first 10 minutes
+```
+
+A `ClipSelector` (`src/motion/selector.ts`) can re-weigh the eligible clips once per persona version, so rules, DeepSeek or another model can be compared without touching playback.

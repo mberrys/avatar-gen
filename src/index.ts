@@ -10,3 +10,4 @@ export * from "./persona/generate.js";
 export * from "./persona/store.js";
 export { formatPersona } from "./persona/format.js";
 export { generatePrompt, revisePrompt, repairPrompt } from "./persona/prompt.js";
+export * from "./motion/index.js";
