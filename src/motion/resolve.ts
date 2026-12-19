@@ -1,6 +1,7 @@
 import type { AvatarSpec } from "../persona/schema.js";
 import { LIBRARY } from "./library.js";
 import { partsFor, tagsOf } from "./parts.js";
+import { mirrorChannels, mirrorIk } from "./mirror.js";
 import { between, hash32, rng } from "./rng.js";
 import type { Behaviour, Channel, IdleProgram, PartManifest, PlannedEvent, PlannedLoop } from "./types.js";
 
@@ -65,15 +66,16 @@ export function resolveIdleProgram(spec: AvatarSpec, opts: ResolveOptions = {}):
   const r = rng(seed);
   const energy = MOOD_ENERGY[spec.expression];
 
-  const eligible: { b: Behaviour; score: number; borrows: Channel[] }[] = [];
+  const eligible: { b: Behaviour; score: number; borrows: Channel[]; mirror: PlannedEvent["mirror"] }[] = [];
   for (const b of library) {
     if (!b.requires.every((t) => tagSet.has(t))) continue;
     if (b.excludes?.some((t) => tagSet.has(t))) continue;
     const access = channelAccess(b, parts);
     if (!access.ok) continue;
-    const bias = opts.bias?.[b.id] ?? 1;
+    // A selector may re-weigh or drop events only: breathing, loops and blinks always stay.
+    const bias = b.kind === "event" ? (opts.bias?.[b.id] ?? 1) : 1;
     if (!(bias > 0)) continue;
-    eligible.push({ b, score: score(b, energy) * Math.min(bias, 3), borrows: access.borrows });
+    eligible.push({ b, score: score(b, energy) * Math.min(bias, 3), borrows: access.borrows, mirror: mirrorOf(b, parts) });
   }
 
   const ids = new Set(eligible.map((e) => e.b.id));
@@ -113,9 +115,9 @@ export function resolveIdleProgram(spec: AvatarSpec, opts: ResolveOptions = {}):
       durationSec: e.b.durationSec ?? 2,
       score: round(e.score * (shadowed.has(e.b.id) ? SHADOWED : 1)),
       cooldownSec: e.b.cooldownSec ?? 20,
-      mirrorable: e.b.mirrorable ?? false,
       ...(e.b.ik ? { ik: e.b.ik } : {}),
       borrows: e.borrows,
+      mirror: e.mirror,
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
 
@@ -154,6 +156,19 @@ function channelAccess(b: Behaviour, parts: readonly PartManifest[]): { ok: bool
     }
   }
   return { ok: true, borrows };
+}
+
+/** The legal mirrored variant of a behaviour for these parts, or null. */
+function mirrorOf(b: Behaviour, parts: readonly PartManifest[]): PlannedEvent["mirror"] {
+  if (!b.mirrorable) return null;
+  // An interaction with a held part (sip from the mug) stays on the hand that holds it.
+  const aboutHolder = parts.some((p) => (p.holds?.length ?? 0) > 0 && b.requires.some((t) => p.tags.includes(t)));
+  if (aboutHolder) return null;
+  const channels = mirrorChannels(b.channels);
+  const ik = b.ik ? mirrorIk(b.ik) : undefined;
+  const access = channelAccess({ ...b, channels }, parts);
+  if (!access.ok) return null;
+  return { channels, ...(ik ? { ik } : {}), borrows: access.borrows };
 }
 
 function planLoop(b: Behaviour, weight: number, r: () => number): PlannedLoop {

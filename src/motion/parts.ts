@@ -13,10 +13,10 @@ const HAIR: Record<AvatarSpec["hair"]["style"], string[]> = {
   buzz: ["short-hair"],
   short: ["short-hair"],
   curly: ["short-hair", "bouncy"],
-  bob: ["medium-hair", "dangle"],
-  long: ["long-hair", "dangle"],
+  bob: ["medium-hair", "hair-dangle"],
+  long: ["long-hair", "hair-dangle"],
   bun: ["bun", "bouncy"],
-  ponytail: ["long-hair", "dangle", "ponytail"],
+  ponytail: ["long-hair", "hair-dangle", "ponytail"],
   mohawk: ["short-hair", "bouncy"],
   beanie: ["headwear"],
 };
@@ -44,11 +44,11 @@ const TOPS: Record<AvatarSpec["outfit"]["top"], string[]> = {
 const ACCESSORIES: Record<AvatarSpec["accessories"][number], string[]> = {
   none: [],
   headphones: ["audio", "ears-covered"],
-  scarf: ["scarf", "dangle"],
+  scarf: ["scarf", "acc-dangle"],
   backpack: ["bag", "straps"],
   watch: ["wrist"],
-  lanyard: ["badge", "dangle"],
-  earrings: ["earrings", "dangle"],
+  lanyard: ["badge", "acc-dangle"],
+  earrings: ["earrings", "acc-dangle"],
   cap: ["headwear", "brim"],
   "tote-bag": ["bag", "shoulder-bag"],
 };
@@ -78,6 +78,22 @@ const PROPS: Record<AvatarSpec["prop"]["kind"], string[]> = {
 /** Props that can sit unattended on a lap or desk while a hand does something else. */
 const RESTS = new Set(["laptop", "notebook", "book", "toolbox", "plant", "shopping-bag"]);
 
+/**
+ * Poses are static arm positions under everything else. A posed hand can be borrowed
+ * by an event (it blends out of the pose and back), so these holds rest.
+ */
+const POSE_HOLDS: Record<AvatarSpec["pose"], { channel: Channel; rest: boolean }[]> = {
+  wave: [{ channel: "hand_R", rest: true }],
+  "thumbs-up": [{ channel: "hand_R", rest: true }],
+  "hands-on-hips": [
+    { channel: "hand_L", rest: true },
+    { channel: "hand_R", rest: true },
+  ],
+  thinking: [{ channel: "hand_R", rest: true }],
+  "holding-prop": [],
+  jump: [],
+};
+
 export function partsFor(spec: AvatarSpec): PartManifest[] {
   const parts: PartManifest[] = [
     { part: `body/${spec.bodyShape}`, tags: [`body:${spec.bodyShape}`] },
@@ -87,14 +103,15 @@ export function partsFor(spec: AvatarSpec): PartManifest[] {
     { part: `top/${spec.outfit.top}`, tags: TOPS[spec.outfit.top] },
     // Persona traits are parts too: expression and pose select behaviours the same way.
     { part: `expression/${spec.expression}`, tags: [`mood:${spec.expression}`] },
-    { part: `pose/${spec.pose}`, tags: [`pose:${spec.pose}`] },
+    { part: `pose/${spec.pose}`, tags: [`pose:${spec.pose}`], holds: POSE_HOLDS[spec.pose] },
   ];
   for (const acc of new Set(spec.accessories)) {
     if (acc !== "none") parts.push({ part: `accessory/${acc}`, tags: ACCESSORIES[acc] });
   }
   const kind = spec.prop.kind;
   if (kind !== "none") {
-    const tags = PROPS[kind];
+    // A laptop is only typed on in the holding pose; otherwise it sits nearby as a screen.
+    const tags = kind === "laptop" && spec.pose !== "holding-prop" ? ["screen", "desk"] : PROPS[kind];
     const rest = RESTS.has(kind);
     let holds: { channel: Channel; rest: boolean }[] = [];
     if (tags.includes("two-hand")) {

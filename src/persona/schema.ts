@@ -116,5 +116,12 @@ export const PersonaVersion = z.object({
     billing: z.string().optional(),
   }),
   persona: Persona,
+  /**
+   * Clip weights a ClipSelector chose for this version (src/motion/selector.ts), stored so
+   * the idle program can be rebuilt without calling the selector again.
+   */
+  motion: z
+    .object({ selector: z.string(), bias: z.record(z.string(), z.number().min(0).max(3)) })
+    .optional(),
 });
 export type PersonaVersion = z.infer<typeof PersonaVersion>;

@@ -80,10 +80,15 @@ export interface PlannedEvent {
   readonly durationSec: number;
   readonly score: number;
   readonly cooldownSec: number;
-  readonly mirrorable: boolean;
   readonly ik?: Partial<Record<Channel, string>>;
-  /** Channels it borrows from a resting part; the part is put down for the event. */
+  /** Channels it borrows from a resting part; the hand eases off its rest pose for the event. */
   readonly borrows: readonly Channel[];
+  /**
+   * The mirrored variant, when the clip is mirrorable and its mirror is legal for this
+   * avatar (it never lands on a hand that holds something, and never moves an interaction
+   * with a held part to the other hand). Null when it may only play as authored.
+   */
+  readonly mirror: { channels: readonly Channel[]; ik?: Partial<Record<Channel, string>>; borrows: readonly Channel[] } | null;
 }
 
 /** The per-avatar result. Small, deterministic, and all the browser needs to play an endless idle. */
@@ -107,7 +112,10 @@ export interface ScheduledEvent {
   readonly clip?: string;
   readonly startSec: number;
   readonly durationSec: number;
+  /** The channels this play actually moves (already swapped when mirrored). */
   readonly channels: readonly Channel[];
+  readonly ik?: Partial<Record<Channel, string>>;
+  readonly borrows: readonly Channel[];
   readonly speed: number;
   readonly amp: number;
   readonly mirror: boolean;

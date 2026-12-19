@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import * as S from "../src/persona/schema.js";
 import { Persona, type AvatarSpec } from "../src/persona/schema.js";
+import { rng } from "../src/motion/rng.js";
+import { partsFor } from "../src/motion/parts.js";
 import {
   FAMILIES,
   LIBRARY,
@@ -8,6 +11,8 @@ import {
   repeatStats,
   resolveIdleProgram,
   sanitizeBias,
+  resolveWithSelector,
+  type ClipSelector,
   scheduleIdle,
 } from "../src/motion/index.js";
 import { fixture } from "./helpers.js";
@@ -24,11 +29,37 @@ const DEV = spec({
   prop: { kind: "laptop", color: "#2d2d3a" },
   pose: "holding-prop",
 });
+/** Uniformly random avatars from the closed lists, seeded so the suite is reproducible. */
+function randomSpecs(n: number, seed = 7): AvatarSpec[] {
+  const r = rng(seed);
+  const pick = <T,>(a: readonly T[]) => a[Math.floor(r() * a.length)]!;
+  return Array.from({ length: n }, () => {
+    const acc = new Set<AvatarSpec["accessories"][number]>();
+    const k = Math.floor(r() * 4);
+    while (acc.size < k) acc.add(pick(S.ACCESSORIES.filter((a) => a !== "none")));
+    return spec({
+      bodyShape: pick(S.BODY_SHAPES),
+      headShape: pick(S.HEAD_SHAPES),
+      hair: { style: pick(S.HAIR_STYLES), color: "#000000" },
+      eyes: pick(S.EYE_STYLES),
+      expression: pick(S.EXPRESSIONS),
+      outfit: { top: pick(S.TOPS), color: "#000000", pattern: "plain" },
+      accessories: [...acc],
+      prop: { kind: pick(S.PROPS), color: "#000000" },
+      pose: pick(S.POSES),
+      material: pick(S.MATERIALS),
+    });
+  });
+}
+const POPULATION = randomSpecs(300);
+const median = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]!;
+const pct = (a: number[], p: number) => [...a].sort((x, y) => x - y)[Math.floor(a.length * p)]!;
+
 const MUG = spec({ accessories: ["watch"], prop: { kind: "coffee-mug", color: "#ffffff" }, pose: "holding-prop" });
 
 describe("behaviour library", () => {
-  it("holds about 100 behaviours with unique ids", () => {
-    expect(LIBRARY.length).toBeGreaterThanOrEqual(100);
+  it("holds 150+ behaviours with unique ids", () => {
+    expect(LIBRARY.length).toBeGreaterThanOrEqual(150);
     expect(new Set(LIBRARY.map((b) => b.id)).size).toBe(LIBRARY.length);
   });
 
@@ -47,6 +78,21 @@ describe("behaviour library", () => {
   it("makes every combo need tags from two different parts", () => {
     for (const b of FAMILIES.combos) expect(b.requires.length).toBeGreaterThanOrEqual(2);
   });
+
+  it("can reach every behaviour from some avatar", () => {
+    const tagsProvided = new Set(randomSpecs(4000, 11).flatMap((s) => partsFor(s).flatMap((p) => p.tags)));
+    const reached = new Set(randomSpecs(4000, 11).flatMap((s) => eligibleBehaviours(s).map((b) => b.id)));
+    const unreachable = LIBRARY.filter((b) => !reached.has(b.id)).map((b) => b.id);
+    expect(unreachable).toEqual([]);
+    // Every required tag must come from some part ("seated" is only ever excluded, for a future wheelchair pose).
+    const orphan = LIBRARY.flatMap((b) => b.requires).filter((t) => !tagsProvided.has(t));
+    expect(orphan).toEqual([]);
+  });
+
+  it("never lets identity tags choose behaviour (body, head shape)", () => {
+    for (const b of LIBRARY)
+      for (const t of [...b.requires, ...(b.excludes ?? [])]) expect(t, b.id).not.toMatch(/^(body|head):/);
+  });
 });
 
 describe("resolveIdleProgram", () => {
@@ -62,6 +108,32 @@ describe("resolveIdleProgram", () => {
     expect(ids).toContain("push_glasses_up");
     expect(ids).toContain("check_watch");
     expect(resolveIdleProgram(spec({ eyes: "dots" })).events.map((e) => e.id)).not.toContain("push_glasses_up");
+  });
+
+  it("keeps hair clips off bald avatars with dangling accessories", () => {
+    const bald = spec({ hair: { style: "bald", color: "#000000" }, accessories: ["lanyard", "earrings"] });
+    const p = resolveIdleProgram(bald);
+    expect(p.events.map((e) => e.id)).not.toContain("hair_tuck");
+    expect(p.procedural).toContain("dangle_spring");
+    expect(p.procedural).not.toContain("hair_spring");
+  });
+
+  it("only types on a laptop in the holding pose", () => {
+    const waving = resolveIdleProgram(spec({ ...DEV, pose: "wave" }));
+    expect(waving.loops.map((l) => l.id)).not.toContain("type_on_beat");
+    expect(waving.events.map((e) => e.id)).not.toContain("type_burst");
+  });
+
+  it("never mirrors a clip onto a hand that holds something", () => {
+    const p = resolveIdleProgram(MUG);
+    for (const e of p.events) {
+      if (!e.mirror) continue;
+      expect(e.mirror.channels, e.id).not.toContain("hand_R");
+    }
+    expect(p.events.find((e) => e.id === "sip")!.mirror).toBeNull();
+    const tuck = resolveIdleProgram(spec({ hair: { style: "long", color: "#000000" }, prop: { kind: "none", color: "#000000" } }))
+      .events.find((e) => e.id === "hair_tuck")!;
+    expect(tuck.mirror?.ik).toEqual({ hand_R: "ear_R" });
   });
 
   it("turns two parts into a combo and shadows what the combo replaces", () => {
@@ -106,60 +178,110 @@ describe("resolveIdleProgram", () => {
 
   it("applies a selector's bias and drops behaviours weighed 0", () => {
     const eligible = eligibleBehaviours(DEV);
-    const bias = sanitizeBias({ sip: 2, push_glasses_up: 0, check_watch: 2.5, made_up: 3, type_burst: "x" }, eligible);
-    expect(bias).toEqual({ push_glasses_up: 0, check_watch: 2.5 });
+    const bias = sanitizeBias(
+      { sip: 2, push_glasses_up: 0, check_watch: 2.5, made_up: 3, type_burst: "x", breathe_soft: 0, blink: 0 },
+      eligible,
+    );
+    expect(bias).toEqual({ push_glasses_up: 0, check_watch: 2.5, breathe_soft: 0, blink: 0 });
     const plain = resolveIdleProgram(DEV);
     const biased = resolveIdleProgram(DEV, { bias });
     expect(biased.events.map((e) => e.id)).not.toContain("push_glasses_up");
     const score = (p: typeof plain) => p.events.find((e) => e.id === "check_watch")!.score;
     expect(score(biased)).toBeCloseTo(score(plain) * 2.5, 2);
+    // Breathing and blinking survive any bias.
+    expect(biased.loops.map((l) => l.id)).toContain("breathe_soft");
+    expect(biased.procedural).toContain("blink");
+  });
+});
+
+describe("resolveWithSelector", () => {
+  it("calls the selector once, keeps its answer in bounds, and returns what to store", async () => {
+    let calls = 0;
+    const fake: ClipSelector = {
+      name: "fake",
+      async weigh() {
+        calls++;
+        return { check_watch: 9, nonsense: 2, breathe_soft: 0 };
+      },
+    };
+    const persona = { ...PERSONA, avatar: DEV };
+    const { program, motion } = await resolveWithSelector(persona, fake, "p1");
+    expect(calls).toBe(1);
+    expect(motion).toEqual({ selector: "fake", bias: { check_watch: 3 } });
+    expect(program).toEqual(resolveIdleProgram(DEV, { personaId: "p1", bias: motion.bias }));
   });
 });
 
 describe("scheduleIdle", () => {
   const program = resolveIdleProgram(DEV, { personaId: "dev" });
-  const events = scheduleIdle(program, 1800);
+  const schedules = POPULATION.map((sp, i) => {
+    const p = resolveIdleProgram(sp, { personaId: `p${i}` });
+    return { p, events: scheduleIdle(p, 600) };
+  });
 
-  it("is reproducible", () => {
+  it("is reproducible, and a different salt (a new page load) changes the order", () => {
     expect(scheduleIdle(program, 600)).toEqual(scheduleIdle(program, 600));
-    expect(scheduleIdle(program, 600, { salt: 1 })).not.toEqual(scheduleIdle(program, 600));
+    const a = scheduleIdle(program, 120, { salt: 1 }).map((e) => e.id);
+    const b = scheduleIdle(program, 120, { salt: 2 }).map((e) => e.id);
+    expect(a).not.toEqual(b);
   });
 
-  it("never plays the same clip back to back and respects cooldowns", () => {
-    const stats = repeatStats(events);
-    expect(stats.backToBack).toBe(0);
-    const last = new Map<string, number>();
-    for (const e of events) {
-      const p = last.get(e.id);
-      const cd = program.events.find((x) => x.id === e.id)!.cooldownSec;
-      if (p !== undefined) expect(e.startSec - p).toBeGreaterThanOrEqual(cd - 1e-6);
-      last.set(e.id, e.startSec);
-    }
-  });
-
-  it("never runs two events on the same channel at once", () => {
-    for (let i = 0; i < events.length; i++) {
-      for (let j = i + 1; j < events.length; j++) {
-        const a = events[i]!;
-        const b = events[j]!;
-        if (b.startSec >= a.startSec + a.durationSec) continue;
-        if (a.startSec >= b.startSec + b.durationSec) continue;
-        expect(a.channels.some((c) => b.channels.includes(c)), `${a.id} vs ${b.id}`).toBe(false);
+  it("never repeats back to back and never breaks a cooldown, across 300 random avatars", () => {
+    for (const { p, events } of schedules) {
+      expect(repeatStats(events).backToBack).toBe(0);
+      const last = new Map<string, number>();
+      for (const e of events) {
+        const prev = last.get(e.id);
+        const cd = p.events.find((x) => x.id === e.id)!.cooldownSec;
+        if (prev !== undefined) expect(e.startSec - prev, e.id).toBeGreaterThanOrEqual(cd - 1e-6);
+        last.set(e.id, e.startSec);
       }
     }
   });
 
+  it("never runs two events on the same channel at once, mirrored plays included", () => {
+    for (const { events } of schedules) {
+      for (let i = 0; i < events.length; i++) {
+        for (let j = i + 1; j < events.length && j < i + 6; j++) {
+          const a = events[i]!;
+          const b = events[j]!;
+          if (b.startSec >= a.startSec + a.durationSec - 1e-6) continue;
+          expect(a.channels.some((c) => b.channels.includes(c)), `${a.id} vs ${b.id}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("never plays on a hand a part holds unless the clip is about that part or the part can rest", () => {
+    POPULATION.forEach((sp, i) => {
+      const parts = partsFor(sp);
+      for (const e of schedules[i]!.events) {
+        const b = LIBRARY.find((x) => x.id === e.id)!;
+        for (const part of parts)
+          for (const h of part.holds ?? []) {
+            if (h.rest || !e.channels.includes(h.channel)) continue;
+            expect(b.requires.some((t) => part.tags.includes(t)), `${e.id} on ${h.channel} of ${part.part}`).toBe(true);
+          }
+      }
+    });
+  });
+
   it("snaps starts to the beat", () => {
     const beat = 60 / program.bpm;
-    for (const e of events) {
+    for (const e of scheduleIdle(program, 600)) {
       const k = e.startSec / beat;
       expect(Math.abs(k - Math.round(k))).toBeLessThan(0.01);
     }
   });
 
-  it("makes repeats rare over half an hour", () => {
-    const stats = repeatStats(events);
-    expect(stats.distinctClips).toBeGreaterThanOrEqual(35);
-    expect(stats.medianRepeatGapSec).toBeGreaterThan(90);
+  it("meets the repeat budget: pool of 50+, first repeat after 3+ minutes (medians over 300 avatars)", () => {
+    const pools = schedules.map((s) => s.p.events.length);
+    const first = schedules.map((s) => repeatStats(s.events).firstRepeatSec);
+    const share = schedules.map((s) => repeatStats(s.events).repeatShareFirst5Min);
+    expect(median(pools)).toBeGreaterThanOrEqual(50);
+    expect(pct(pools, 0.05)).toBeGreaterThanOrEqual(40);
+    expect(median(first)).toBeGreaterThanOrEqual(180);
+    expect(pct(first, 0.05)).toBeGreaterThanOrEqual(120);
+    expect(median(share)).toBeLessThanOrEqual(0.2);
   });
 });

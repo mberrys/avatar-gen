@@ -1,5 +1,6 @@
 import type { Persona } from "../persona/schema.js";
-import type { Behaviour } from "./types.js";
+import { eligibleBehaviours, resolveIdleProgram } from "./resolve.js";
+import type { Behaviour, IdleProgram } from "./types.js";
 
 /**
  * A pluggable way to weigh the eligible clips for one persona, so the rules, DeepSeek
@@ -34,4 +35,20 @@ export function sanitizeBias(raw: unknown, eligible: readonly Behaviour[]): Reco
     out[id] = Math.max(0, Math.min(3, v));
   }
   return out;
+}
+
+/**
+ * Run a selector once for a persona version and build its idle program. Store the
+ * returned `motion` on the PersonaVersion; later loads call resolveIdleProgram with
+ * `bias: motion.bias` and never call the selector again.
+ */
+export async function resolveWithSelector(
+  persona: Persona,
+  selector: ClipSelector,
+  personaId?: string,
+): Promise<{ program: IdleProgram; motion: { selector: string; bias: Record<string, number> } }> {
+  const eligible = eligibleBehaviours(persona.avatar).filter((b) => b.kind === "event");
+  const bias = sanitizeBias(await selector.weigh(persona, eligible), eligible);
+  const program = resolveIdleProgram(persona.avatar, { ...(personaId ? { personaId } : {}), bias });
+  return { program, motion: { selector: selector.name, bias } };
 }
