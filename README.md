@@ -66,12 +66,13 @@ Rules live in `src/preflight/requirements.ts`.
 
 ### Spending guard
 
-`GuardedLlm.run(report, facts, buildMessages)` is the only path to a paid
+`GuardedLlm.run(report, facts, { system, task })` is the only path to a paid
 call; the chat transport isn't exported. It throws `PreflightBlockedError`
 unless the report passed **and** its `factsHash` (values, confidence,
-provenance and corpus size) matches the facts given. The prompt is then built
-by `buildMessages` from those checked facts, so a passing report can't be
-reused for different inputs. Step 2 builds on this.
+provenance and corpus size) matches the facts given. Callers supply only
+product-agnostic instructions; `GuardedLlm` writes the checked facts into the
+prompt itself, so a passing report can't be reused for different inputs.
+Step 2 builds on this.
 
 ### opencode API
 

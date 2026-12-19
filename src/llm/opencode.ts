@@ -10,7 +10,6 @@
 import type { ProductFacts } from "../types.js";
 import { factsForPrompt, factsHash, type PreflightReport } from "../preflight/index.js";
 
-export type PromptFacts = ReturnType<typeof factsForPrompt>;
 import type { FetchLike } from "../intake/url.js";
 
 export interface LlmConfig {
@@ -75,22 +74,39 @@ export class OpencodeClient {
 }
 
 /**
+ * Product-agnostic instructions for one run. The product facts are never
+ * passed in here: GuardedLlm adds them itself from the facts it checked.
+ */
+export interface PromptSpec {
+  /** System prompt: role, output schema, style rules. */
+  system: string;
+  /** What to produce from the facts, e.g. "Write the persona's interests as JSON". */
+  task: string;
+}
+
+/**
  * The only way to reach the paid chat endpoint. It checks the report passed
- * and was produced for these exact facts, then builds the prompt from those
- * checked facts, so a stale report can't approve different inputs.
+ * and was produced for these exact facts, then writes those checked facts into
+ * the prompt itself, so a caller can't send a prompt about a different product.
  */
 export class GuardedLlm {
   constructor(private cfg: LlmConfig, private fetchImpl: FetchLike = globalThis.fetch as FetchLike) {}
 
-  async run(
-    report: PreflightReport | undefined,
-    facts: ProductFacts,
-    buildMessages: (checked: PromptFacts) => ChatMessage[],
-    opts: ChatOpts = {},
-  ): Promise<ChatResult> {
+  async run(report: PreflightReport | undefined, facts: ProductFacts, prompt: PromptSpec, opts: ChatOpts = {}): Promise<ChatResult> {
     assertRunnable(report, facts);
-    return chatRequest(this.cfg, this.fetchImpl, buildMessages(factsForPrompt(facts)), opts);
+    return chatRequest(this.cfg, this.fetchImpl, buildMessages(prompt, facts), opts);
   }
+}
+
+/** The exact messages GuardedLlm sends: instructions, then the checked facts as JSON. */
+export function buildMessages(prompt: PromptSpec, facts: ProductFacts): ChatMessage[] {
+  return [
+    { role: "system", content: prompt.system },
+    {
+      role: "user",
+      content: `${prompt.task}\n\nProduct facts (JSON, verified by preflight):\n${JSON.stringify(factsForPrompt(facts), null, 2)}`,
+    },
+  ];
 }
 
 export function assertRunnable(report: PreflightReport | undefined, facts: ProductFacts): asserts report is PreflightReport {

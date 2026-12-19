@@ -58,18 +58,14 @@ export async function fetchPage(url: string, opts: UrlIntakeOptions = {}): Promi
   let html: string;
   let finalUrl = url;
   if (opts.render) {
-    ({ html, finalUrl } = await renderWithPlaywright(url, opts.timeoutMs ?? 20000));
+    ({ html, finalUrl } = await renderWithPlaywright(url, opts.timeoutMs ?? 20000, opts.sameHostAs));
   } else {
     const f = opts.fetchImpl ?? (globalThis.fetch as FetchLike);
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 15000);
     // The deadline covers the whole exchange, body included, not just the headers.
     try {
-      const res = await f(url, {
-        headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml" },
-        redirect: "follow",
-        signal: ctrl.signal,
-      });
+      const res = await fetchFollowing(f, url, ctrl.signal, opts.sameHostAs);
       if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
       const type = res.headers.get("content-type") ?? "";
       if (type && !/html|xml|text\/plain/i.test(type)) throw new Error(`not an HTML page (${type}): ${url}`);
@@ -151,7 +147,33 @@ async function readCapped(res: Response, max: number): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-async function renderWithPlaywright(url: string, timeoutMs: number): Promise<{ html: string; finalUrl: string }> {
+const MAX_REDIRECTS = 5;
+
+/**
+ * GET with redirects. For crawled subpages (sameHostAs set) every hop is
+ * checked before it is followed, so a subpage can't bounce through another
+ * host, even one that redirects back. The landing page follows redirects freely.
+ */
+async function fetchFollowing(f: FetchLike, url: string, signal: AbortSignal, sameHostAs?: string): Promise<Response> {
+  const init = { headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml" }, signal };
+  if (!sameHostAs) return f(url, { ...init, redirect: "follow" });
+  let current = url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await f(current, { ...init, redirect: "manual" });
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (!location) {
+      if (!res.url) Object.defineProperty(res, "url", { value: current });
+      return res;
+    }
+    await res.body?.cancel();
+    const next = new URL(location, current);
+    if (next.host !== sameHostAs) throw new Error(`${url} redirected off-site to ${next.href}; skipped`);
+    current = next.href;
+  }
+  throw new Error(`${url}: more than ${MAX_REDIRECTS} redirects`);
+}
+
+async function renderWithPlaywright(url: string, timeoutMs: number, sameHostAs?: string): Promise<{ html: string; finalUrl: string }> {
   let pw: { chromium: { launch: (o?: object) => Promise<any> } };
   try {
     pw = (await import("playwright" as string)) as typeof pw;
@@ -169,6 +191,13 @@ async function renderWithPlaywright(url: string, timeoutMs: number): Promise<{ h
     const res = await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
     // goto() resolves on 404/500 too; treat those like the fetch path does.
     if (res && !res.ok()) throw new Error(`HTTP ${res.status()} for ${url}`);
+    if (sameHostAs && res) {
+      // The browser follows redirects itself, so reject the page if any hop left the site.
+      for (let req = res.request(); req; req = req.redirectedFrom()) {
+        const host = new URL(req.url() as string).host;
+        if (host !== sameHostAs) throw new Error(`${url} redirected through off-site ${req.url()}; skipped`);
+      }
+    }
     return { html: (await page.content()) as string, finalUrl: page.url() as string };
   } finally {
     await browser.close();

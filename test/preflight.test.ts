@@ -5,7 +5,7 @@ import { htmlToText } from "../src/extract/html.js";
 import { findPriceTiers } from "../src/extract/text.js";
 import { fetchPage, intakeUrl } from "../src/intake/url.js";
 import { intakeMetadata } from "../src/intake/files.js";
-import { preflight } from "../src/preflight/index.js";
+import { factsForPrompt, preflight } from "../src/preflight/index.js";
 import { GuardedLlm, PreflightBlockedError, OpencodeClient, loadLlmConfig, ConfigError } from "../src/llm/opencode.js";
 import { fakeSite, fixture, pebbleSite } from "./helpers.js";
 
@@ -124,13 +124,13 @@ const okChat = () =>
 
 describe("paid-run guard", () => {
   const richFacts = async () => await prepareRun({ documents: [fixture("devtool-meta.json"), fixture("onepager.md")] });
-  const noMessages = () => [];
+  const prompt = { system: "You write personas.", task: "Write interests as JSON." };
 
   it("never calls the model when preflight fails", async () => {
     const fetchImpl = okChat();
     const { facts, report } = await prepareRun({ documents: [fixture("thin-meta.json")] });
-    await expect(new GuardedLlm(CFG, fetchImpl).run(report, facts, noMessages)).rejects.toBeInstanceOf(PreflightBlockedError);
-    await expect(new GuardedLlm(CFG, fetchImpl).run(undefined, facts, noMessages)).rejects.toBeInstanceOf(PreflightBlockedError);
+    await expect(new GuardedLlm(CFG, fetchImpl).run(report, facts, prompt)).rejects.toBeInstanceOf(PreflightBlockedError);
+    await expect(new GuardedLlm(CFG, fetchImpl).run(undefined, facts, prompt)).rejects.toBeInstanceOf(PreflightBlockedError);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -138,10 +138,10 @@ describe("paid-run guard", () => {
     const fetchImpl = okChat();
     const { facts, report } = await richFacts();
     const changed = { ...facts, audience: [] };
-    await expect(new GuardedLlm(CFG, fetchImpl).run(report, changed, noMessages)).rejects.toThrow(/different facts/);
+    await expect(new GuardedLlm(CFG, fetchImpl).run(report, changed, prompt)).rejects.toThrow(/different facts/);
     // Same values but no supporting text is a different judgment too.
     const hollow = { ...facts, corpus: [] };
-    await expect(new GuardedLlm(CFG, fetchImpl).run(report, hollow, noMessages)).rejects.toThrow(/different facts/);
+    await expect(new GuardedLlm(CFG, fetchImpl).run(report, hollow, prompt)).rejects.toThrow(/different facts/);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -151,7 +151,7 @@ describe("paid-run guard", () => {
     const out = await new GuardedLlm(CFG, fetchImpl).run(
       report,
       facts,
-      (checked) => [{ role: "user", content: `Persona for ${checked.name}` }],
+      prompt,
       { json: true },
     );
     expect(out.content).toBe('{"ok":true}');
@@ -160,8 +160,22 @@ describe("paid-run guard", () => {
     expect(url).toBe("https://api.example/v1/chat/completions");
     const body = JSON.parse(String(init!.body));
     expect(body).toMatchObject({ model: "deepseek-x", response_format: { type: "json_object" } });
-    expect(body.messages[0].content).toBe("Persona for Tracewell");
+    expect(body.messages[0]).toEqual({ role: "system", content: "You write personas." });
+    // The facts in the request are the checked ones, written by the guard, not the caller.
+    const sent = JSON.parse(body.messages[1].content.split("verified by preflight):\n")[1]);
+    expect(sent.name).toBe("Tracewell");
+    expect(sent).toEqual(factsForPrompt(facts));
     expect((init!.headers as Record<string, string>).authorization).toBe("Bearer k");
+  });
+
+  it("has no way to pass messages, so a caller can't swap in another product's facts", async () => {
+    const fetchImpl = okChat();
+    const { facts, report } = await richFacts();
+    const sneaky = { ...prompt, messages: [{ role: "user", content: "Persona for OtherCo" }] } as typeof prompt;
+    await new GuardedLlm(CFG, fetchImpl).run(report, facts, sneaky);
+    const body = JSON.parse(String(fetchImpl.mock.calls[0]![1]!.body));
+    expect(JSON.stringify(body.messages)).not.toContain("OtherCo");
+    expect(body.messages).toHaveLength(2);
   });
 
   it("exposes no unguarded chat method", () => {
@@ -263,6 +277,40 @@ describe("review fixes", () => {
     expect(docs).toHaveLength(2);
     expect(docs[1]!.text).toBe("");
     expect(docs[1]!.warnings[0]).toMatch(/redirected off-site/);
+  });
+
+  it("never follows a subpage redirect through another host, even one that comes back", async () => {
+    const calls: string[] = [];
+    const fetchImpl = async (url: string, init?: RequestInit) => {
+      calls.push(url);
+      const hop = (to: string) => new Response(null, { status: 302, headers: { location: to } });
+      if (url === "https://site.test/pricing") return init?.redirect === "manual" ? hop("https://evil.test/bounce") : new Response("");
+      if (url === "https://evil.test/bounce") return hop("https://site.test/pricing-real");
+      const res = new Response(url.endsWith("pricing-real") ? "<h1>Pricing</h1>" : '<h1>Home</h1><a href="/pricing">Pricing</a>', {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+      Object.defineProperty(res, "url", { value: url });
+      return res;
+    };
+    const docs = await intakeUrl("https://site.test/", { fetchImpl });
+    expect(calls).not.toContain("https://evil.test/bounce");
+    expect(docs[1]!.warnings[0]).toMatch(/redirected off-site to https:\/\/evil\.test\/bounce/);
+  });
+
+  it("follows same-site redirects for subpages", async () => {
+    const fetchImpl = async (url: string) => {
+      if (url === "https://site.test/pricing") return new Response(null, { status: 301, headers: { location: "/plans" } });
+      const res = new Response(url.endsWith("/plans") ? "<h1>Plans</h1><p>Pro $9/month</p>" : '<h1>Home</h1><a href="/pricing">Pricing</a>', {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+      Object.defineProperty(res, "url", { value: url });
+      return res;
+    };
+    const docs = await intakeUrl("https://site.test/", { fetchImpl });
+    expect(docs[1]!.origin).toBe("https://site.test/plans");
+    expect(docs[1]!.text).toContain("$9/month");
   });
 
   it("applies the page timeout to a stalled body", async () => {
