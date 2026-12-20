@@ -1,7 +1,7 @@
 import { hash32, rng } from "../motion/rng.js";
 import {
   ASSISTIVE, BODY_SHAPES, FACIAL_HAIR, HAIR_STYLES, HEAD_COVERINGS, HEAD_SHAPES, SKIN_TONES,
-  type AvatarIdentity,
+  type AvatarIdentity, type Segmentation,
 } from "./schema.js";
 
 /**
@@ -40,7 +40,41 @@ export function identitySeed(setId: string, index: number): number {
   return hash32(`${setId}#${index}`);
 }
 
-export function drawIdentity(seed: number): IdentityDraw {
+/**
+ * Words in a buying situation or job that mean the body itself does the activity. When the
+ * persona's situation needs that, the draw skips the wheelchair (Michael's call, 2026-12-19):
+ * a check of relevance to the product's job, never of who buys it. Everything else in the
+ * draw stays independent.
+ */
+const ON_FOOT = new RegExp(
+  [
+    // "run" alone is ambiguous in product copy ("runs a query", "running Postgres"), so only running as exercise
+    "(?:road|trail|long|daily|everyday|morning|easy|tempo|recovery|weekend|training)\\s+runs?",
+    "running\\s+(?:shoes?|gear|routine|club|training|plan|season)",
+    "(?:road|everyday|daily|distance|long-distance|performance|cool[- ]weather|recreational)\\s+running",
+    "(?:go(?:es|ing)?|went)\\s+(?:for\\s+a\\s+)?(?:run|jog|walk|hike)",
+    "trail\\s+(?:running|runs?|shoes?)",
+    "runners?", "jog\\w*", "(?:half[- ])?marathons?", "hik(?:e|es|ed|er|ers|ing)", "walking", "climbing",
+    "danc(?:e|es|er|ers|ing)", "ski(?:ing|er|ers)?", "tennis", "football", "soccer", "basketball", "pickleball",
+  ]
+    .map((p) => `\\b${p}\\b`)
+    .join("|"),
+  "i",
+);
+
+/** Whether the persona's situation or job is done on foot. Reads only the model's segmentation. */
+export function situationOnFoot(seg: Pick<Segmentation, "situation" | "job">): boolean {
+  const { trigger, when, where, currentAlternative } = seg.situation;
+  const { verb, object, context } = seg.job;
+  return ON_FOOT.test([trigger, when, where, currentAlternative, verb, object, context].filter(Boolean).join(" "));
+}
+
+export interface DrawOptions {
+  /** The persona's job is done on foot: no wheelchair. */
+  onFoot?: boolean;
+}
+
+export function drawIdentity(seed: number, opts: DrawOptions = {}): IdentityDraw {
   const r = rng(seed);
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
   const chance = (p: number) => r() < p;
@@ -48,7 +82,8 @@ export function drawIdentity(seed: number): IdentityDraw {
   const coverings = HEAD_COVERINGS.filter((c) => c !== "none");
   const headCovering = chance(0.2) ? pick(coverings) : "none";
   const facialHair = chance(0.35) ? pick(FACIAL_HAIR.filter((f) => f !== "none")) : "none";
-  const mobility = chance(0.08) ? "wheelchair" : "standing";
+  // Always roll, so the option changes only mobility and every other part stays the same.
+  const mobility = chance(0.08) && !opts.onFoot ? "wheelchair" : "standing";
   // A cane goes with standing; a wheelchair user does not also get one.
   const assistive = ASSISTIVE.filter((a) => chance(0.05) && !(a === "cane" && mobility === "wheelchair")).slice(0, 2);
 

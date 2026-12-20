@@ -7,7 +7,7 @@ import { prepareRun } from "../src/pipeline.js";
 import { GuardedLlm, PreflightBlockedError, chatTimeoutMs, type ChatMessage } from "../src/llm/opencode.js";
 import { PersonaOutputError, generatePersona, revisePersona } from "../src/persona/generate.js";
 import { Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type PersonaVersion } from "../src/persona/schema.js";
-import { drawIdentity } from "../src/persona/identity.js";
+import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
 import { checkPersona } from "../src/persona/validate.js";
 import { contrastCells, generatePersonaSet } from "../src/persona/set.js";
 import { loadVersion, newPersonaId, saveVersion } from "../src/persona/store.js";
@@ -168,6 +168,22 @@ describe("identity stays out of the text model", () => {
     expect(draws.some((d) => d.mobility === "wheelchair" && d.assistive.includes("cane"))).toBe(false);
     const tones = new Set(Array.from({ length: 2000 }, (_, i) => drawIdentity(i).identity.skinTone));
     expect(tones).toEqual(new Set(SKIN_TONES));
+  });
+
+  it("skips the wheelchair when the persona's job is done on foot, and changes nothing else", async () => {
+    const seed = Array.from({ length: 5000 }, (_, i) => i).find((i) => drawIdentity(i).identity.mobility === "wheelchair")!;
+    const onFoot = drawIdentity(seed, { onFoot: true });
+    expect(onFoot.identity.mobility).toBe("standing");
+    expect({ ...onFoot.identity, mobility: "wheelchair" }).toEqual(drawIdentity(seed).identity);
+    expect(onFoot.name).toBe(drawIdentity(seed).name);
+
+    const seg = PERSONA.segmentation;
+    expect(situationOnFoot(seg)).toBe(false); // finding a slow query is not done on foot
+    const running = { ...seg, job: { ...seg.job, verb: "train", object: "for a first half marathon", context: "on road runs" } };
+    expect(situationOnFoot(running)).toBe(true);
+    const run = await ready();
+    const v = await generatePersona(fakeChat(JSON.stringify({ ...PERSONA, segmentation: running })).llm, run, { identitySeed: seed });
+    expect(v.persona.avatar.mobility).toBe("standing");
   });
 
   it("sends identity words back for repair unless the facts use them", async () => {

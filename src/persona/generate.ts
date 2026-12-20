@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { z } from "zod";
 import type { ChatResult, GuardedLlm, PromptSpec } from "../llm/opencode.js";
 import type { PreparedRun } from "../pipeline.js";
-import { drawIdentity, identityOf, type IdentityDraw } from "./identity.js";
+import { drawIdentity, identityOf, situationOnFoot, type IdentityDraw } from "./identity.js";
 import { PROMPT_VERSION, framePrompt, generatePrompt, repairPrompt, revisePrompt } from "./prompt.js";
 import {
   FrameOutput, Persona, PersonaOutput, SCHEMA_VERSION,
@@ -136,7 +136,8 @@ export async function generatePersona(
   // The prompt is built before, and without, the identity draw.
   const out = await personaCall(llm, run, generatePrompt(opts.request, opts.cell), opts);
   const seed = opts.identitySeed ?? randomSeed();
-  const draw = drawIdentity(seed);
+  // Drawn after the call, from the seed alone; only mobility checks the job (identity.ts).
+  const draw = drawIdentity(seed, { onFoot: situationOnFoot(out.value.segmentation) });
   return {
     schemaVersion: SCHEMA_VERSION,
     version: 1,
