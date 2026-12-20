@@ -274,6 +274,10 @@ describe("review fixes", () => {
       "Men – Racing, moisture-wicking", "Lifestyle, all-day comfort", "Free express shipping, gift movement",
     ].join("\n");
     expect(findCatalogUses(cards)).toEqual(["Everyday running", "Long runs", "Trail running"]);
+    // Curly apostrophes in labels; business -ing nouns are not activities.
+    expect(findCatalogUses("Women’s – Trail running, grip\nWomen’s – Trail running, light\nBilling, Engineering\nBilling, Engineering")).toEqual(["Trail running"]);
+    // A bakery's social proof about cookies is real proof; a consent line is not.
+    expect(findSocialProof("Our cookies are loved by 10,000 customers. We use cookies, trusted by 400 partners.")).toEqual(["Our cookies are loved by 10,000 customers."]);
   });
 
   it("adds the corroboration bonus once per distinct source", () => {

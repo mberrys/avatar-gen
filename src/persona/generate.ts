@@ -8,7 +8,7 @@ import {
   FrameOutput, Persona, PersonaOutput, SCHEMA_VERSION,
   type ContrastCell, type PersonaVersion,
 } from "./schema.js";
-import { checkPersona } from "./validate.js";
+import { checkFrame, checkPersona, type CheckOptions } from "./validate.js";
 
 /** The guarded path to the model; nothing here can reach the chat endpoint another way. */
 type Llm = Pick<GuardedLlm, "run">;
@@ -33,11 +33,13 @@ export interface PersonaRunOptions {
 }
 
 export class PersonaOutputError extends Error {
-  constructor(message: string, public raw: string) {
+  constructor(message: string, public raw: string, public usage: Usage = emptyUsage()) {
     super(message);
   }
 }
 
+/** Errors listed in a repair prompt; grouped evidence errors keep this short in practice. */
+const MAX_REPAIR_ERRORS = 20;
 /** At most one repair call when the json does not validate: retries cost money. */
 const MAX_CALLS = 2;
 const DEFAULT_TEMPERATURE = 0.7;
@@ -86,6 +88,14 @@ async function callChecked<S extends z.ZodObject>(
     addUsage(usage, res);
     model = res.model;
     lastRaw = res.content;
+    // A cut-off answer is not a mistake a repair can fix: the same limit would cut it again.
+    if (res.finishReason === "length") {
+      throw new PersonaOutputError(
+        `The model hit max_tokens (${opts.maxTokens ?? DEFAULT_MAX_TOKENS}) before finishing its answer; raise --max-tokens and run again.`,
+        lastRaw,
+        usage,
+      );
+    }
 
     const parsed = parseJson(res.content);
     if (!parsed.ok) {
@@ -103,17 +113,17 @@ async function callChecked<S extends z.ZodObject>(
           const repaired = i > 0 ? [`repaired after: ${lastError.split("\n").slice(0, 3).map((l) => l.replace(/^- /, "")).join(" | ")}`] : [];
           return { value: shape.data, extra, warnings: [...warnings, ...repaired], model, usage };
         }
-        lastError = errors.slice(0, 12).map((e) => `- ${e}`).join("\n");
+        lastError = errors.slice(0, MAX_REPAIR_ERRORS).map((e) => `- ${e}`).join("\n");
       } else {
         lastError = shape.error.issues
-          .slice(0, 12)
+          .slice(0, MAX_REPAIR_ERRORS)
           .map((iss) => `- ${iss.path.join(".") || "(root)"}: ${iss.message}`)
           .join("\n");
       }
     }
     prompt = repairPrompt(base, res.content, lastError);
   }
-  throw new PersonaOutputError(`Model output did not pass the persona checks after ${MAX_CALLS} calls:\n${lastError}`, lastRaw);
+  throw new PersonaOutputError(`Model output did not pass the persona checks after ${MAX_CALLS} calls:\n${lastError}`, lastRaw, usage);
 }
 
 /** The model's persona plus the identity drawn in code: the only place the two meet. */
@@ -122,13 +132,14 @@ export function assemblePersona(out: PersonaOutput, draw: Pick<IdentityDraw, "na
   return Persona.parse({ name: draw.name, ...text, avatar: { ...draw.identity, ...styling } });
 }
 
-function personaCall(llm: Llm, run: Run, prompt: PromptSpec, opts: PersonaRunOptions) {
-  return callChecked(llm, run, prompt, PersonaOutput, (o) => checkPersona(o, run.facts, opts.request, !!opts.cell || !!opts.keepCell), opts);
+function personaCall(llm: Llm, run: Run, prompt: PromptSpec, opts: PersonaRunOptions, check: Omit<CheckOptions, "request" | "cell"> = {}) {
+  const checkOpts: CheckOptions = { ...check, request: opts.request, cell: !!opts.cell || !!opts.keepCell };
+  return callChecked(llm, run, prompt, PersonaOutput, (o) => checkPersona(o, run.facts, checkOpts), opts);
 }
 
-/** Candidate buying situations for a set: one call, checked like a persona. */
+/** Candidate buying situations for a set: one call, checked for identity words and evidence keys. */
 export async function frameSituations(llm: Llm, run: Run, count: number, opts: PersonaRunOptions = {}) {
-  return callChecked(llm, run, framePrompt(count, opts.request), FrameOutput, () => ({ errors: [], warnings: [] }), opts);
+  return callChecked(llm, run, framePrompt(count, opts.request), FrameOutput, (f) => checkFrame(f, run.facts, opts.request), opts);
 }
 
 export const randomSeed = () => randomBytes(4).readUInt32BE(0);
@@ -174,9 +185,19 @@ export async function revisePersona(
   previous: PersonaVersion,
   opts: PersonaRunOptions = {},
 ): Promise<PersonaVersion> {
-  const out = await personaCall(llm, run, revisePrompt(previous, opts.request), { ...opts, keepCell: !!previous.set });
+  const out = await personaCall(llm, run, revisePrompt(previous, opts.request), { ...opts, keepCell: !!previous.set }, {
+    // "request:" evidence carried over from the version being revised stays citable.
+    priorRequests: previous.request ? [previous.request] : [],
+    forbiddenName: previous.persona.name,
+  });
   const note = typeof out.extra.changeNote === "string" && out.extra.changeNote.trim() ? out.extra.changeNote.trim() : undefined;
-  const draw = { name: previous.persona.name, identity: identityOf(previous.persona.avatar) };
+  const identity = identityOf(previous.persona.avatar);
+  // The on-foot rule holds on revise too: a revised job done on foot drops the wheelchair (and a cane).
+  if (situationOnFoot(out.value.segmentation)) {
+    identity.mobility = "standing";
+    identity.assistive = identity.assistive.filter((a) => a !== "cane");
+  }
+  const draw = { name: previous.persona.name, identity };
   return {
     personaId: previous.personaId,
     schemaVersion: SCHEMA_VERSION,

@@ -7,7 +7,7 @@ import { prepareRun, type PreparedRun } from "./pipeline.js";
 import { formatReport } from "./preflight/format.js";
 import { ConfigError, GuardedLlm, OpencodeClient, PreflightBlockedError, loadLlmConfig } from "./llm/opencode.js";
 import { DEFAULT_MAX_TOKENS, PersonaOutputError, revisePersona, type PersonaRunOptions } from "./persona/generate.js";
-import { DEFAULT_SET_SIZE, MAX_SET_SIZE, generatePersonaSet } from "./persona/set.js";
+import { DEFAULT_SET_SIZE, MAX_SET_SIZE, PersonaSetError, generatePersonaSet } from "./persona/set.js";
 import { DEFAULT_PERSONA_ROOT, loadVersion, newPersonaId, saveVersion } from "./persona/store.js";
 import { formatPersona } from "./persona/format.js";
 import type { PersonaVersion } from "./persona/schema.js";
@@ -136,14 +136,35 @@ async function persona(run: PreparedRun, inputs: Inputs, values: Values): Promis
   }
   if (!gate(run)) return 2;
   const llm = new GuardedLlm(loadLlmConfig());
-  const drafts = await generatePersonaSet(llm, run, { count, ...runOptions(values) });
   const root = values.root ?? DEFAULT_PERSONA_ROOT;
-  for (const draft of drafts) {
-    const v: PersonaVersion = { personaId: newPersonaId(root, draft.product.name, draft.persona.name), ...draft, inputs };
-    report(v, await saveVersion(root, v), values);
-    if (drafts.length > 1) process.stdout.write("\n");
+  const save = async (drafts: Omit<PersonaVersion, "personaId">[]) => {
+    const saved: { v: PersonaVersion; path: string }[] = [];
+    for (const draft of drafts) {
+      const v: PersonaVersion = { personaId: newPersonaId(root, draft.product.name, draft.persona.name), ...draft, inputs };
+      saved.push({ v, path: await saveVersion(root, v) });
+    }
+    if (values.json) {
+      // One json document on stdout: an array for a set, the version alone for a single persona.
+      const docs = saved.map((x) => x.v);
+      process.stdout.write(JSON.stringify(count === 1 ? docs[0] : docs, null, 2) + "\n");
+      for (const x of saved) process.stderr.write(`Saved ${x.path}\n`);
+    } else {
+      saved.forEach((x, i) => process.stdout.write((i ? "\n" : "") + formatPersona(x.v) + `\n\nSaved ${x.path}\n`));
+    }
+  };
+  try {
+    await save(await generatePersonaSet(llm, run, { count, ...runOptions(values) }));
+    return 0;
+  } catch (e) {
+    if (!(e instanceof PersonaSetError)) throw e;
+    // Keep what was paid for; the error below says which persona failed.
+    if (e.drafts.length) await save(e.drafts);
+    const cost = e.usage.listCostUsd !== undefined ? `, ~$${e.usage.listCostUsd.toFixed(4)} list` : "";
+    process.stderr.write(`Spent ${e.usage.calls} call(s)${cost} on this set.\n`);
+    if (e.cause instanceof PersonaOutputError) process.stderr.write(`last model output:\n${e.cause.raw.slice(0, 2000)}\n`);
+    process.stderr.write(`error: ${e.message}\n`);
+    return 1;
   }
-  return 0;
 }
 
 async function revise(ref: string | undefined, values: Values): Promise<number> {
@@ -167,12 +188,17 @@ async function revise(ref: string | undefined, values: Values): Promise<number> 
   return report(v, await saveVersion(root, v), values);
 }
 
+/** Guards against a typo (an extra zero) turning into a long, costly call and timeout. */
+const MAX_TOKENS_CAP = 128000;
+
 function runOptions(values: Values): PersonaRunOptions {
   const opts: PersonaRunOptions = {};
   if (values.request) opts.request = values.request;
   if (values["max-tokens"] !== undefined) {
     const n = Number(values["max-tokens"]);
-    if (!Number.isInteger(n) || n < 1000) throw new Error("--max-tokens must be a whole number of at least 1000");
+    if (!Number.isInteger(n) || n < 1000 || n > MAX_TOKENS_CAP) {
+      throw new Error(`--max-tokens must be a whole number from 1000 to ${MAX_TOKENS_CAP}`);
+    }
     opts.maxTokens = n;
   }
   return opts;

@@ -17,7 +17,7 @@ import { FrameOutput, IDENTITY_PARTS, PersonaOutput, type ContrastCell, type Per
  */
 
 /** Bump when the rules change, so saved versions say which rules made them. */
-export const PROMPT_VERSION = "persona-2.2";
+export const PROMPT_VERSION = "persona-2.3";
 
 /** JSON Schema of the model's persona output, shown so its answer parses first time. */
 export const PERSONA_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(PersonaOutput));
@@ -30,7 +30,7 @@ const PROVENANCE_RULES = `- Every claim has a provenance and evidence. Each evid
     "hypothesis" = a plausible guess the team should test with real customers; still cite the nearest fact.
   Use the weakest label that is honest. Never label a guess "stated".`;
 
-const IDENTITY_RULES = `- You are not told what the persona looks like and must not guess. Never mention or imply ethnicity, nationality, religion, skin, hair, head coverings, disability, mobility aids, gender or age group anywhere except where a product fact itself names it. Refer to the persona as "they", never by a name or a gendered word. If the team's request asks for an identity trait, do not change the behavioural fields for it; say so in "summary". Their appearance is drawn separately.
+const IDENTITY_RULES = `- You are not told what the persona looks like and must not guess. Never mention or imply ethnicity, nationality, religion, skin, hair, head coverings, disability, mobility aids, gender or age group anywhere except where a product fact itself names it. Refer to the persona as "they", never by a name or a gendered word. If the team's request asks for an identity trait, do not change the behavioural fields for it and do not repeat the trait anywhere; end "summary" with exactly "An appearance request was left to the avatar." Their appearance is drawn separately.
 - Never use generation labels (Gen Z, millennial, boomer, Gen X).`;
 
 const SYSTEM = `You build customer personas for a product team. A persona here is a buying situation with a person in it, not an identity: the research behind this tool finds that buyers differ by situation, job, product variant and price tier, while personality, lifestyle and demographics predict little.
@@ -56,7 +56,7 @@ ${PERSONA_JSON_SCHEMA}`;
 
 const REVISE_SYSTEM = `${SYSTEM}
 
-You are revising an existing persona. Keep what still fits so the persona stays recognisable; change only what the current facts or the request call for. Fill any field the old version lacks (older versions have no segmentation or provenance). Drop an interest or belief the facts cannot support. Add a short note of what you changed and why, naming anything you dropped, as a top-level "changeNote" string, alongside the persona fields.`;
+You are revising an existing persona. Keep what still fits so the persona stays recognisable; change only what the current facts or the request call for. Fill any field the old version lacks (older versions have no segmentation or provenance). Drop an interest or belief the facts cannot support. Add a short note of what you changed and why, naming anything you dropped, as a top-level "changeNote" string, alongside the persona fields: "changeNote" is the one key allowed beyond the JSON Schema. Refer to the persona as "they" even where the old version did not.`;
 
 const FRAME_SYSTEM = `You help a product team plan a small set of contrasting customer personas. List the distinct buying situations in which someone would look for a product like the one described: the trigger that sends them looking and what they use today. Situations must differ in trigger or current alternative, not in who the buyer is.
 
@@ -85,7 +85,7 @@ function describeCell(cell: ContrastCell): string {
 export function framePrompt(count: number, request?: string): PromptSpec {
   return {
     system: FRAME_SYSTEM,
-    task: `List ${count + 1} to 6 distinct buying situations for the product described below.${request ? `\n\nThe team's request: ${request}` : ""}\n\nReply with the json object only.`,
+    task: `List ${Math.min(count + 1, 6)} to 6 distinct buying situations for the product described below.${request ? `\n\nThe team's request: ${request}` : ""}\n\nReply with the json object only.`,
   };
 }
 
@@ -100,14 +100,45 @@ export function generatePrompt(request?: string, cell?: ContrastCell): PromptSpe
   return { system: SYSTEM, task: `${target}${asRequest(request)}\n\nReply with the json object only.` };
 }
 
+/** Gendered pronouns in a legacy version, replaced so the model does not copy them back. */
+const PRONOUNS: [RegExp, string][] = [
+  [/\b(she|he)\b/g, "they"], [/\b(She|He)\b/g, "They"],
+  [/\b(herself|himself)\b/g, "themselves"], [/\b(Herself|Himself)\b/g, "Themselves"],
+  [/\b(him)\b/g, "them"], [/\b(Him)\b/g, "Them"],
+  [/\b(his|hers)\b/g, "their"], [/\b(His|Hers)\b/g, "Their"],
+  [/\b(her)\b/g, "their"], [/\b(Her)\b/g, "Their"],
+];
+
+/**
+ * The saved persona as the model may see it: no name (in any field), no gendered pronouns,
+ * no identity parts and no old styling rationale, which in v1 versions describes appearance.
+ */
+export function scrubForRevise(previous: PersonaVersion): unknown {
+  const { name, avatar, ...rest } = previous.persona;
+  const styling = Object.fromEntries(
+    Object.entries(avatar).filter(([k]) => !(IDENTITY_PARTS as string[]).includes(k) && k !== "rationale"),
+  );
+  const nameParts = name.split(/\s+/).filter((p) => p.length >= 2).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const nameRe = nameParts.length ? new RegExp(`(?<![\\p{L}])(?:${nameParts.join("|")})(?:'s|\u2019s)?(?![\\p{L}])`, "gu") : null;
+  const clean = (text: string) => {
+    let t = nameRe ? text.replace(nameRe, (m) => (/s$/.test(m) && /['\u2019]/.test(m) ? "their" : "they")) : text;
+    for (const [re, to] of PRONOUNS) t = t.replace(re, to);
+    return t;
+  };
+  const walk = (v: unknown): unknown =>
+    typeof v === "string" ? clean(v)
+    : Array.isArray(v) ? v.map(walk)
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
+    : v;
+  return walk({ ...rest, styling });
+}
+
 /**
  * The previous persona is the team's own saved output, not product facts, so it rides in
- * the task: without its name or identity parts, which stay in code.
+ * the task: scrubbed of its name and identity, which stay in code.
  */
 export function revisePrompt(previous: PersonaVersion, request?: string): PromptSpec {
-  const { name: _name, avatar, ...rest } = previous.persona;
-  const styling = Object.fromEntries(Object.entries(avatar).filter(([k]) => !(IDENTITY_PARTS as string[]).includes(k)));
-  const shown = { ...rest, styling };
+  const shown = scrubForRevise(previous);
   const ask = request ? asRequest(request) : "\n\nThe team gave no specific request: update the persona to fit the current product facts.";
   const cell = previous.set?.cell && describeCell(previous.set.cell);
   const keep = cell ? `\n\nIt was built for the contrast cell ${cell}; keep it in that cell unless the request says otherwise.` : "";

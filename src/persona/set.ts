@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { PersonaVersion } from "./schema.js";
 import {
-  frameSituations, generatePersona, mergeUsage,
+  PersonaOutputError, emptyUsage, frameSituations, generatePersona, mergeUsage,
   type PersonaRunOptions,
 } from "./generate.js";
 import type { GuardedLlm } from "../llm/opencode.js";
@@ -35,6 +35,16 @@ export interface SetOptions extends Omit<PersonaRunOptions, "cell" | "set" | "id
   count?: number;
   /** Fixes the set id (and so every identity draw); random when absent. */
   setId?: string;
+}
+
+/**
+ * A set that failed part-way. The drafts finished before the failure are kept (their calls are
+ * paid for), with the usage of everything spent, including the failed call.
+ */
+export class PersonaSetError extends Error {
+  constructor(message: string, public drafts: Draft[], public usage: PersonaVersion["usage"], public cause?: unknown) {
+    super(message);
+  }
 }
 
 /** Contrast cells for `count` personas over the framed situations. */
@@ -82,7 +92,8 @@ export function checkSet(drafts: Draft[]): { perPersona: string[][]; set: string
  * (plus at most one repair each). A count of 1 is a single persona with no frame call.
  */
 export async function generatePersonaSet(llm: Llm, run: Run, opts: SetOptions = {}): Promise<Draft[]> {
-  const count = Math.max(1, Math.min(MAX_SET_SIZE, Math.floor(opts.count ?? DEFAULT_SET_SIZE)));
+  const asked = Math.floor(opts.count ?? DEFAULT_SET_SIZE);
+  const count = Number.isFinite(asked) ? Math.max(1, Math.min(MAX_SET_SIZE, asked)) : DEFAULT_SET_SIZE;
   const setId = opts.setId ?? `set_${randomBytes(4).toString("hex")}`;
   const base: PersonaRunOptions = { ...opts };
   delete (base as SetOptions).count;
@@ -96,9 +107,17 @@ export async function generatePersonaSet(llm: Llm, run: Run, opts: SetOptions = 
 
   const drafts: Draft[] = [];
   for (const [index, cell] of cells.entries()) {
-    drafts.push(
-      await generatePersona(llm, run, { ...base, cell, identitySeed: seeds[index]!, set: { setId, index, of: count } }),
-    );
+    try {
+      drafts.push(
+        await generatePersona(llm, run, { ...base, cell, identitySeed: seeds[index]!, set: { setId, index, of: count } }),
+      );
+    } catch (e) {
+      const spent = [frame.usage, ...drafts.map((d) => d.usage), e instanceof PersonaOutputError ? e.usage : emptyUsage()]
+        .reduce((a, b) => mergeUsage(a, b), emptyUsage());
+      if (drafts[0]) drafts[0].usage = mergeUsage(drafts[0].usage, frame.usage);
+      const why = e instanceof Error ? e.message : String(e);
+      throw new PersonaSetError(`Persona ${index + 1} of ${count} failed; ${drafts.length} finished draft(s) kept.\n${why}`, drafts, spent, e);
+    }
   }
 
   const first = drafts[0]!;

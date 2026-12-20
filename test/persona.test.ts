@@ -6,10 +6,11 @@ import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { GuardedLlm, PreflightBlockedError, chatTimeoutMs, type ChatMessage } from "../src/llm/opencode.js";
 import { PersonaOutputError, generatePersona, revisePersona } from "../src/persona/generate.js";
+import { PROMPT_VERSION, framePrompt } from "../src/persona/prompt.js";
 import { Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type PersonaVersion } from "../src/persona/schema.js";
 import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
-import { checkPersona } from "../src/persona/validate.js";
-import { contrastCells, generatePersonaSet } from "../src/persona/set.js";
+import { checkFrame, checkPersona } from "../src/persona/validate.js";
+import { PersonaSetError, contrastCells, generatePersonaSet } from "../src/persona/set.js";
 import { loadVersion, newPersonaId, saveVersion } from "../src/persona/store.js";
 import { formatPersona } from "../src/persona/format.js";
 import { fixture } from "./helpers.js";
@@ -71,7 +72,7 @@ describe("persona generation", () => {
     const client = fakeChat(JSON.stringify(PERSONA));
     const v = await generatePersona(client.llm, run, { request: "skew senior", identitySeed: 7 });
     expect(v).toMatchObject({ schemaVersion: 2, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
-    expect(v.generation).toMatchObject({ promptVersion: "persona-2.2", identitySeed: 7 });
+    expect(v.generation).toMatchObject({ promptVersion: PROMPT_VERSION, identitySeed: 7 });
     // Identity comes from the seeded draw, styling from the model.
     const draw = drawIdentity(7);
     expect(v.persona.name).toBe(draw.name);
@@ -102,6 +103,18 @@ describe("persona generation", () => {
     expect(repair).toContain("Product facts (JSON, verified by preflight)");
     // The saved version says why it needed the repair.
     expect(v.warnings?.join("\n")).toMatch(/repaired after: styling\.pose/);
+  });
+
+  it("does not pay for a repair when the answer was cut off at max_tokens", async () => {
+    const run = await ready();
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"segmentation": {' }, finish_reason: "length" }], usage: { prompt_tokens: 5, completion_tokens: 9 } }), { status: 200 }),
+    );
+    const err = await generatePersona(new GuardedLlm(CFG, fetchImpl), run).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PersonaOutputError);
+    expect((err as PersonaOutputError).message).toMatch(/max_tokens/);
+    expect((err as PersonaOutputError).usage.calls).toBe(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("gives up after two calls rather than spending more", async () => {
@@ -144,7 +157,41 @@ describe("persona generation", () => {
     expect(v.persona.avatar.headCovering).toBe("hijab");
     expect(v.generation?.identitySeed).toBeNull();
     const user = client.calls[0]![1]!.content;
-    for (const leak of ["Priya", "hijab", LEGACY.avatar.skinTone, "bodyShape", "mobility"]) expect(user).not.toContain(leak);
+    for (const leak of ["Priya", "Raman", "hijab", LEGACY.avatar.skinTone, "bodyShape", "mobility", '"rationale"']) expect(user).not.toContain(leak);
+    // The legacy text said "She"; the model sees "they", so it does not copy a pronoun back.
+    const shown = user.slice(user.indexOf("Revise this persona"), user.indexOf("The team gave"));
+    expect(shown).not.toMatch(/\b(She|she|her|Her)\b/);
+    expect(shown).toMatch(/\bThey debugs slow endpoints\b|\bThey\b/);
+  });
+
+  it("keeps request: evidence from the version being revised valid, and rejects the stored name", async () => {
+    const run = await ready();
+    const previous: PersonaVersion = {
+      personaId: "tracewell-x",
+      ...(await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, run, { identitySeed: 3, request: "focus on agencies" })),
+    };
+    const withRequest = {
+      ...PERSONA,
+      interests: [{ ...PERSONA.interests[0]!, evidence: ["request: focus on agencies"] }, ...PERSONA.interests.slice(1)],
+      changeNote: "n",
+    };
+    const named = { ...withRequest, summary: `${PERSONA.summary} ${previous.persona.name} likes dashboards.` };
+    // Revised with no new request: the old request evidence passes; the name is sent back once.
+    const client = fakeChat(JSON.stringify(named), JSON.stringify(withRequest));
+    const v = await revisePersona(client.llm, run, previous);
+    expect(v.usage.calls).toBe(2);
+    expect(client.calls[1]![1]!.content).toContain(`mentions the name "${previous.persona.name}"`);
+  });
+
+  it("applies the on-foot rule on revise: a revised running job drops the wheelchair and cane", async () => {
+    const run = await ready();
+    const previous: PersonaVersion = { personaId: "x", ...(await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, run, { identitySeed: 3 })) };
+    previous.persona.avatar = { ...previous.persona.avatar, mobility: "wheelchair", assistive: ["cane", "hearing-aids"] };
+    const seg = PERSONA.segmentation;
+    const running = { ...seg, job: { ...seg.job, verb: "train", object: "for a first half marathon", context: "on road runs" } };
+    const v = await revisePersona(fakeChat(JSON.stringify({ ...PERSONA, segmentation: running, changeNote: "n" })).llm, run, previous);
+    expect(v.persona.avatar.mobility).toBe("standing");
+    expect(v.persona.avatar.assistive).toEqual(["hearing-aids"]);
   });
 });
 
@@ -192,7 +239,7 @@ describe("identity stays out of the text model", () => {
     const run = await ready();
     const leaky = { ...PERSONA, summary: `${PERSONA.summary} She is a millennial.` };
     const { errors } = checkPersona(PersonaOutput.parse(leaky), run.facts);
-    expect(errors.join("\n")).toMatch(/summary: "She" \(gender\)/);
+    expect(errors.join("\n")).toMatch(/summary: "She" \(pronoun\)/);
     expect(errors.join("\n")).toMatch(/"millennial" \(generation\)/);
     // "senior" (a job level) and "blind spots" are not identity words.
     const ok = { ...PERSONA, summary: `${PERSONA.summary} A senior engineer with blind spots in monitoring.` };
@@ -201,7 +248,7 @@ describe("identity stays out of the text model", () => {
     const client = fakeChat(JSON.stringify(leaky), JSON.stringify(PERSONA));
     const v = await generatePersona(client.llm, run);
     expect(v.usage.calls).toBe(2);
-    expect(client.calls[1]![1]!.content).toContain('"She" (gender)');
+    expect(client.calls[1]![1]!.content).toContain('"She" (pronoun)');
   });
 
   it("allows an identity word the product facts themselves use", async () => {
@@ -226,7 +273,7 @@ describe("persona content checks", () => {
       },
     };
     const { errors } = checkPersona(PersonaOutput.parse(bad), run.facts);
-    expect(errors.some((e) => e.startsWith('interests.0.evidence: "vibes:'))).toBe(true);
+    expect(errors.some((e) => /evidence must start with one of these keys.*interests\.0: "vibes:/.test(e))).toBe(true);
     expect(errors.some((e) => /opposite sides of the Schwartz circle/.test(e))).toBe(true);
   });
 
@@ -250,7 +297,7 @@ describe("persona content checks", () => {
       segmentation: { ...seg, adoption: { value: "late-majority", provenance: "category-norm", evidence: ["cell: adoption late-majority"] } },
     });
     expect(checkPersona(o, run.facts).errors.some((e) => e.includes('"cell: adoption late-majority"'))).toBe(true);
-    const inCell = checkPersona(o, run.facts, undefined, true);
+    const inCell = checkPersona(o, run.facts, { cell: true });
     expect(inCell.errors).toEqual([]);
     expect(inCell.warnings.some((w) => /rests only on the contrast cell, so it should be "hypothesis"/.test(w))).toBe(true);
   });
@@ -335,6 +382,89 @@ describe("persona store", () => {
     const text = formatPersona(v);
     expect(text).toContain("[unlabelled]");
     expect(text).not.toContain("BUYING SITUATION");
+  });
+});
+
+describe("review fixes", () => {
+  it("groups wrong evidence keys into one repair line and accepts key spelling variants", async () => {
+    const run = await ready();
+    const seg = PERSONA.segmentation;
+    const variants = PersonaOutput.parse({
+      ...PERSONA,
+      interests: PERSONA.interests.map((x, i) => ({ ...x, evidence: [["use cases: x", "useCases[0]: x", "Use_Cases: x"][i % 3]!] })),
+    });
+    expect(checkPersona(variants, run.facts).errors).toEqual([]);
+    const bad = PersonaOutput.parse({
+      ...PERSONA,
+      segmentation: { ...seg, risk: { ...seg.risk, evidence: ["vibes: a"] }, involvement: { ...seg.involvement, evidence: ["vibes: b"] } },
+      interests: PERSONA.interests.map((x) => ({ ...x, evidence: ["vibes: c"] })),
+    });
+    const keyErrors = checkPersona(bad, run.facts).errors.filter((e) => e.startsWith("evidence must start"));
+    expect(keyErrors).toHaveLength(1);
+    expect(keyErrors[0]).toMatch(new RegExp(`Wrong in ${2 + PERSONA.interests.length} place`));
+  });
+
+  it("treats ambiguous identity words as warnings and pronoun acronyms as nothing", async () => {
+    const run = await ready();
+    const o = PersonaOutput.parse({ ...PERSONA, summary: `${PERSONA.summary} Runs a one-man consultancy selling into Asian markets; tracks HIS and HE metrics.` });
+    const r = checkPersona(o, run.facts);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings.some((w) => /"man" \(gender\)/.test(w))).toBe(true);
+    expect(r.warnings.some((w) => /"Asian" \(ethnicity\)/.test(w))).toBe(true);
+  });
+
+  it("fails demographics that are filled without evidence", async () => {
+    const run = await ready();
+    const o = PersonaOutput.parse({ ...PERSONA, demographics: { ...PERSONA.demographics, occupation: "backend engineer", evidence: [] } });
+    expect(checkPersona(o, run.facts).errors).toContain("demographics.evidence: cite the facts behind the filled demographic fields");
+  });
+
+  it("checks the frame for identity words and evidence keys", async () => {
+    const run = await ready();
+    expect(checkFrame(FRAME, run.facts).errors).toEqual([]);
+    const bad = { ...FRAME, situations: [{ ...FRAME.situations[0]!, trigger: "A millennial founder ships", evidence: ["vibes: x"] }, ...FRAME.situations.slice(1)] };
+    const errors = checkFrame(bad, run.facts).errors.join("\n");
+    expect(errors).toMatch(/millennial/);
+    expect(errors).toMatch(/evidence must start/);
+  });
+
+  it("keeps the frame ask within the six-situation cap", () => {
+    expect(framePrompt(6).task).toContain("List 6 to 6");
+    expect(framePrompt(3).task).toContain("List 4 to 6");
+  });
+
+  it("keeps the drafts a set finished when a later persona fails, with all usage counted", async () => {
+    const run = await ready();
+    const client = fakeChat(JSON.stringify(FRAME), JSON.stringify(PERSONA), "not json", "still not json");
+    const err = await generatePersonaSet(client.llm, run, { setId: "set_test" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PersonaSetError);
+    const e = err as PersonaSetError;
+    expect(e.drafts).toHaveLength(1);
+    expect(e.drafts[0]!.usage.calls).toBe(2); // its own call plus the frame call
+    expect(e.usage.calls).toBe(4);
+    expect(e.message).toMatch(/Persona 2 of 3 failed/);
+  });
+
+  it("does not read software or business copy as on-foot activity", () => {
+    const seg = PERSONA.segmentation;
+    const at = (context: string) => situationOnFoot({ ...seg, job: { ...seg.job, context } });
+    for (const text of [
+      "on self-hosted CI runners", "after a price hike", "walking a new hire through the codebase", "as AWS bills keep climbing",
+      "to jog their memory", "when training runs on GPUs fail", "during daily runs of the pipeline", "while watching football",
+    ]) expect(at(text), text).toBe(false);
+    for (const text of ["before a half marathon", "for new runners", "when they go for a run", "on trail runs", "while hiking"]) {
+      expect(at(text), text).toBe(true);
+    }
+  });
+
+  it("never brings in a cane through the on-foot rule, and takes a drawn cane away", () => {
+    const seeds = Array.from({ length: 20000 }, (_, i) => i);
+    const caned = seeds.find((i) => drawIdentity(i).identity.assistive.includes("cane"))!;
+    expect(drawIdentity(caned, { onFoot: true }).identity.assistive).not.toContain("cane");
+    for (const i of seeds.slice(0, 3000)) {
+      const a = drawIdentity(i).identity, b = drawIdentity(i, { onFoot: true }).identity;
+      expect(b.assistive.every((x) => a.assistive.includes(x))).toBe(true);
+    }
   });
 });
 

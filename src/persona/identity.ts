@@ -48,14 +48,17 @@ export function identitySeed(setId: string, index: number): number {
  */
 const ON_FOOT = new RegExp(
   [
-    // "run" alone is ambiguous in product copy ("runs a query", "running Postgres"), so only running as exercise
-    "(?:road|trail|long|daily|everyday|morning|easy|tempo|recovery|weekend|training)\\s+runs?",
-    "running\\s+(?:shoes?|gear|routine|club|training|plan|season)",
-    "(?:road|everyday|daily|distance|long-distance|performance|cool[- ]weather|recreational)\\s+running",
-    "(?:go(?:es|ing)?|went)\\s+(?:for\\s+a\\s+)?(?:run|jog|walk|hike)",
-    "trail\\s+(?:running|runs?|shoes?)",
-    "runners?", "jog\\w*", "(?:half[- ])?marathons?", "hik(?:e|es|ed|er|ers|ing)", "walking", "climbing",
-    "danc(?:e|es|er|ers|ing)", "ski(?:ing|er|ers)?", "tennis", "football", "soccer", "basketball", "pickleball",
+    // Bare "run", "runner", "walking", "climbing" are common in product copy ("CI runners", "runs a
+    // query", "walking a new hire through", "climbing AWS bills"), so only exercise phrasings count.
+    "(?:road|trail|long|morning|easy|tempo|recovery|weekend|5k|10k)\\s+runs?",
+    "running\\s+(?:shoes?|gear|routine|club|plan|season|shorts|tights|watch)",
+    "(?:road|distance|long-distance|recreational|trail|barefoot|treadmill)\\s+running",
+    "(?:new|beginner|recreational|trail|road|distance|marathon|casual|serious)\\s+runners?",
+    "(?:go(?:es|ing)?|went)\\s+(?:out\\s+)?for\\s+a\\s+(?:run|jog|walk|hike)",
+    "jogging", "(?:5k|10k)\\s+(?:race|races|training|plan)", "(?:half[- ])?marathons?", "hik(?:er|ers|ing)", "(?:brisk|city|power|dog)\\s+walk(?:s|ing)?",
+    "walking\\s+(?:shoes?|boots?|routine|tour)", "(?:rock|indoor)\\s+climbing", "bouldering",
+    "dance\\s+(?:class|classes|lessons?)", "dancing", "skiing", "skiers?",
+    "play(?:s|ing)?\\s+(?:tennis|football|soccer|basketball|pickleball|padel)",
   ]
     .map((p) => `\\b${p}\\b`)
     .join("|"),
@@ -82,10 +85,12 @@ export function drawIdentity(seed: number, opts: DrawOptions = {}): IdentityDraw
   const coverings = HEAD_COVERINGS.filter((c) => c !== "none");
   const headCovering = chance(0.2) ? pick(coverings) : "none";
   const facialHair = chance(0.35) ? pick(FACIAL_HAIR.filter((f) => f !== "none")) : "none";
-  // Always roll, so the option changes only mobility and every other part stays the same.
-  const mobility = chance(0.08) && !opts.onFoot ? "wheelchair" : "standing";
-  // A cane goes with standing; a wheelchair user does not also get one.
-  const assistive = ASSISTIVE.filter((a) => chance(0.05) && !(a === "cane" && mobility === "wheelchair")).slice(0, 2);
+  // Always roll, so the option changes only the mobility aids and every other part stays the same.
+  const rolledWheelchair = chance(0.08);
+  const mobility = rolledWheelchair && !opts.onFoot ? "wheelchair" : "standing";
+  // A wheelchair user does not also get a cane, and an on-foot job rules a cane out too. Both
+  // tests use the roll, not the result, so onFoot never brings a cane in that was not drawn.
+  const assistive = ASSISTIVE.filter((a) => chance(0.05) && !(a === "cane" && (rolledWheelchair || opts.onFoot))).slice(0, 2);
 
   return {
     seed,

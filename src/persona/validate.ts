@@ -1,6 +1,6 @@
 import { factsForPrompt } from "../preflight/index.js";
 import type { ProductFacts } from "../types.js";
-import type { PersonaOutput, Provenance } from "./schema.js";
+import type { FrameOutput, PersonaOutput, Provenance } from "./schema.js";
 
 /**
  * Checks a persona's content beyond its shape. Errors send the answer back for the one
@@ -17,47 +17,58 @@ export interface CheckResult {
 }
 
 /**
- * Words that tie behaviour to identity. A word is allowed only where the product facts
- * themselves use it (e.g. a modest-fashion brand whose stated audience names a faith).
- * Kept to words that are rare in ordinary product copy: "senior" (a job level) and "blind"
- * ("blind spots") are left out on purpose.
+ * Words that tie behaviour to identity. A word is allowed where the product facts themselves
+ * use it (e.g. a modest-fashion brand whose stated audience names a faith).
+ *
+ * HARD terms fail the answer (one repair call): pronouns, generation labels and phrases that
+ * only ever describe a person's identity or appearance. SOFT terms only warn: they are
+ * identity words in some sentences and ordinary words in others ("one-man consultancy",
+ * "Asian markets", "candy cane", "Christian Louboutin"), and a false failure costs a paid call.
  */
-export const IDENTITY_TERMS: Record<string, string[]> = {
+export const HARD_TERMS: Record<string, string[]> = {
   generation: [
     "gen z", "gen-z", "genz", "zoomer", "zoomers", "millennial", "millennials", "boomer", "boomers",
-    "gen x", "gen-x", "gen alpha", "generation x", "generation y", "generation z",
+    "gen x", "gen alpha", "generation x", "generation y", "generation z",
   ],
-  ethnicity: [
-    "asian", "hispanic", "latino", "latina", "latinx", "caucasian", "ethnic", "ethnicity", "racial",
-    "african american", "black people", "white people",
+  pronoun: ["she", "he", "her", "hers", "him", "his", "herself", "himself"],
+  ethnicity: ["african american", "black people", "white people", "caucasian", "hispanic", "latinx", "ethnicity"],
+  religion: ["muslim", "jewish", "sikh", "buddhist"],
+  gender: ["non-binary", "nonbinary", "transgender"],
+  disability: ["wheelchair", "hearing aid", "hearing aids", "prosthetic", "visually impaired", "disabled", "disability"],
+  appearance: [
+    "hijab", "turban", "kippah", "headwrap", "head covering", "headscarf", "skin tone", "skin color", "skin colour",
+    "complexion", "cornrows", "dreadlocks",
   ],
-  religion: [
-    "muslim", "christian", "jewish", "hindu", "sikh", "buddhist", "religious", "church", "mosque",
-    "synagogue", "halal", "kosher",
-  ],
+};
+export const SOFT_TERMS: Record<string, string[]> = {
+  ethnicity: ["asian", "latino", "latina", "ethnic", "racial"],
+  religion: ["christian", "hindu", "religious", "church", "mosque", "synagogue", "halal", "kosher"],
   gender: [
-    "she", "he", "her", "hers", "him", "his", "herself", "himself", "woman", "women", "man", "men",
-    "female", "male", "girl", "girls", "boy", "boys", "guy", "guys", "lady", "ladies", "gentleman",
-    "mother", "father", "mom", "mum", "dad", "wife", "husband", "girlfriend", "boyfriend",
-    "feminine", "masculine", "non-binary", "nonbinary", "transgender",
+    "woman", "women", "man", "men", "female", "male", "girl", "girls", "boy", "boys", "guy", "guys", "lady",
+    "ladies", "gentleman", "mother", "father", "mom", "mum", "dad", "wife", "husband", "girlfriend", "boyfriend",
+    "feminine", "masculine",
   ],
   age: [
     "elderly", "retiree", "retirees", "pensioner", "pensioners", "teen", "teens", "teenager", "teenagers",
     "twentysomething", "thirtysomething", "young people", "older people", "older adults", "seniors",
   ],
-  disability: [
-    "disabled", "disability", "disabilities", "wheelchair", "hearing aid", "hearing aids", "prosthetic",
-    "deaf", "visually impaired", "impaired", "cane",
-  ],
-  appearance: [
-    "hijab", "turban", "kippah", "headwrap", "head covering", "headscarf", "locs", "dreadlocks", "braids",
-    "cornrows", "afro", "bald", "beard", "bearded", "moustache", "mustache", "skin tone", "skin color",
-    "skin colour", "complexion",
-  ],
+  disability: ["deaf", "impaired", "cane", "disabilities"],
+  appearance: ["locs", "braids", "afro", "bald", "beard", "bearded", "moustache", "mustache"],
 };
+/** Everything, for callers that only need the vocabulary. */
+export const IDENTITY_TERMS: Record<string, string[]> = Object.fromEntries(
+  [...new Set([...Object.keys(HARD_TERMS), ...Object.keys(SOFT_TERMS)])].map((g) => [g, [...(HARD_TERMS[g] ?? []), ...(SOFT_TERMS[g] ?? [])]]),
+);
 
-const termRe = (term: string) => new RegExp(`(?<![\\p{L}\\p{N}])${term.replace(/[-\s]/g, "[-\\s]?")}(?![\\p{L}\\p{N}])`, "iu");
-const TERMS = Object.entries(IDENTITY_TERMS).flatMap(([group, terms]) => terms.map((t) => ({ group, term: t, re: termRe(t) })));
+const termRe = (term: string, caseSensitive: boolean) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${term.replace(/[-\s]/g, "[-\\s]?")}(?![\\p{L}\\p{N}])`, caseSensitive ? "u" : "iu");
+/** Pronouns match lower case or a capitalised sentence start, never an acronym like HIS or HE. */
+const pronounRe = (t: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${t}|${t[0]!.toUpperCase()}${t.slice(1)})(?![\\p{L}\\p{N}])`, "u");
+const compile = (terms: Record<string, string[]>, hard: boolean) =>
+  Object.entries(terms).flatMap(([group, list]) =>
+    list.map((t) => ({ group, term: t, hard, re: group === "pronoun" ? pronounRe(t) : termRe(t, false) })),
+  );
+const TERMS = [...compile(HARD_TERMS, true), ...compile(SOFT_TERMS, false)];
 
 /** Every string in the output with its path. Styling is skipped except its rationale. */
 function strings(value: unknown, path: string[] = []): { path: string; text: string }[] {
@@ -72,20 +83,24 @@ function strings(value: unknown, path: string[] = []): { path: string; text: str
   return [];
 }
 
-/** Identity or generation words in the persona that the facts do not themselves use. */
-export function identityLeaks(output: unknown, facts: ProductFacts): string[] {
-  const corpus = JSON.stringify(factsForPrompt(facts));
+/**
+ * Identity or generation words in the output that the facts (or, for `extraAllowed`, another
+ * trusted text) do not themselves use. Hard finds fail the answer; soft ones warn.
+ */
+export function identityLeaks(output: unknown, facts: ProductFacts, extraAllowed = ""): { hard: string[]; soft: string[] } {
+  const corpus = JSON.stringify(factsForPrompt(facts)) + " " + extraAllowed;
   const allowed = new Set(TERMS.filter((t) => t.re.test(corpus)).map((t) => t.term));
-  const found: string[] = [];
+  const hard: string[] = [];
+  const soft: string[] = [];
   for (const { path, text } of strings(output)) {
     if (/(^|\.)evidence\.\d+$/.test(path)) continue; // evidence quotes facts verbatim
     for (const t of TERMS) {
       if (allowed.has(t.term)) continue;
       const m = t.re.exec(text);
-      if (m) found.push(`${path}: "${m[0]}" (${t.group}) is not in the product facts`);
+      if (m) (t.hard ? hard : soft).push(`${path}: "${m[0]}" (${t.group}) is not in the product facts`);
     }
   }
-  return found;
+  return { hard, soft };
 }
 
 interface Claim {
@@ -126,35 +141,69 @@ const OPPOSED: [string[], string[]][] = [
 
 const B2B_SIGNAL = /\b(team|teams|seat|seats|per user|workspace|enterprise|soc ?2|sso|saml|compliance|contact sales|organi[sz]ation|admin)\b/i;
 
-/**
- * `request` is the team's steer; `cell` says the persona was built for a contrast cell, so
- * "cell: ..." evidence is allowed for values the cell set (always as a hypothesis).
- */
-export function checkPersona(o: PersonaOutput, facts: ProductFacts, request?: string, cell = false): CheckResult {
+export interface CheckOptions {
+  /** The team's request for this call. */
+  request?: string;
+  /** Earlier requests this persona was made under (revise): their "request:" evidence stays valid. */
+  priorRequests?: string[];
+  /** Built for a contrast cell: "cell: ..." evidence is valid, as a hypothesis. */
+  cell?: boolean;
+  /** A name the output must not mention (the persona's drawn or stored name). */
+  forbiddenName?: string;
+}
+
+const norm = (k: string) => k.toLowerCase().replace(/[\s_-]/g, "");
+/** "useCases: x", "use cases: x", "priceTiers[1]: x", "priceTiers.Team: x" all name the useCases/priceTiers key. */
+const EVIDENCE_RE = /^\s*([A-Za-z][A-Za-z _-]*?)(?:\[\d+\]|\.[\w$-]+)*\s*:(.*)$/s;
+
+/** Evidence lines grouped, so one systematic mistake is one repair instruction, not 25. */
+function evidenceKeyErrors(bad: { path: string; e: string }[], keys: string[]): string[] {
+  if (!bad.length) return [];
+  const sample = bad.slice(0, 6).map((b) => `${b.path}: "${b.e.slice(0, 60)}"`).join("; ");
+  return [
+    `evidence must start with one of these keys: ${keys.join(", ")}. Wrong in ${bad.length} place(s), e.g. ${sample}. Fix every evidence item, not only these.`,
+  ];
+}
+
+export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckOptions = {}): CheckResult {
   const errors: string[] = [];
   const warnings: string[] = [];
   const pf = factsForPrompt(facts) as Record<string, unknown>;
   const present = (v: unknown) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0) && v !== "";
-  const keys = new Set(Object.keys(pf).filter((k) => present(pf[k])));
-  keys.add("category");
-  if (request) keys.add("request");
-  if (cell) keys.add("cell");
-  const valueWords = (k: string) => words(k === "request" ? (request ?? "") : JSON.stringify(pf[k] ?? ""));
+  // Every key the model was shown is citable; an empty one gets a warning, not a failure.
+  const keyList = [...Object.keys(pf), ...(opts.request || opts.priorRequests?.length ? ["request"] : []), ...(opts.cell ? ["cell"] : [])];
+  const keys = new Map(keyList.map((k) => [norm(k), k]));
+  const requestText = [opts.request, ...(opts.priorRequests ?? [])].filter(Boolean).join(" ");
+  const valueWords = (k: string) => words(k === "request" ? requestText : JSON.stringify(pf[k] ?? ""));
 
-  errors.push(...identityLeaks(o, facts));
+  const leaks = identityLeaks(o, facts);
+  errors.push(...leaks.hard);
+  warnings.push(...leaks.soft);
+  if (opts.forbiddenName) {
+    const parts = opts.forbiddenName.split(/\s+/).filter((p) => p.length >= 3);
+    for (const { path, text } of strings(o)) {
+      const hit = parts.find((p) => new RegExp(`(?<![\\p{L}])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "u").test(text));
+      if (hit) errors.push(`${path}: mentions the name "${hit}"; refer to the persona as "they"`);
+    }
+  }
 
+  const badKeys: { path: string; e: string }[] = [];
   for (const c of claims(o)) {
     for (const e of c.evidence) {
-      const m = /^\s*([A-Za-z]+)\s*:(.*)$/.exec(e);
-      if (!m || !keys.has(m[1]!)) {
-        errors.push(`${c.path}.evidence: "${e}" must start with a product fact key (${[...keys].join(", ")})`);
+      const m = EVIDENCE_RE.exec(e);
+      const key = m && keys.get(norm(m[1]!));
+      if (!m || !key) {
+        badKeys.push({ path: c.path, e });
         continue;
       }
-      if (c.provenance === "stated" && m[1] !== "category") {
+      if (key !== "category" && key !== "request" && key !== "cell" && !present(pf[key])) {
+        warnings.push(`${c.path}: cites "${key}", which is empty in the facts`);
+      }
+      if (c.provenance === "stated" && key !== "category" && key !== "cell") {
         const claimWords = words(m[2]!);
-        const factWords = valueWords(m[1]!);
+        const factWords = valueWords(key);
         if (claimWords.size && ![...claimWords].some((w) => factWords.has(w))) {
-          warnings.push(`${c.path}: "stated" but "${e}" does not match the ${m[1]} facts`);
+          warnings.push(`${c.path}: "stated" but "${e}" does not match the ${key} facts`);
         }
       }
     }
@@ -164,6 +213,12 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, request?: st
     if (c.provenance === "category-norm" && !c.evidence.some((e) => /^\s*category\s*:/i.test(e))) {
       warnings.push(`${c.path}: "category-norm" should cite "category: ..."`);
     }
+  }
+  errors.push(...evidenceKeyErrors(badKeys, keyList));
+
+  const d = o.demographics;
+  if ((d.ageRange ?? d.occupation ?? d.lifeStage ?? d.setting) !== null && d.evidence.length === 0) {
+    errors.push("demographics.evidence: cite the facts behind the filled demographic fields");
   }
 
   const values = (o.segmentation.valueEmphasis ?? []).map((v) => v.value as string);
@@ -184,6 +239,18 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, request?: st
     warnings.push("segmentation.priceOrientation: \"prestige\" with only a free tier");
   }
   return { errors, warnings };
+}
+
+/** The frame's situations feed every persona prompt, so they are checked at the cheap step. */
+export function checkFrame(f: FrameOutput, facts: ProductFacts, request?: string): CheckResult {
+  const leaks = identityLeaks(f, facts);
+  const pf = factsForPrompt(facts) as Record<string, unknown>;
+  const keyList = [...Object.keys(pf), ...(request ? ["request"] : [])];
+  const keys = new Set(keyList.map(norm));
+  const bad = f.situations.flatMap((s, i) =>
+    s.evidence.filter((e) => !keys.has(norm(EVIDENCE_RE.exec(e)?.[1] ?? "-"))).map((e) => ({ path: `situations.${i}`, e })),
+  );
+  return { errors: [...leaks.hard, ...evidenceKeyErrors(bad, keyList)], warnings: leaks.soft };
 }
 
 /** Share of claims in each provenance class; legacy claims count as "unlabelled". */

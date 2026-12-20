@@ -141,13 +141,18 @@ export const Segmentation = z.object({
 });
 export type Segmentation = z.infer<typeof Segmentation>;
 
-/** Every field nullable: unknown beats invented. Life stage only as a product-relevant situation. */
+/**
+ * Every field nullable: unknown beats invented. Life stage only as a product-relevant situation.
+ * Evidence may be empty when every field is null (nothing to cite); validate.ts requires it
+ * once any field is filled.
+ */
 export const Demographics = z.object({
   ageRange: z.string().nullable(),
   occupation: z.string().nullable(),
   lifeStage: z.string().nullable(),
   setting: z.string().nullable(),
-  ...Grounded,
+  provenance: Provenance,
+  evidence: z.array(z.string().min(1)).max(4),
 });
 
 export const BODY_SHAPES = ["bean", "round", "pear", "tall", "stocky", "broad", "fat"] as const;
