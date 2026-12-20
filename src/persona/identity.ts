@@ -49,7 +49,8 @@ export function drawIdentity(seed: number): IdentityDraw {
   const headCovering = chance(0.2) ? pick(coverings) : "none";
   const facialHair = chance(0.35) ? pick(FACIAL_HAIR.filter((f) => f !== "none")) : "none";
   const mobility = chance(0.08) ? "wheelchair" : "standing";
-  const assistive = ASSISTIVE.filter(() => chance(0.05)).slice(0, 2);
+  // A cane goes with standing; a wheelchair user does not also get one.
+  const assistive = ASSISTIVE.filter((a) => chance(0.05) && !(a === "cane" && mobility === "wheelchair")).slice(0, 2);
 
   return {
     seed,

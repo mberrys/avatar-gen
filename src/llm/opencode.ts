@@ -159,7 +159,7 @@ async function chatRequest(
   const body: Record<string, unknown> = { model: cfg.model, messages, temperature: opts.temperature ?? 0.7 };
   if (opts.maxTokens) body.max_tokens = opts.maxTokens;
   if (opts.json) body.response_format = { type: "json_object" };
-  const data = (await requestJson(cfg, fetchImpl, "POST", "/chat/completions", body, sessionId)) as {
+  const data = (await requestJson(cfg, fetchImpl, "POST", "/chat/completions", body, sessionId, chatTimeoutMs(cfg, opts))) as {
     choices?: { message?: { content?: string }; finish_reason?: string }[];
     usage?: ChatUsage;
     model?: string;
@@ -177,6 +177,16 @@ async function chatRequest(
   return out;
 }
 
+/**
+ * DeepSeek reasons before answering, so a call's time grows with max_tokens: a 32k-token
+ * persona call ran past 120s on a live run. The deadline scales at 20 ms per allowed token
+ * (about 50 tokens/s, slower than observed) plus a minute, and never drops below the
+ * configured timeout.
+ */
+export function chatTimeoutMs(cfg: Pick<LlmConfig, "timeoutMs">, opts: Pick<ChatOpts, "maxTokens">): number {
+  return Math.max(cfg.timeoutMs, opts.maxTokens ? 60000 + opts.maxTokens * 20 : 0);
+}
+
 /** One HTTP exchange under one deadline, response body included. */
 async function requestJson(
   cfg: LlmConfig,
@@ -185,9 +195,10 @@ async function requestJson(
   path: string,
   body?: unknown,
   sessionId?: string,
+  timeoutMs = cfg.timeoutMs,
 ): Promise<unknown> {
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), cfg.timeoutMs);
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const init: RequestInit = {
       method,

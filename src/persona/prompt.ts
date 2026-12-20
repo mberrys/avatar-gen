@@ -17,7 +17,7 @@ import { FrameOutput, IDENTITY_PARTS, PersonaOutput, type ContrastCell, type Per
  */
 
 /** Bump when the rules change, so saved versions say which rules made them. */
-export const PROMPT_VERSION = "persona-2";
+export const PROMPT_VERSION = "persona-2.1";
 
 /** JSON Schema of the model's persona output, shown so its answer parses first time. */
 export const PERSONA_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(PersonaOutput));
@@ -62,6 +62,7 @@ const FRAME_SYSTEM = `You help a product team plan a small set of contrasting cu
 
 Rules:
 - Name the product category in buyers' words.
+- Spread the situations across the product's different use cases, product lines and price tiers in the facts. Buyers really differ by use and product variant; two situations about the same use and the same product are one situation. Do not build every situation from one product page.
 - Order situations from best to least supported by the facts.
 ${PROVENANCE_RULES}
 ${IDENTITY_RULES}

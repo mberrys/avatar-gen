@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
-import { GuardedLlm, PreflightBlockedError, type ChatMessage } from "../src/llm/opencode.js";
+import { GuardedLlm, PreflightBlockedError, chatTimeoutMs, type ChatMessage } from "../src/llm/opencode.js";
 import { PersonaOutputError, generatePersona, revisePersona } from "../src/persona/generate.js";
 import { Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type PersonaVersion } from "../src/persona/schema.js";
 import { drawIdentity } from "../src/persona/identity.js";
@@ -71,7 +71,7 @@ describe("persona generation", () => {
     const client = fakeChat(JSON.stringify(PERSONA));
     const v = await generatePersona(client.llm, run, { request: "skew senior", identitySeed: 7 });
     expect(v).toMatchObject({ schemaVersion: 2, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
-    expect(v.generation).toMatchObject({ promptVersion: "persona-2", identitySeed: 7 });
+    expect(v.generation).toMatchObject({ promptVersion: "persona-2.1", identitySeed: 7 });
     // Identity comes from the seeded draw, styling from the model.
     const draw = drawIdentity(7);
     expect(v.persona.name).toBe(draw.name);
@@ -163,6 +163,9 @@ describe("identity stays out of the text model", () => {
 
   it("draws identity deterministically and spreads it over every skin tone", () => {
     expect(drawIdentity(42)).toEqual(drawIdentity(42));
+    const draws = Array.from({ length: 5000 }, (_, i) => drawIdentity(i).identity);
+    expect(draws.some((d) => d.mobility === "wheelchair")).toBe(true);
+    expect(draws.some((d) => d.mobility === "wheelchair" && d.assistive.includes("cane"))).toBe(false);
     const tones = new Set(Array.from({ length: 2000 }, (_, i) => drawIdentity(i).identity.skinTone));
     expect(tones).toEqual(new Set(SKIN_TONES));
   });
@@ -300,6 +303,14 @@ describe("persona store", () => {
     const text = formatPersona(v);
     expect(text).toContain("[unlabelled]");
     expect(text).not.toContain("BUYING SITUATION");
+  });
+});
+
+describe("chat timeout", () => {
+  it("grows with max_tokens so long reasoning is not cut off, and never drops below the configured timeout", () => {
+    expect(chatTimeoutMs({ timeoutMs: 120000 }, { maxTokens: 32000 })).toBe(700000);
+    expect(chatTimeoutMs({ timeoutMs: 120000 }, {})).toBe(120000);
+    expect(chatTimeoutMs({ timeoutMs: 900000 }, { maxTokens: 32000 })).toBe(900000);
   });
 });
 
