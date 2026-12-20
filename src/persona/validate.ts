@@ -92,8 +92,9 @@ export function identityLeaks(output: unknown, facts: ProductFacts, extraAllowed
   const allowed = new Set(TERMS.filter((t) => t.re.test(corpus)).map((t) => t.term));
   const hard: string[] = [];
   const soft: string[] = [];
+  // Evidence is checked too: a word quoted from the facts (or the request) is allowed above,
+  // and an invented "category: ..." norm must not carry identity in by the back door.
   for (const { path, text } of strings(output)) {
-    if (/(^|\.)evidence\.\d+$/.test(path)) continue; // evidence quotes facts verbatim
     for (const t of TERMS) {
       if (allowed.has(t.term)) continue;
       const m = t.re.exec(text);
@@ -176,7 +177,7 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
   const requestText = [opts.request, ...(opts.priorRequests ?? [])].filter(Boolean).join(" ");
   const valueWords = (k: string) => words(k === "request" ? requestText : JSON.stringify(pf[k] ?? ""));
 
-  const leaks = identityLeaks(o, facts);
+  const leaks = identityLeaks(o, facts, requestText);
   errors.push(...leaks.hard);
   warnings.push(...leaks.soft);
   if (opts.forbiddenName) {
@@ -199,15 +200,18 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
       if (key !== "category" && key !== "request" && key !== "cell" && !present(pf[key])) {
         warnings.push(`${c.path}: cites "${key}", which is empty in the facts`);
       }
-      if (c.provenance === "stated" && key !== "category" && key !== "cell") {
+      if ((c.provenance === "stated" || c.provenance === "inferred") && key !== "category" && key !== "cell") {
         const claimWords = words(m[2]!);
         const factWords = valueWords(key);
         if (claimWords.size && ![...claimWords].some((w) => factWords.has(w))) {
-          warnings.push(`${c.path}: "stated" but "${e}" does not match the ${key} facts`);
+          warnings.push(`${c.path}: "${c.provenance}" but "${e}" does not match the ${key} facts`);
         }
       }
     }
-    if (c.provenance && c.provenance !== "hypothesis" && c.evidence.length && c.evidence.every((e) => /^\s*cell\s*:/i.test(e))) {
+    // "stated" means a product fact or the request says it; a category norm or the set plan never does.
+    if (c.provenance === "stated" && c.evidence.length && c.evidence.every((e) => /^\s*(category|cell)\s*:/i.test(e))) {
+      errors.push(`${c.path}: "stated" needs a product fact or the request as evidence; with only category or cell evidence label it "category-norm" or "hypothesis"`);
+    } else if (c.provenance && c.provenance !== "hypothesis" && c.evidence.length && c.evidence.every((e) => /^\s*cell\s*:/i.test(e))) {
       warnings.push(`${c.path}: rests only on the contrast cell, so it should be "hypothesis", not "${c.provenance}"`);
     }
     if (c.provenance === "category-norm" && !c.evidence.some((e) => /^\s*category\s*:/i.test(e))) {
@@ -243,7 +247,7 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
 
 /** The frame's situations feed every persona prompt, so they are checked at the cheap step. */
 export function checkFrame(f: FrameOutput, facts: ProductFacts, request?: string): CheckResult {
-  const leaks = identityLeaks(f, facts);
+  const leaks = identityLeaks(f, facts, request ?? "");
   const pf = factsForPrompt(facts) as Record<string, unknown>;
   const keyList = [...Object.keys(pf), ...(request ? ["request"] : [])];
   const keys = new Set(keyList.map(norm));

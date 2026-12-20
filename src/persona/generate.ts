@@ -126,6 +126,30 @@ async function callChecked<S extends z.ZodObject>(
   throw new PersonaOutputError(`Model output did not pass the persona checks after ${MAX_CALLS} calls:\n${lastError}`, lastRaw, usage);
 }
 
+const CELL_AXES = ["adoption", "priceOrientation", "categoryUsage"] as const;
+
+/**
+ * An axis the set plan assigned is a planning choice, not something the facts or the category
+ * showed, so it is labelled "hypothesis" whatever the model wrote (live set 2 came back with
+ * assigned axes labelled "category-norm" on invented norms). Done in code: free and certain,
+ * where a repair call would cost money and might not take.
+ */
+export function relabelCellAxes(out: PersonaOutput, cell: ContrastCell | undefined): { value: PersonaOutput; warnings: string[] } {
+  if (!cell) return { value: out, warnings: [] };
+  const seg = { ...out.segmentation };
+  const warnings: string[] = [];
+  for (const axis of CELL_AXES) {
+    const assigned = cell[axis];
+    const got = seg[axis];
+    if (!assigned || got.value !== assigned || got.provenance === "hypothesis") continue;
+    const cite = `cell: ${axis} ${assigned}`;
+    const evidence = got.evidence.some((e) => /^\s*cell\s*:/i.test(e)) ? got.evidence : [cite, ...got.evidence].slice(0, 4);
+    (seg as Record<string, unknown>)[axis] = { ...got, provenance: "hypothesis", evidence };
+    warnings.push(`segmentation.${axis}: assigned by the set plan, relabelled "hypothesis" (the model said "${got.provenance}")`);
+  }
+  return { value: { ...out, segmentation: seg }, warnings };
+}
+
 /** The model's persona plus the identity drawn in code: the only place the two meet. */
 export function assemblePersona(out: PersonaOutput, draw: Pick<IdentityDraw, "name" | "identity">): Persona {
   const { styling, ...text } = out;
@@ -151,7 +175,9 @@ export async function generatePersona(
   opts: PersonaRunOptions = {},
 ): Promise<Omit<PersonaVersion, "personaId">> {
   // The prompt is built before, and without, the identity draw.
-  const out = await personaCall(llm, run, generatePrompt(opts.request, opts.cell), opts);
+  const called = await personaCall(llm, run, generatePrompt(opts.request, opts.cell), opts);
+  const relabelled = relabelCellAxes(called.value, opts.cell);
+  const out = { ...called, value: relabelled.value, warnings: [...called.warnings, ...relabelled.warnings] };
   const seed = opts.identitySeed ?? randomSeed();
   // Drawn after the call, from the seed alone; only mobility checks the job (identity.ts).
   const draw = drawIdentity(seed, { onFoot: situationOnFoot(out.value.segmentation) });
@@ -185,11 +211,13 @@ export async function revisePersona(
   previous: PersonaVersion,
   opts: PersonaRunOptions = {},
 ): Promise<PersonaVersion> {
-  const out = await personaCall(llm, run, revisePrompt(previous, opts.request), { ...opts, keepCell: !!previous.set }, {
+  const called = await personaCall(llm, run, revisePrompt(previous, opts.request), { ...opts, keepCell: !!previous.set }, {
     // "request:" evidence carried over from the version being revised stays citable.
     priorRequests: previous.request ? [previous.request] : [],
     forbiddenName: previous.persona.name,
   });
+  const relabelled = relabelCellAxes(called.value, previous.set?.cell);
+  const out = { ...called, value: relabelled.value, warnings: [...called.warnings, ...relabelled.warnings] };
   const note = typeof out.extra.changeNote === "string" && out.extra.changeNote.trim() ? out.extra.changeNote.trim() : undefined;
   const identity = identityOf(previous.persona.avatar);
   // The on-foot rule holds on revise too: a revised job done on foot drops the wheelchair (and a cane).

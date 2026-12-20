@@ -428,6 +428,38 @@ describe("review fixes", () => {
     expect(errors).toMatch(/evidence must start/);
   });
 
+  it("fails a stated claim backed only by a category norm, and checks inferred claims against the facts", async () => {
+    const run = await ready();
+    const seg = PERSONA.segmentation;
+    const yachts = PersonaOutput.parse({ ...PERSONA, segmentation: { ...seg, risk: { ...seg.risk, provenance: "stated", evidence: ["category: buyers all own three yachts"] } } });
+    expect(checkPersona(yachts, run.facts).errors.some((e) => /segmentation\.risk: "stated" needs a product fact/.test(e))).toBe(true);
+    const teleport = PersonaOutput.parse({ ...PERSONA, segmentation: { ...seg, involvement: { ...seg.involvement, provenance: "inferred", evidence: ["features: teleportation"] } } });
+    expect(checkPersona(teleport, run.facts).warnings.some((w) => /involvement: "inferred" but "features: teleportation"/.test(w))).toBe(true);
+    // Identity words inside invented evidence are caught too.
+    const sneaky = PersonaOutput.parse({ ...PERSONA, segmentation: { ...seg, risk: { ...seg.risk, provenance: "category-norm", evidence: ["category: millennial buyers distrust APM"] } } });
+    expect(checkPersona(sneaky, run.facts).errors.join("\n")).toMatch(/millennial/);
+  });
+
+  it("labels the axes a set assigned as hypotheses, in code", async () => {
+    const run = await ready();
+    const seg = PERSONA.segmentation;
+    const cell = { situation: "x", adoption: "late-majority" as const, priceOrientation: "deal-prone" as const, categoryUsage: "light" as const };
+    const out = {
+      ...PERSONA,
+      segmentation: {
+        ...seg,
+        adoption: { value: "late-majority", provenance: "category-norm", evidence: ["category: most teams adopt late"] },
+        categoryUsage: { value: "heavy", provenance: "category-norm", evidence: ["category: x"] },
+      },
+    };
+    const v = await generatePersona(fakeChat(JSON.stringify(out)).llm, run, { cell, identitySeed: 1, set: { setId: "s", index: 0, of: 3 } });
+    const s2 = v.persona.segmentation!;
+    expect(s2.adoption.provenance).toBe("hypothesis");
+    expect(s2.adoption.evidence[0]).toBe("cell: adoption late-majority");
+    expect(s2.categoryUsage.provenance).toBe("category-norm"); // not the assigned value: left alone
+    expect(v.warnings?.some((w) => /adoption: assigned by the set plan/.test(w))).toBe(true);
+  });
+
   it("keeps the frame ask within the six-situation cap", () => {
     expect(framePrompt(6).task).toContain("List 6 to 6");
     expect(framePrompt(3).task).toContain("List 4 to 6");
@@ -451,8 +483,12 @@ describe("review fixes", () => {
     for (const text of [
       "on self-hosted CI runners", "after a price hike", "walking a new hire through the codebase", "as AWS bills keep climbing",
       "to jog their memory", "when training runs on GPUs fail", "during daily runs of the pipeline", "while watching football",
+      "to play wheelchair basketball", "as cloud costs keep climbing",
     ]) expect(at(text), text).toBe(false);
-    for (const text of ["before a half marathon", "for new runners", "when they go for a run", "on trail runs", "while hiking"]) {
+    for (const text of [
+      "before a half marathon", "for new runners", "when they go for a run", "on trail runs", "while hiking",
+      "to run long distances", "to finish a first 5k",
+    ]) {
       expect(at(text), text).toBe(true);
     }
   });

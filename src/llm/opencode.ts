@@ -11,7 +11,18 @@ import { randomUUID } from "node:crypto";
 import type { ProductFacts } from "../types.js";
 import { factsForPrompt, factsHash, type PreflightReport } from "../preflight/index.js";
 
+import { Agent, fetch as undiciFetch } from "undici";
 import type { FetchLike } from "../intake/url.js";
+
+/**
+ * Node's built-in fetch gives up when response headers take over 300 s (undici's default
+ * headersTimeout), whatever our own deadline says; a long reasoning call can hold headers
+ * that long. This dispatcher turns undici's own header and body timers off, so the
+ * AbortController deadline in requestJson (chatTimeoutMs) is the only limit.
+ */
+const LONG_CALLS = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+export const longFetch: FetchLike = ((url: string, init?: RequestInit) =>
+  undiciFetch(url, { ...(init as object), dispatcher: LONG_CALLS } as Parameters<typeof undiciFetch>[1])) as unknown as FetchLike;
 
 /** OpenCode Go asks clients to name themselves rather than send a generic HTTP-library agent. */
 export const USER_AGENT = "avatar-gen/0.1";
@@ -78,7 +89,7 @@ export type ChatOpts = { json?: boolean; temperature?: number; maxTokens?: numbe
 
 /** Free endpoints only. Paid chat calls are reachable solely through GuardedLlm. */
 export class OpencodeClient {
-  constructor(private cfg: LlmConfig, private fetchImpl: FetchLike = globalThis.fetch as FetchLike) {}
+  constructor(private cfg: LlmConfig, private fetchImpl: FetchLike = longFetch) {}
 
   get model(): string {
     return this.cfg.model;
@@ -115,7 +126,7 @@ export class GuardedLlm {
    */
   sessionId: string = newSessionId();
 
-  constructor(private cfg: LlmConfig, private fetchImpl: FetchLike = globalThis.fetch as FetchLike) {}
+  constructor(private cfg: LlmConfig, private fetchImpl: FetchLike = longFetch) {}
 
   newSession(): string {
     this.sessionId = newSessionId();

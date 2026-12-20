@@ -137,7 +137,7 @@ export function inferPricingModel(text: string, tiers: PriceTier[]): PricingMode
 const CARD_LABEL = /^(?:(?:men|women|unisex|kids|boys|girls|adults?)(?:['\u2019]s)?\s*[–—-]\s*)?(.+)$/i;
 const ACTIVITY = /\b(\w+ing|runs?|workouts?|hikes?|rides?|sports?|commutes?|trips?|travel|gym|yoga|tennis|golf|outdoors?)\b/i;
 const NOT_AN_ACTIVITY =
-  /\b(wicking|cushion\w*|breathab\w*|support|stretch|lightweight|lining|padding|pockets?|brief|shipping|clothing|everything|nothing|something|spring|ring|king|ride|thing|string|morning|evening|sterling|lightning|engineering|marketing|billing|pricing|accounting|banking|hosting|building|wedding|bedding|flooring|roofing|plumbing|packaging|listing|setting|booking|ceiling|pudding|stuffing)\b/i;
+  /\b(wicking|cushion\w*|breathab\w*|support|stretch|lightweight|lining|padding|pockets?|brief|shipping|clothing|everything|nothing|something|spring|ring|king|ride|thing|string|morning|evening|sterling|lightning|engineering|marketing|billing|pricing|accounting|banking|hosting|building|wedding|bedding|flooring|roofing|plumbing|packaging|listing|setting|booking|ceiling|pudding|stuffing|saving|savings|financing|offering|pending|matching)\b/i;
 
 export function findCatalogUses(text: string): string[] {
   const counts = new Map<string, { label: string; n: number }>();
