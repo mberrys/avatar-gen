@@ -126,7 +126,11 @@ const OPPOSED: [string[], string[]][] = [
 
 const B2B_SIGNAL = /\b(team|teams|seat|seats|per user|workspace|enterprise|soc ?2|sso|saml|compliance|contact sales|organi[sz]ation|admin)\b/i;
 
-export function checkPersona(o: PersonaOutput, facts: ProductFacts, request?: string): CheckResult {
+/**
+ * `request` is the team's steer; `cell` says the persona was built for a contrast cell, so
+ * "cell: ..." evidence is allowed for values the cell set (always as a hypothesis).
+ */
+export function checkPersona(o: PersonaOutput, facts: ProductFacts, request?: string, cell = false): CheckResult {
   const errors: string[] = [];
   const warnings: string[] = [];
   const pf = factsForPrompt(facts) as Record<string, unknown>;
@@ -134,6 +138,7 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, request?: st
   const keys = new Set(Object.keys(pf).filter((k) => present(pf[k])));
   keys.add("category");
   if (request) keys.add("request");
+  if (cell) keys.add("cell");
   const valueWords = (k: string) => words(k === "request" ? (request ?? "") : JSON.stringify(pf[k] ?? ""));
 
   errors.push(...identityLeaks(o, facts));
@@ -152,6 +157,9 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, request?: st
           warnings.push(`${c.path}: "stated" but "${e}" does not match the ${m[1]} facts`);
         }
       }
+    }
+    if (c.provenance && c.provenance !== "hypothesis" && c.evidence.length && c.evidence.every((e) => /^\s*cell\s*:/i.test(e))) {
+      warnings.push(`${c.path}: rests only on the contrast cell, so it should be "hypothesis", not "${c.provenance}"`);
     }
     if (c.provenance === "category-norm" && !c.evidence.some((e) => /^\s*category\s*:/i.test(e))) {
       warnings.push(`${c.path}: "category-norm" should cite "category: ..."`);

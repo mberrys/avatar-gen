@@ -17,7 +17,7 @@ import { FrameOutput, IDENTITY_PARTS, PersonaOutput, type ContrastCell, type Per
  */
 
 /** Bump when the rules change, so saved versions say which rules made them. */
-export const PROMPT_VERSION = "persona-2.1";
+export const PROMPT_VERSION = "persona-2.2";
 
 /** JSON Schema of the model's persona output, shown so its answer parses first time. */
 export const PERSONA_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(PersonaOutput));
@@ -95,7 +95,7 @@ export function framePrompt(count: number, request?: string): PromptSpec {
  */
 export function generatePrompt(request?: string, cell?: ContrastCell): PromptSpec {
   const target = cell && describeCell(cell)
-    ? `Create the persona for this contrast cell: ${describeCell(cell)}. Keep segmentation consistent with the cell; if the facts make part of it implausible, say why in "summary" and label the affected fields "hypothesis".`
+    ? `Create the persona for this contrast cell: ${describeCell(cell)}. Keep segmentation consistent with the cell; if the facts make part of it implausible, say why in "summary" and label the affected fields "hypothesis". The cell is a planning choice, not a product fact or a team request: where a value rests on the cell, cite it as "cell: <value>" (never "request:"), label it "hypothesis", and add a product fact as evidence too where one supports it.`
     : `Create the persona for the best-supported buying situation of the product described below.`;
   return { system: SYSTEM, task: `${target}${asRequest(request)}\n\nReply with the json object only.` };
 }

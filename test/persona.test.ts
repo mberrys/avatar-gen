@@ -71,7 +71,7 @@ describe("persona generation", () => {
     const client = fakeChat(JSON.stringify(PERSONA));
     const v = await generatePersona(client.llm, run, { request: "skew senior", identitySeed: 7 });
     expect(v).toMatchObject({ schemaVersion: 2, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
-    expect(v.generation).toMatchObject({ promptVersion: "persona-2.1", identitySeed: 7 });
+    expect(v.generation).toMatchObject({ promptVersion: "persona-2.2", identitySeed: 7 });
     // Identity comes from the seeded draw, styling from the model.
     const draw = drawIdentity(7);
     expect(v.persona.name).toBe(draw.name);
@@ -100,6 +100,8 @@ describe("persona generation", () => {
     expect(repair).toContain("styling.pose");
     expect(repair).toContain('"cube"');
     expect(repair).toContain("Product facts (JSON, verified by preflight)");
+    // The saved version says why it needed the repair.
+    expect(v.warnings?.join("\n")).toMatch(/repaired after: styling\.pose/);
   });
 
   it("gives up after two calls rather than spending more", async () => {
@@ -240,6 +242,19 @@ describe("persona content checks", () => {
     expect(r.warnings.some((w) => /b2b: the facts show no team/.test(w))).toBe(true);
   });
 
+  it("accepts cell: evidence only for a persona built for a contrast cell, as a hypothesis", async () => {
+    const run = await ready();
+    const seg = PERSONA.segmentation;
+    const o = PersonaOutput.parse({
+      ...PERSONA,
+      segmentation: { ...seg, adoption: { value: "late-majority", provenance: "category-norm", evidence: ["cell: adoption late-majority"] } },
+    });
+    expect(checkPersona(o, run.facts).errors.some((e) => e.includes('"cell: adoption late-majority"'))).toBe(true);
+    const inCell = checkPersona(o, run.facts, undefined, true);
+    expect(inCell.errors).toEqual([]);
+    expect(inCell.warnings.some((w) => /rests only on the contrast cell, so it should be "hypothesis"/.test(w))).toBe(true);
+  });
+
   it("will not build a schema-2 persona without segmentation", () => {
     const { segmentation: _s, ...noSeg } = PERSONA;
     expect(PersonaOutput.safeParse(noSeg).success).toBe(false);
@@ -264,6 +279,7 @@ describe("persona sets", () => {
     // Each persona call is told its cell.
     expect(client.calls[2]![1]!.content).toContain(cells[1]!.situation!);
     expect(client.calls[2]![1]!.content).toContain('adoption "early-majority"');
+    expect(client.calls[2]![1]!.content).toContain('cite it as "cell: <value>" (never "request:")');
     // The fake model ignored its cells, so the set checks say so.
     expect(drafts[1]!.warnings?.join("\n")).toMatch(/built for adoption "early-majority" but came out "early-adopter"/);
     expect(drafts[0]!.warnings?.join("\n")).toMatch(/personas 1 and 2 share adoption/);

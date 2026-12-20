@@ -26,6 +26,8 @@ export interface PersonaRunOptions {
   identitySeed?: number;
   /** The contrast cell this persona is built for (set.ts). */
   cell?: ContrastCell;
+  /** Revising a persona that was built for a cell: its "cell:" evidence stays valid. */
+  keepCell?: boolean;
   /** Set membership to record on the version. */
   set?: { setId: string; index: number; of: number };
 }
@@ -96,7 +98,11 @@ async function callChecked<S extends z.ZodObject>(
       const shape = schema.safeParse(body);
       if (shape.success) {
         const { errors, warnings } = check(shape.data);
-        if (!errors.length) return { value: shape.data, extra, warnings, model, usage };
+        if (!errors.length) {
+          // Say why a repair was needed, so repeated causes show up in saved versions.
+          const repaired = i > 0 ? [`repaired after: ${lastError.split("\n").slice(0, 3).map((l) => l.replace(/^- /, "")).join(" | ")}`] : [];
+          return { value: shape.data, extra, warnings: [...warnings, ...repaired], model, usage };
+        }
         lastError = errors.slice(0, 12).map((e) => `- ${e}`).join("\n");
       } else {
         lastError = shape.error.issues
@@ -117,7 +123,7 @@ export function assemblePersona(out: PersonaOutput, draw: Pick<IdentityDraw, "na
 }
 
 function personaCall(llm: Llm, run: Run, prompt: PromptSpec, opts: PersonaRunOptions) {
-  return callChecked(llm, run, prompt, PersonaOutput, (o) => checkPersona(o, run.facts, opts.request), opts);
+  return callChecked(llm, run, prompt, PersonaOutput, (o) => checkPersona(o, run.facts, opts.request, !!opts.cell || !!opts.keepCell), opts);
 }
 
 /** Candidate buying situations for a set: one call, checked like a persona. */
@@ -168,7 +174,7 @@ export async function revisePersona(
   previous: PersonaVersion,
   opts: PersonaRunOptions = {},
 ): Promise<PersonaVersion> {
-  const out = await personaCall(llm, run, revisePrompt(previous, opts.request), opts);
+  const out = await personaCall(llm, run, revisePrompt(previous, opts.request), { ...opts, keepCell: !!previous.set });
   const note = typeof out.extra.changeNote === "string" && out.extra.changeNote.trim() ? out.extra.changeNote.trim() : undefined;
   const draw = { name: previous.persona.name, identity: identityOf(previous.persona.avatar) };
   return {
