@@ -79,7 +79,8 @@ describe("persona generation", () => {
     expect(v.persona.segmentation?.job.verb).toBe("find");
     expect(v.product).toEqual({ name: "Tracewell", factsHash: run.report.factsHash });
     expect(v.usage).toEqual({ promptTokens: 100, completionTokens: 50, calls: 1, listCostUsd: 0.001, billing: "go" });
-    expect(client.bodies[0]).toMatchObject({ response_format: { type: "json_object" } });
+    // Room for DeepSeek's reasoning: 8,000 ran out before any json on a live run.
+    expect(client.bodies[0]).toMatchObject({ response_format: { type: "json_object" }, max_tokens: 32000 });
     const user = client.calls[0]![1]!.content;
     expect(user).toContain("Tracewell");
     expect(user).toContain("skew senior");

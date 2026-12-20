@@ -6,7 +6,7 @@ import { dirname, resolve } from "node:path";
 import { prepareRun, type PreparedRun } from "./pipeline.js";
 import { formatReport } from "./preflight/format.js";
 import { ConfigError, GuardedLlm, OpencodeClient, PreflightBlockedError, loadLlmConfig } from "./llm/opencode.js";
-import { PersonaOutputError, revisePersona } from "./persona/generate.js";
+import { DEFAULT_MAX_TOKENS, PersonaOutputError, revisePersona, type PersonaRunOptions } from "./persona/generate.js";
 import { DEFAULT_SET_SIZE, MAX_SET_SIZE, generatePersonaSet } from "./persona/set.js";
 import { DEFAULT_PERSONA_ROOT, loadVersion, newPersonaId, saveVersion } from "./persona/store.js";
 import { formatPersona } from "./persona/format.js";
@@ -16,8 +16,8 @@ const HELP = `avatar-gen — product personas and claymation avatar specs
 
 Usage:
   avatar-gen preflight [inputs] [--json] [--out FILE]
-  avatar-gen persona   [inputs] [--count N] [--request TEXT] [--root DIR] [--json]
-  avatar-gen revise    PERSONA [inputs] [--request TEXT] [--json]
+  avatar-gen persona   [inputs] [--count N] [--request TEXT] [--max-tokens N] [--root DIR] [--json]
+  avatar-gen revise    PERSONA [inputs] [--request TEXT] [--max-tokens N] [--json]
   avatar-gen show      PERSONA [--json]
   avatar-gen check-api
 
@@ -28,6 +28,7 @@ Inputs:
   --pages N         Extra same-site pages to read per URL (default 4, 0 to disable)
   --render          Load URLs in headless Chromium (needs Playwright) for JS-only sites
   --min-score X     Per-output score threshold (default 0.6)
+  --max-tokens N    Output cap per model call, reasoning included (default ${DEFAULT_MAX_TOKENS})
 
 preflight   Read inputs, extract product facts, and check there is enough to
             produce interests, consumption beliefs/preferences and a 3D avatar
@@ -57,6 +58,7 @@ const INPUT_OPTIONS = {
   request: { type: "string" },
   root: { type: "string" },
   count: { type: "string" },
+  "max-tokens": { type: "string" },
 } as const;
 
 type Values = ReturnType<typeof parseCli>["values"];
@@ -134,7 +136,7 @@ async function persona(run: PreparedRun, inputs: Inputs, values: Values): Promis
   }
   if (!gate(run)) return 2;
   const llm = new GuardedLlm(loadLlmConfig());
-  const drafts = await generatePersonaSet(llm, run, { count, ...(values.request ? { request: values.request } : {}) });
+  const drafts = await generatePersonaSet(llm, run, { count, ...runOptions(values) });
   const root = values.root ?? DEFAULT_PERSONA_ROOT;
   for (const draft of drafts) {
     const v: PersonaVersion = { personaId: newPersonaId(root, draft.product.name, draft.persona.name), ...draft, inputs };
@@ -160,10 +162,20 @@ async function revise(ref: string | undefined, values: Values): Promise<number> 
   const run = await prepare(inputs, values);
   if (!gate(run)) return 2;
   const llm = new GuardedLlm(loadLlmConfig());
-  const opts = values.request ? { request: values.request } : {};
-  const v: PersonaVersion = { ...(await revisePersona(llm, run, previous, opts)), inputs };
+  const v: PersonaVersion = { ...(await revisePersona(llm, run, previous, runOptions(values))), inputs };
   const root = personaRoot(ref);
   return report(v, await saveVersion(root, v), values);
+}
+
+function runOptions(values: Values): PersonaRunOptions {
+  const opts: PersonaRunOptions = {};
+  if (values.request) opts.request = values.request;
+  if (values["max-tokens"] !== undefined) {
+    const n = Number(values["max-tokens"]);
+    if (!Number.isInteger(n) || n < 1000) throw new Error("--max-tokens must be a whole number of at least 1000");
+    opts.maxTokens = n;
+  }
+  return opts;
 }
 
 /** The folder that holds persona folders, from a folder, folder@N or version-file ref. */

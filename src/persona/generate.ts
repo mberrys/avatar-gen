@@ -39,6 +39,12 @@ export class PersonaOutputError extends Error {
 /** At most one repair call when the json does not validate: retries cost money. */
 const MAX_CALLS = 2;
 const DEFAULT_TEMPERATURE = 0.7;
+/**
+ * DeepSeek reasons before it answers, and the reasoning counts against max_tokens. With the
+ * schema-2 rules it used all of 8,000 on a live run (on.com) before writing any json, so the
+ * default leaves room for long reasoning; you pay only for tokens actually generated.
+ */
+export const DEFAULT_MAX_TOKENS = 32000;
 
 export const emptyUsage = (): Usage => ({ promptTokens: 0, completionTokens: 0, calls: 0 });
 
@@ -73,7 +79,7 @@ async function callChecked<S extends z.ZodObject>(
     const res: ChatResult = await llm.run(run.report, run.facts, prompt, {
       json: true,
       temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
-      maxTokens: opts.maxTokens ?? 8000,
+      maxTokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
     });
     addUsage(usage, res);
     model = res.model;
