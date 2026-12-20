@@ -128,6 +128,36 @@ export function inferPricingModel(text: string, tiers: PriceTier[]): PricingMode
   return "unknown";
 }
 
+/**
+ * Use cases from a shop's product cards. Retail sites rarely say "built for X"; they label
+ * every card with what it is for ("Women – Everyday running, stable ride"). A phrase that
+ * names an activity and recurs on two or more cards is a real use case of the range.
+ * The gender or age label in front is dropped: it is a catalogue section, not an audience.
+ */
+const CARD_LABEL = /^(?:(?:men|women|unisex|kids|boys|girls|adults?)(?:'s)?\s*[–—-]\s*)?(.+)$/i;
+const ACTIVITY = /\b(\w+ing|runs?|workouts?|hikes?|rides?|sports?|commutes?|trips?|travel|gym|yoga|tennis|golf|outdoors?)\b/i;
+const NOT_AN_ACTIVITY =
+  /\b(wicking|cushion\w*|breathab\w*|support|stretch|lightweight|lining|padding|pockets?|brief|shipping|clothing|everything|nothing|something|spring|ring|king|ride)\b/i;
+
+export function findCatalogUses(text: string): string[] {
+  const counts = new Map<string, { label: string; n: number }>();
+  for (const line of text.split("\n")) {
+    if (wordCount(line) > 12 || !line.includes(",") && !/[–—-]\s/.test(line)) continue;
+    const body = CARD_LABEL.exec(line.trim())?.[1] ?? "";
+    const parts = body.split(/\s*,\s*/).map((p) => clean(p)).filter(Boolean);
+    if (parts.length < 1 || parts.some((p) => wordCount(p) > 4)) continue;
+    for (const part of parts) {
+      if (!ACTIVITY.test(part) || NOT_AN_ACTIVITY.test(part)) continue;
+      const key = part.toLowerCase();
+      const label = part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+      const c = counts.get(key) ?? { label, n: 0 };
+      c.n += 1;
+      counts.set(key, c);
+    }
+  }
+  return [...counts.values()].filter((c) => c.n >= 2).sort((a, b) => b.n - a.n).map((c) => c.label);
+}
+
 // ---------- platforms, competitors, social proof ----------
 
 const PLATFORMS: [RegExp, string][] = [

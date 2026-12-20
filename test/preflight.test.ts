@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { extractFacts } from "../src/extract/facts.js";
 import { htmlToText } from "../src/extract/html.js";
-import { findSocialProof } from "../src/extract/text.js";
+import { findCatalogUses, findSocialProof } from "../src/extract/text.js";
 import { findPriceTiers } from "../src/extract/text.js";
 import { fetchPage, intakeUrl } from "../src/intake/url.js";
 import { intakeMetadata } from "../src/intake/files.js";
@@ -266,6 +266,14 @@ describe("review fixes", () => {
       '<div class="cookie-consent-modal">Accept all</div><h1>Crumb Co.</h1><div class="cookie-card">Chocolate chip cookie, loved by 10,000 customers.</div></body>';
     expect(htmlToText(banner)).toBe("Crumb Co.\nChocolate chip cookie, loved by 10,000 customers.");
     expect(findSocialProof("We share data with third-party partners, used by 400 vendors. Loved by 10,000 runners.")).toEqual(["Loved by 10,000 runners."]);
+    // A shop's product cards say what each item is for; recurring activities become use cases,
+    // the gender label is dropped, and one-off or material words are ignored.
+    const cards = [
+      "Women – Everyday running, stable ride", "Men – Everyday running, responsive ride", "Men – Long runs, smooth ride",
+      "Women – Long runs, smooth ride", "Unisex – Trail running, zonal cushioning", "Women – Trail Running, all terrain",
+      "Men – Racing, moisture-wicking", "Lifestyle, all-day comfort", "Free express shipping, gift movement",
+    ].join("\n");
+    expect(findCatalogUses(cards)).toEqual(["Everyday running", "Long runs", "Trail running"]);
   });
 
   it("adds the corroboration bonus once per distinct source", () => {
