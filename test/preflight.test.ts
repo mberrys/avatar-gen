@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { extractFacts } from "../src/extract/facts.js";
 import { htmlToText } from "../src/extract/html.js";
+import { findSocialProof } from "../src/extract/text.js";
 import { findPriceTiers } from "../src/extract/text.js";
 import { fetchPage, intakeUrl } from "../src/intake/url.js";
 import { intakeMetadata } from "../src/intake/files.js";
@@ -259,6 +260,12 @@ describe("review fixes", () => {
 
   it("keeps visible text that sits directly in a div", () => {
     expect(htmlToText("<body><h1>Product</h1><div>Built for small teams.</div></body>")).toBe("Product\nBuilt for small teams.");
+    // Consent banners are chrome; a bakery's cookie products are not.
+    const banner =
+      '<body><div id="onetrust-banner-sdk"><p>We and our partners use cookies to create a profile of your interests. Trusted by 500 partners.</p></div>' +
+      '<div class="cookie-consent-modal">Accept all</div><h1>Crumb Co.</h1><div class="cookie-card">Chocolate chip cookie, loved by 10,000 customers.</div></body>';
+    expect(htmlToText(banner)).toBe("Crumb Co.\nChocolate chip cookie, loved by 10,000 customers.");
+    expect(findSocialProof("We share data with third-party partners, used by 400 vendors. Loved by 10,000 runners.")).toEqual(["Loved by 10,000 runners."]);
   });
 
   it("adds the corroboration bonus once per distinct source", () => {

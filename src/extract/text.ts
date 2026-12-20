@@ -168,8 +168,11 @@ export function findCompetitors(text: string): string[] {
 const SOCIAL_RE =
   /\b(trusted by|used by|loved by|join(?:ed)?\s+[\d,.]+[km+]*|[\d,.]+[km+]*\s+(?:users|customers|teams|downloads|reviews)|rated\s+[\d.]+|[\d.]+\s*(?:\/\s*5|stars?)|as seen (?:in|on)|featured (?:in|on))\b/i;
 
+/** Consent and privacy wording that slips past the HTML stripping (text documents, inline banners). */
+const CONSENT_RE = /\b(cookies?|consent|privacy (?:policy|settings|choices)|opt[- ]out|personali[sz]ed ads|third[- ]party partners|profile of your interests)\b/i;
+
 export function findSocialProof(text: string): string[] {
-  return sentences(text).filter((s) => SOCIAL_RE.test(s) && wordCount(s) <= 25);
+  return sentences(text).filter((s) => SOCIAL_RE.test(s) && !CONSENT_RE.test(s) && wordCount(s) <= 25);
 }
 
 // ---------- brand voice and category ----------
