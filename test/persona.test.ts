@@ -457,6 +457,8 @@ describe("review fixes", () => {
     expect(s2.adoption.provenance).toBe("hypothesis");
     expect(s2.adoption.evidence[0]).toBe("cell: adoption late-majority");
     expect(s2.categoryUsage.provenance).toBe("category-norm"); // not the assigned value: left alone
+    expect(s2.situation.provenance).toBe("hypothesis"); // the situation came from the set plan
+    expect(s2.situation.evidence[0]).toBe("cell: x");
     expect(v.warnings?.some((w) => /adoption: assigned by the set plan/.test(w))).toBe(true);
   });
 

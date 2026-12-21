@@ -147,6 +147,15 @@ export function relabelCellAxes(out: PersonaOutput, cell: ContrastCell | undefin
     (seg as Record<string, unknown>)[axis] = { ...got, provenance: "hypothesis", evidence };
     warnings.push(`segmentation.${axis}: assigned by the set plan, relabelled "hypothesis" (the model said "${got.provenance}")`);
   }
+  // The situation also comes from the set plan (the frame call): the facts show the product suits
+  // it, not that buyers in it exist, so it is a hypothesis too (Michael, 2026-12-21).
+  if (cell.situation && seg.situation.provenance !== "hypothesis") {
+    const was = seg.situation.provenance;
+    const ev = seg.situation.evidence;
+    const evidence = ev.some((e) => /^\s*cell\s*:/i.test(e)) ? ev : [`cell: ${cell.situation}`.slice(0, 300), ...ev].slice(0, 4);
+    seg.situation = { ...seg.situation, provenance: "hypothesis", evidence };
+    warnings.push(`segmentation.situation: planned by the set, relabelled "hypothesis" (the model said "${was}")`);
+  }
   return { value: { ...out, segmentation: seg }, warnings };
 }
 
