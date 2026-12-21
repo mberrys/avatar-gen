@@ -1,7 +1,16 @@
 import * as cheerio from "cheerio";
 
 const NOISE = "script,style,noscript,template,svg,iframe,canvas";
-const CHROME = "nav,footer,header nav,[role=navigation],[aria-hidden=true],.cookie,#cookie-banner";
+/**
+ * Consent banners (OneTrust, Cookiebot, TrustArc, Didomi, Usercentrics and generic
+ * cookie-banner/consent ids and classes) are chrome too: their text is about tracking, not
+ * the product. Matched narrowly, so a bakery's "cookie" product cards survive.
+ */
+const CONSENT =
+  "#onetrust-consent-sdk,#onetrust-banner-sdk,#CybotCookiebotDialog,#truste-consent-track,#didomi-host,#usercentrics-root," +
+  "[id*=cookie-banner i],[class*=cookie-banner i],[id*=cookie-consent i],[class*=cookie-consent i],[class*=cookieconsent i]," +
+  "[id*=consent-banner i],[class*=consent-banner i],[role=dialog][aria-label*=cookie i],[role=dialog][aria-label*=consent i]";
+const CHROME = `nav,footer,header nav,[role=navigation],[aria-hidden=true],${CONSENT}`;
 
 const BLOCKS =
   "address,article,aside,blockquote,br,dd,div,dl,dt,figcaption,figure,footer,form,h1,h2,h3,h4,h5,h6,header,hr,li,main,ol,p,pre,section,summary,table,td,th,tr,ul";

@@ -84,36 +84,64 @@ npm run cli -- check-api   # free: lists models, confirms OPENCODE_MODEL exists
 ## Step 2: personas
 
 ```
-npm run cli -- persona --meta product.json --doc onepager.md [--request "skew senior"]
+npm run cli -- persona --meta product.json --doc onepager.md [--count 3] [--request "they now sell to agencies"]
 npm run cli -- revise personas/<id> --request "they now sell to platform teams"
 npm run cli -- show personas/<id>        # latest; or personas/<id>@1, or a vNNN.json
 ```
 
+Personas are grounded in marketing segmentation research
+([docs/persona-segmentation.md](docs/persona-segmentation.md)). In short: a
+landing page carries real signal about **buying situations, jobs and category
+norms**, and almost none about a person's psychology or identity; LLM personas
+reproduce averages but flatten segments and stereotype identity. So:
+
+- **A persona is a buying situation with a person in it.** Its core is a typed
+  `segmentation` block: situation (trigger, when, where, with whom, current
+  alternative), job statement, desired outcomes (no scores), the seller's
+  forces (push, pull, anxiety, habit), involvement, perceived risk, price
+  orientation, adoption stage, category usage, at most two Schwartz values
+  reached through an attribute → consequence ladder, and a B2B layer
+  (buying-centre role, buy class) only when the facts show a B2B motion.
+- **Every claim says how it is supported**: `stated`, `inferred`,
+  `category-norm` or `hypothesis`, with evidence that must cite a product fact
+  key. `show` prints the mix and labels the persona an AI-generated hypothesis.
+- **Identity never reaches the text model.** Name, skin tone, hair, head
+  covering, facial hair, body, mobility and assistive devices are drawn in
+  code from a seed (`src/persona/identity.ts`) and merged in after the call.
+  The model chooses only styling (outfit, prop, pose, palette). A test holds
+  that the prompt is byte-identical whatever identity is drawn, and a check
+  sends gendered, generational, religious, ethnic, disability and appearance
+  words in the text back for repair unless the product facts use them.
+- **A set, not one "most likely buyer".** `persona` makes `--count`
+  contrasting personas (default 3): one call lists the product's buying
+  situations, then code gives each persona a different situation, adoption
+  stage, price orientation and usage level (one is always a light buyer), and
+  makes one call per persona. That is 4 calls for 3 personas, each with at most
+  one repair. `--count 1` is a single persona in one call.
+- Left out on purpose: Big Five, VALS, generation labels, numeric willingness
+  to pay and opportunity scores. The evidence does not support filling them
+  from a landing page.
+
 `persona` runs preflight first and stops with the missing-inputs report (no
-paid call) if it fails. Otherwise it makes one DeepSeek call in JSON mode,
-validates the output with zod, and saves `personas/<product>-<name>/v001.json`.
-If the output doesn't validate, it makes **one** repair call that lists the
-errors, then gives up.
-
-Each persona has:
-
-- **Interests**: topic, why, intensity 1–5, and the product facts it rests on.
-- **Consumption beliefs and preferences**: beliefs with strength and evidence;
-  pricing, willingness to pay, channels, decision drivers, deal-breakers, trust
-  signals, research style, values.
-- **Avatar spec** for step 3: closed lists (body, head, hair, eyes,
-  expression, outfit, accessories, prop, pose, material) plus a #rrggbb
-  palette, so the parts kit never has to guess.
+paid call) if it fails. Otherwise it calls DeepSeek in JSON mode, validates
+the output with zod and the content checks (`src/persona/validate.ts`), and
+saves each persona as `personas/<product>-<name>/v001.json`. If an answer
+fails, it makes **one** repair call that lists the errors, then gives up.
+Warnings (a stated claim the facts don't back, a persona that drifted from its
+cell) are saved with the version and shown, not fatal.
 
 `revise` re-reads the inputs saved with the persona (or new ones you pass),
 re-runs preflight, and asks the model to keep the character but change what
-the new facts or `--request` call for. It writes the next file (`v002.json`)
-with `parentVersion`, the model's change note, the facts hash, the model that
-served it and token usage. Earlier versions are never overwritten.
+the new facts or `--request` call for. The name and look carry over; the model
+never sees them. It writes the next file (`v002.json`) with `parentVersion`,
+the model's change note, the facts hash, the model, prompt version and token
+usage. Earlier versions are never overwritten. Versions saved before schema 2
+still load; their claims show as `[unlabelled]`, and revising one fills in
+segmentation and provenance.
 
-See `examples/tracewell-priya-raman/` for a real v1 and v2. Each took one
-call, about 2–4k input and 5k output tokens (list price ≈ $0.003–0.004, paid
-from the Go allowance) and about a minute.
+See `examples/tracewell-priya-raman/` for a real v1 and v2 from schema 1. Each
+took one call, about 2–4k input and 5k output tokens (list price ≈
+$0.003–0.004, paid from the Go allowance) and about a minute.
 
 ### OpenCode Go
 
@@ -129,7 +157,7 @@ src/
   extract/     html.ts (page signals), text.ts (heuristics), facts.ts (merge → ProductFacts)
   preflight/   requirements.ts (rules), index.ts (scoring, report, factsHash), format.ts
   llm/         opencode.ts (OpenAI-compatible client + GuardedLlm)
-  persona/     schema.ts (persona + avatar spec), prompt.ts, generate.ts (generate/revise), store.ts (versions on disk), format.ts
+  persona/     schema.ts (persona, segmentation, avatar spec), prompt.ts, generate.ts (generate/revise), set.ts (contrasting sets), identity.ts (seeded look + name), validate.ts (content checks), store.ts (versions on disk), format.ts
   pipeline.ts  prepareRun(): intake → facts → preflight
   cli.ts
 test/          vitest suites + fixtures (fake site, metadata, md, pdf, a real persona)

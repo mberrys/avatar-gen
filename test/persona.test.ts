@@ -4,15 +4,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
-import { GuardedLlm, PreflightBlockedError, type ChatMessage } from "../src/llm/opencode.js";
+import { GuardedLlm, PreflightBlockedError, chatTimeoutMs, type ChatMessage } from "../src/llm/opencode.js";
 import { PersonaOutputError, generatePersona, revisePersona } from "../src/persona/generate.js";
-import { Persona, type PersonaVersion } from "../src/persona/schema.js";
+import { PROMPT_VERSION, framePrompt } from "../src/persona/prompt.js";
+import { Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type PersonaVersion } from "../src/persona/schema.js";
+import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
+import { checkFrame, checkPersona } from "../src/persona/validate.js";
+import { PersonaSetError, contrastCells, generatePersonaSet } from "../src/persona/set.js";
 import { loadVersion, newPersonaId, saveVersion } from "../src/persona/store.js";
 import { formatPersona } from "../src/persona/format.js";
 import { fixture } from "./helpers.js";
 
-/** A persona DeepSeek actually returned for the Tracewell fixtures. */
-const PERSONA = Persona.parse(JSON.parse(readFileSync(fixture("persona.json"), "utf8")));
+/** A persona saved before schema 2 (DeepSeek's answer for the Tracewell fixtures): no segmentation or provenance. */
+const LEGACY = Persona.parse(JSON.parse(readFileSync(fixture("persona.json"), "utf8")));
+/** A schema-2 model answer for the same fixtures. */
+const OUTPUT = PersonaOutput.parse(JSON.parse(readFileSync(fixture("persona-output.json"), "utf8")));
+const FRAME = JSON.parse(readFileSync(fixture("frame-output.json"), "utf8"));
+const PERSONA = OUTPUT;
 
 const ready = () =>
   prepareRun({
@@ -62,12 +70,18 @@ describe("persona generation", () => {
   it("creates version 1 from one call, in JSON mode, with only the hashed facts in the prompt", async () => {
     const run = await ready();
     const client = fakeChat(JSON.stringify(PERSONA));
-    const v = await generatePersona(client.llm, run, { request: "skew senior" });
-    expect(v).toMatchObject({ version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
+    const v = await generatePersona(client.llm, run, { request: "skew senior", identitySeed: 7 });
+    expect(v).toMatchObject({ schemaVersion: 2, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
+    expect(v.generation).toMatchObject({ promptVersion: PROMPT_VERSION, identitySeed: 7 });
+    // Identity comes from the seeded draw, styling from the model.
+    const draw = drawIdentity(7);
+    expect(v.persona.name).toBe(draw.name);
+    expect(v.persona.avatar).toMatchObject({ ...draw.identity, outfit: OUTPUT.styling.outfit, pose: OUTPUT.styling.pose });
+    expect(v.persona.segmentation?.job.verb).toBe("find");
     expect(v.product).toEqual({ name: "Tracewell", factsHash: run.report.factsHash });
     expect(v.usage).toEqual({ promptTokens: 100, completionTokens: 50, calls: 1, listCostUsd: 0.001, billing: "go" });
-    expect(v.persona.avatar.bodyShape).toBe(PERSONA.avatar.bodyShape);
-    expect(client.bodies[0]).toMatchObject({ response_format: { type: "json_object" } });
+    // Room for DeepSeek's reasoning: 8,000 ran out before any json on a live run.
+    expect(client.bodies[0]).toMatchObject({ response_format: { type: "json_object" }, max_tokens: 32000 });
     const user = client.calls[0]![1]!.content;
     expect(user).toContain("Tracewell");
     expect(user).toContain("skew senior");
@@ -75,7 +89,7 @@ describe("persona generation", () => {
   });
 
   it("repairs invalid output with one extra call that names the errors", async () => {
-    const bad = { ...PERSONA, avatar: { ...PERSONA.avatar, bodyShape: "cube" } };
+    const bad = { ...PERSONA, styling: { ...PERSONA.styling, pose: "cube" } };
     const client = fakeChat(JSON.stringify(bad), JSON.stringify(PERSONA));
     const v = await generatePersona(client.llm, await ready());
     expect(v.usage.calls).toBe(2);
@@ -84,9 +98,23 @@ describe("persona generation", () => {
     // A repair is a fresh system + user pair, with the rejected answer and errors in the task.
     expect(client.calls[1]!.map((m) => m.role)).toEqual(["system", "user"]);
     const repair = client.calls[1]![1]!.content;
-    expect(repair).toContain("avatar.bodyShape");
+    expect(repair).toContain("styling.pose");
     expect(repair).toContain('"cube"');
     expect(repair).toContain("Product facts (JSON, verified by preflight)");
+    // The saved version says why it needed the repair.
+    expect(v.warnings?.join("\n")).toMatch(/repaired after: styling\.pose/);
+  });
+
+  it("does not pay for a repair when the answer was cut off at max_tokens", async () => {
+    const run = await ready();
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"segmentation": {' }, finish_reason: "length" }], usage: { prompt_tokens: 5, completion_tokens: 9 } }), { status: 200 }),
+    );
+    const err = await generatePersona(new GuardedLlm(CFG, fetchImpl), run).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PersonaOutputError);
+    expect((err as PersonaOutputError).message).toMatch(/max_tokens/);
+    expect((err as PersonaOutputError).usage.calls).toBe(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("gives up after two calls rather than spending more", async () => {
@@ -95,18 +123,227 @@ describe("persona generation", () => {
     expect(client.fetchImpl).toHaveBeenCalledTimes(2);
   });
 
-  it("revises into the next version, keeping the model's change note", async () => {
+  it("revises into the next version, keeping the model's change note, the name and the identity", async () => {
     const run = await ready();
-    const previous: PersonaVersion = { personaId: "tracewell-priya", ...(await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, run)) };
+    const previous: PersonaVersion = { personaId: "tracewell-x", ...(await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, run, { identitySeed: 3 })) };
     const revised = { ...PERSONA, archetype: "The Platform Lead", changeNote: "Moved to platform teams." };
     const client = fakeChat(JSON.stringify(revised));
     const v = await revisePersona(client.llm, run, previous, { request: "target platform teams" });
-    expect(v).toMatchObject({ personaId: "tracewell-priya", version: 2, parentVersion: 1, kind: "revise", changeNote: "Moved to platform teams." });
+    expect(v).toMatchObject({ personaId: "tracewell-x", version: 2, parentVersion: 1, kind: "revise", changeNote: "Moved to platform teams." });
     expect(v.persona.archetype).toBe("The Platform Lead");
+    expect(v.persona.name).toBe(previous.persona.name);
+    expect(v.persona.avatar.skinTone).toBe(previous.persona.avatar.skinTone);
+    expect(v.generation?.identitySeed).toBe(3);
     expect("changeNote" in v.persona).toBe(false);
     const user = client.calls[0]![1]!.content;
-    expect(user).toContain(PERSONA.name);
+    expect(user).toContain("The slow-endpoint debugger");
     expect(user).toContain("target platform teams");
+    expect(user).not.toContain(previous.persona.name);
+    expect(user).not.toContain(previous.persona.avatar.skinTone);
+  });
+
+  it("revises a schema-1 persona into schema 2, keeping its name and look", async () => {
+    const run = await ready();
+    const legacy = PersonaVersionSchema.parse({
+      personaId: "tracewell-priya", version: 1, parentVersion: null, createdAt: "2026-12-18T00:00:00.000Z", kind: "generate",
+      changeNote: "First version.", product: { factsHash: "x" }, model: "m", usage: { promptTokens: 1, completionTokens: 1, calls: 1 },
+      persona: { ...LEGACY, avatar: { ...LEGACY.avatar, headCovering: "hijab" } },
+    });
+    expect(legacy.schemaVersion).toBe(1);
+    const client = fakeChat(JSON.stringify({ ...PERSONA, changeNote: "Added segmentation." }));
+    const v = await revisePersona(client.llm, run, legacy);
+    expect(v.schemaVersion).toBe(2);
+    expect(v.persona.name).toBe("Priya Raman");
+    expect(v.persona.avatar.headCovering).toBe("hijab");
+    expect(v.generation?.identitySeed).toBeNull();
+    const user = client.calls[0]![1]!.content;
+    for (const leak of ["Priya", "Raman", "hijab", LEGACY.avatar.skinTone, "bodyShape", "mobility", '"rationale"']) expect(user).not.toContain(leak);
+    // The legacy text said "She"; the model sees "they", so it does not copy a pronoun back.
+    const shown = user.slice(user.indexOf("Revise this persona"), user.indexOf("The team gave"));
+    expect(shown).not.toMatch(/\b(She|she|her|Her)\b/);
+    expect(shown).toMatch(/\bThey debugs slow endpoints\b|\bThey\b/);
+  });
+
+  it("keeps request: evidence from the version being revised valid, and rejects the stored name", async () => {
+    const run = await ready();
+    const previous: PersonaVersion = {
+      personaId: "tracewell-x",
+      ...(await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, run, { identitySeed: 3, request: "focus on agencies" })),
+    };
+    const withRequest = {
+      ...PERSONA,
+      interests: [{ ...PERSONA.interests[0]!, evidence: ["request: focus on agencies"] }, ...PERSONA.interests.slice(1)],
+      changeNote: "n",
+    };
+    const named = { ...withRequest, summary: `${PERSONA.summary} ${previous.persona.name} likes dashboards.` };
+    // Revised with no new request: the old request evidence passes; the name is sent back once.
+    const client = fakeChat(JSON.stringify(named), JSON.stringify(withRequest));
+    const v = await revisePersona(client.llm, run, previous);
+    expect(v.usage.calls).toBe(2);
+    expect(client.calls[1]![1]!.content).toContain(`mentions the name "${previous.persona.name}"`);
+  });
+
+  it("applies the on-foot rule on revise: a revised running job drops the wheelchair, nothing else", async () => {
+    const run = await ready();
+    const previous: PersonaVersion = { personaId: "x", ...(await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, run, { identitySeed: 3 })) };
+    previous.persona.avatar = { ...previous.persona.avatar, mobility: "wheelchair", assistive: ["cane", "hearing-aids"] };
+    const seg = PERSONA.segmentation;
+    const running = { ...seg, job: { ...seg.job, verb: "train", object: "for a first half marathon", context: "on road runs" } };
+    const v = await revisePersona(fakeChat(JSON.stringify({ ...PERSONA, segmentation: running, changeNote: "n" })).llm, run, previous);
+    expect(v.persona.avatar.mobility).toBe("standing");
+    expect(v.persona.avatar.assistive).toEqual(["cane", "hearing-aids"]);
+  });
+});
+
+describe("identity stays out of the text model", () => {
+  it("sends byte-identical prompts whatever identity is drawn", async () => {
+    const run = await ready();
+    const prompts = new Set<string>();
+    const avatars = new Set<string>();
+    for (let seed = 1; seed <= 10; seed++) {
+      const client = fakeChat(JSON.stringify(PERSONA));
+      const v = await generatePersona(client.llm, run, { identitySeed: seed * 7919, request: "skew senior" });
+      prompts.add(JSON.stringify(client.calls[0]));
+      avatars.add(JSON.stringify([v.persona.name, v.persona.avatar.skinTone, v.persona.avatar.hair]));
+    }
+    expect(prompts.size).toBe(1);
+    expect(avatars.size).toBeGreaterThan(5);
+  });
+
+  it("draws identity deterministically and spreads it over every skin tone", () => {
+    expect(drawIdentity(42)).toEqual(drawIdentity(42));
+    const draws = Array.from({ length: 5000 }, (_, i) => drawIdentity(i).identity);
+    expect(draws.some((d) => d.mobility === "wheelchair")).toBe(true);
+    expect(draws.some((d) => d.mobility === "wheelchair" && d.assistive.includes("cane"))).toBe(false);
+    const tones = new Set(Array.from({ length: 2000 }, (_, i) => drawIdentity(i).identity.skinTone));
+    expect(tones).toEqual(new Set(SKIN_TONES));
+  });
+
+  it("skips the wheelchair when the persona's job is done on foot, and changes nothing else", async () => {
+    const seed = Array.from({ length: 5000 }, (_, i) => i).find((i) => drawIdentity(i).identity.mobility === "wheelchair")!;
+    const onFoot = drawIdentity(seed, { onFoot: true });
+    expect(onFoot.identity.mobility).toBe("standing");
+    expect({ ...onFoot.identity, mobility: "wheelchair" }).toEqual(drawIdentity(seed).identity);
+    expect(onFoot.name).toBe(drawIdentity(seed).name);
+
+    const seg = PERSONA.segmentation;
+    expect(situationOnFoot(seg)).toBe(false); // finding a slow query is not done on foot
+    const running = { ...seg, job: { ...seg.job, verb: "train", object: "for a first half marathon", context: "on road runs" } };
+    expect(situationOnFoot(running)).toBe(true);
+    const run = await ready();
+    const v = await generatePersona(fakeChat(JSON.stringify({ ...PERSONA, segmentation: running })).llm, run, { identitySeed: seed });
+    expect(v.persona.avatar.mobility).toBe("standing");
+  });
+
+  it("sends identity words back for repair unless the facts use them", async () => {
+    const run = await ready();
+    const leaky = { ...PERSONA, summary: `${PERSONA.summary} She is a millennial.` };
+    const { errors } = checkPersona(PersonaOutput.parse(leaky), run.facts);
+    expect(errors.join("\n")).toMatch(/summary: "She" \(pronoun\)/);
+    expect(errors.join("\n")).toMatch(/"millennial" \(generation\)/);
+    // "senior" (a job level) and "blind spots" are not identity words.
+    const ok = { ...PERSONA, summary: `${PERSONA.summary} A senior engineer with blind spots in monitoring.` };
+    expect(checkPersona(PersonaOutput.parse(ok), run.facts).errors).toEqual([]);
+
+    const client = fakeChat(JSON.stringify(leaky), JSON.stringify(PERSONA));
+    const v = await generatePersona(client.llm, run);
+    expect(v.usage.calls).toBe(2);
+    expect(client.calls[1]![1]!.content).toContain('"She" (pronoun)');
+  });
+
+  it("allows an identity word the product facts themselves use", async () => {
+    const run = await prepareRun({
+      metadata: [{ ...JSON.parse(readFileSync(fixture("devtool-meta.json"), "utf8")), targetAudience: ["Muslim founders seeking halal financing"] }],
+    });
+    const withFaith = { ...PERSONA, summary: `${PERSONA.summary} They want halal options.` };
+    expect(checkPersona(PersonaOutput.parse(withFaith), run.facts).errors).toEqual([]);
+  });
+});
+
+describe("persona content checks", () => {
+  it("rejects evidence that cites no product fact key, and opposed Schwartz values", async () => {
+    const run = await ready();
+    const seg = PERSONA.segmentation;
+    const bad = {
+      ...PERSONA,
+      interests: [{ ...PERSONA.interests[0]!, evidence: ["vibes: devs love dashboards"] }, ...PERSONA.interests.slice(1)],
+      segmentation: {
+        ...seg,
+        valueEmphasis: [seg.valueEmphasis![0]!, { ...seg.valueEmphasis![0]!, value: "tradition" as const }],
+      },
+    };
+    const { errors } = checkPersona(PersonaOutput.parse(bad), run.facts);
+    expect(errors.some((e) => /evidence must start with one of these keys.*interests\.0: "vibes:/.test(e))).toBe(true);
+    expect(errors.some((e) => /opposite sides of the Schwartz circle/.test(e))).toBe(true);
+  });
+
+  it("warns, without failing, on a stated claim the facts do not back and on a B2B layer with no B2B signal", async () => {
+    const run = await prepareRun({ metadata: [{ productName: "Solo", description: "A habit tracker for one person.", targetAudience: ["people building habits"], pain_points: ["forgetting habits"], features: ["streaks"], benefits: ["build habits"], use_cases: ["track a daily habit"], pricing: [{ name: "Free", price: 0 }], tone: "warm" }] });
+    const o = {
+      ...PERSONA,
+      segmentation: { ...PERSONA.segmentation, situation: { ...PERSONA.segmentation.situation, evidence: ["features: quantum sync"] }, b2b: { ...PERSONA.segmentation.b2b!, evidence: ["features: streaks"] } },
+    };
+    const parsed = PersonaOutput.parse(o);
+    const r = checkPersona(parsed, run.facts);
+    expect(r.warnings.some((w) => /situation: "stated" but "features: quantum sync"/.test(w))).toBe(true);
+    expect(r.warnings.some((w) => /b2b: the facts show no team/.test(w))).toBe(true);
+  });
+
+  it("accepts cell: evidence only for a persona built for a contrast cell, as a hypothesis", async () => {
+    const run = await ready();
+    const seg = PERSONA.segmentation;
+    const o = PersonaOutput.parse({
+      ...PERSONA,
+      segmentation: { ...seg, adoption: { value: "late-majority", provenance: "category-norm", evidence: ["cell: adoption late-majority"] } },
+    });
+    expect(checkPersona(o, run.facts).errors.some((e) => e.includes('"cell: adoption late-majority"'))).toBe(true);
+    const inCell = checkPersona(o, run.facts, { cell: true });
+    expect(inCell.errors).toEqual([]);
+    expect(inCell.warnings.some((w) => /rests only on the contrast cell, so it should be "hypothesis"/.test(w))).toBe(true);
+  });
+
+  it("will not build a schema-2 persona without segmentation", () => {
+    const { segmentation: _s, ...noSeg } = PERSONA;
+    expect(PersonaOutput.safeParse(noSeg).success).toBe(false);
+  });
+});
+
+describe("persona sets", () => {
+  it("frames situations once, then builds one persona per contrast cell", async () => {
+    const run = await ready();
+    const client = fakeChat(JSON.stringify(FRAME), JSON.stringify(PERSONA), JSON.stringify(PERSONA), JSON.stringify(PERSONA));
+    const drafts = await generatePersonaSet(client.llm, run, { setId: "set_test" });
+    expect(client.fetchImpl).toHaveBeenCalledTimes(4);
+    expect(drafts).toHaveLength(3);
+    // The frame call's usage rides on the first persona.
+    expect(drafts.map((d) => d.usage.calls)).toEqual([2, 1, 1]);
+    expect(drafts.map((d) => d.set?.index)).toEqual([0, 1, 2]);
+    const cells = drafts.map((d) => d.set!.cell);
+    expect(new Set(cells.map((c) => c.situation)).size).toBe(3);
+    expect(new Set(cells.map((c) => c.adoption)).size).toBe(3);
+    expect(cells.some((c) => c.categoryUsage === "light")).toBe(true);
+    expect(new Set(drafts.map((d) => d.persona.name)).size).toBe(3);
+    // Each persona call is told its cell.
+    expect(client.calls[2]![1]!.content).toContain(cells[1]!.situation!);
+    expect(client.calls[2]![1]!.content).toContain('adoption "early-majority"');
+    expect(client.calls[2]![1]!.content).toContain('cite it as "cell: <value>" (never "request:")');
+    // The fake model ignored its cells, so the set checks say so.
+    expect(drafts[1]!.warnings?.join("\n")).toMatch(/built for adoption "early-majority" but came out "early-adopter"/);
+    expect(drafts[0]!.warnings?.join("\n")).toMatch(/personas 1 and 2 share adoption/);
+  });
+
+  it("makes a single persona in one call with --count 1", async () => {
+    const client = fakeChat(JSON.stringify(PERSONA));
+    const drafts = await generatePersonaSet(client.llm, await ready(), { count: 1 });
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]!.set).toBeUndefined();
+    expect(client.fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses situations when there are fewer than personas", () => {
+    const cells = contrastCells({ ...FRAME, situations: FRAME.situations.slice(0, 2) }, 3);
+    expect(cells[2]!.situation).toBe(cells[0]!.situation);
+    expect(cells[2]!.adoption).not.toBe(cells[0]!.adoption);
   });
 });
 
@@ -114,8 +351,9 @@ describe("persona store", () => {
   it("saves versions as separate files, never overwrites, and loads latest or a given version", async () => {
     const root = await mkdtemp(join(tmpdir(), "avatar-gen-personas-"));
     const run = await ready();
-    const id = newPersonaId(root, "Tracewell", PERSONA.name);
-    const v1: PersonaVersion = { personaId: id, ...(await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, run)) };
+    const first = await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, run, { identitySeed: 11 });
+    const id = newPersonaId(root, "Tracewell", first.persona.name);
+    const v1: PersonaVersion = { personaId: id, ...first };
     const p1 = await saveVersion(root, v1);
     expect(p1.endsWith(join(id, "v001.json"))).toBe(true);
     await expect(saveVersion(root, v1)).rejects.toThrow();
@@ -125,9 +363,154 @@ describe("persona store", () => {
     expect((await loadVersion(join(root, id))).version).toBe(2);
     expect((await loadVersion(`${join(root, id)}@1`)).version).toBe(1);
     expect((await loadVersion(p1)).version).toBe(1);
-    expect(newPersonaId(root, "Tracewell", PERSONA.name)).toBe(`${id}-2`);
-    expect(JSON.parse(await readFile(p1, "utf8")).persona.name).toBe(PERSONA.name);
-    expect(formatPersona(v2)).toContain("v2 from v1");
+    expect(newPersonaId(root, "Tracewell", first.persona.name)).toBe(`${id}-2`);
+    expect(JSON.parse(await readFile(p1, "utf8")).persona.name).toBe(first.persona.name);
+    const text = formatPersona(v2);
+    expect(text).toContain("v2 from v1");
+    expect(text).toContain("AI-generated hypothesis");
+    expect(text).toContain("BUYING SITUATION");
+  });
+
+  it("loads and shows schema-1 versions, labelling their claims as unlabelled", () => {
+    const v = PersonaVersionSchema.parse({
+      personaId: "tracewell-priya", version: 1, parentVersion: null, createdAt: "2026-12-18T00:00:00.000Z", kind: "generate",
+      changeNote: "First version.", product: { factsHash: "x" }, model: "m", usage: { promptTokens: 1, completionTokens: 1, calls: 1 },
+      persona: LEGACY,
+    });
+    expect(v.schemaVersion).toBe(1);
+    expect(v.persona.segmentation).toBeUndefined();
+    const text = formatPersona(v);
+    expect(text).toContain("[unlabelled]");
+    expect(text).not.toContain("BUYING SITUATION");
+  });
+});
+
+describe("review fixes", () => {
+  it("groups wrong evidence keys into one repair line and accepts key spelling variants", async () => {
+    const run = await ready();
+    const seg = PERSONA.segmentation;
+    const variants = PersonaOutput.parse({
+      ...PERSONA,
+      interests: PERSONA.interests.map((x, i) => ({ ...x, evidence: [["use cases: x", "useCases[0]: x", "Use_Cases: x"][i % 3]!] })),
+    });
+    expect(checkPersona(variants, run.facts).errors).toEqual([]);
+    const bad = PersonaOutput.parse({
+      ...PERSONA,
+      segmentation: { ...seg, risk: { ...seg.risk, evidence: ["vibes: a"] }, involvement: { ...seg.involvement, evidence: ["vibes: b"] } },
+      interests: PERSONA.interests.map((x) => ({ ...x, evidence: ["vibes: c"] })),
+    });
+    const keyErrors = checkPersona(bad, run.facts).errors.filter((e) => e.startsWith("evidence must start"));
+    expect(keyErrors).toHaveLength(1);
+    expect(keyErrors[0]).toMatch(new RegExp(`Wrong in ${2 + PERSONA.interests.length} place`));
+  });
+
+  it("treats ambiguous identity words as warnings and pronoun acronyms as nothing", async () => {
+    const run = await ready();
+    const o = PersonaOutput.parse({ ...PERSONA, summary: `${PERSONA.summary} Runs a one-man consultancy selling into Asian markets; tracks HIS and HE metrics.` });
+    const r = checkPersona(o, run.facts);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings.some((w) => /"man" \(gender\)/.test(w))).toBe(true);
+    expect(r.warnings.some((w) => /"Asian" \(ethnicity\)/.test(w))).toBe(true);
+  });
+
+  it("fails demographics that are filled without evidence", async () => {
+    const run = await ready();
+    const o = PersonaOutput.parse({ ...PERSONA, demographics: { ...PERSONA.demographics, occupation: "backend engineer", evidence: [] } });
+    expect(checkPersona(o, run.facts).errors).toContain("demographics.evidence: cite the facts behind the filled demographic fields");
+  });
+
+  it("checks the frame for identity words and evidence keys", async () => {
+    const run = await ready();
+    expect(checkFrame(FRAME, run.facts).errors).toEqual([]);
+    const bad = { ...FRAME, situations: [{ ...FRAME.situations[0]!, trigger: "A millennial founder ships", evidence: ["vibes: x"] }, ...FRAME.situations.slice(1)] };
+    const errors = checkFrame(bad, run.facts).errors.join("\n");
+    expect(errors).toMatch(/millennial/);
+    expect(errors).toMatch(/evidence must start/);
+  });
+
+  it("fails a stated claim backed only by a category norm, and checks inferred claims against the facts", async () => {
+    const run = await ready();
+    const seg = PERSONA.segmentation;
+    const yachts = PersonaOutput.parse({ ...PERSONA, segmentation: { ...seg, risk: { ...seg.risk, provenance: "stated", evidence: ["category: buyers all own three yachts"] } } });
+    expect(checkPersona(yachts, run.facts).errors.some((e) => /segmentation\.risk: "stated" needs a product fact/.test(e))).toBe(true);
+    const teleport = PersonaOutput.parse({ ...PERSONA, segmentation: { ...seg, involvement: { ...seg.involvement, provenance: "inferred", evidence: ["features: teleportation"] } } });
+    expect(checkPersona(teleport, run.facts).warnings.some((w) => /involvement: "inferred" but "features: teleportation"/.test(w))).toBe(true);
+    // Identity words inside invented evidence are caught too.
+    const sneaky = PersonaOutput.parse({ ...PERSONA, segmentation: { ...seg, risk: { ...seg.risk, provenance: "category-norm", evidence: ["category: millennial buyers distrust APM"] } } });
+    expect(checkPersona(sneaky, run.facts).errors.join("\n")).toMatch(/millennial/);
+  });
+
+  it("labels the axes a set assigned as hypotheses, in code", async () => {
+    const run = await ready();
+    const seg = PERSONA.segmentation;
+    const cell = { situation: "x", adoption: "late-majority" as const, priceOrientation: "deal-prone" as const, categoryUsage: "light" as const };
+    const out = {
+      ...PERSONA,
+      segmentation: {
+        ...seg,
+        adoption: { value: "late-majority", provenance: "category-norm", evidence: ["category: most teams adopt late"] },
+        categoryUsage: { value: "heavy", provenance: "category-norm", evidence: ["category: x"] },
+      },
+    };
+    const v = await generatePersona(fakeChat(JSON.stringify(out)).llm, run, { cell, identitySeed: 1, set: { setId: "s", index: 0, of: 3 } });
+    const s2 = v.persona.segmentation!;
+    expect(s2.adoption.provenance).toBe("hypothesis");
+    expect(s2.adoption.evidence[0]).toBe("cell: adoption late-majority");
+    expect(s2.categoryUsage.provenance).toBe("category-norm"); // not the assigned value: left alone
+    expect(s2.situation.provenance).toBe("hypothesis"); // the situation came from the set plan
+    expect(s2.situation.evidence[0]).toBe("cell: x");
+    expect(v.warnings?.some((w) => /adoption: assigned by the set plan/.test(w))).toBe(true);
+  });
+
+  it("keeps the frame ask within the six-situation cap", () => {
+    expect(framePrompt(6).task).toContain("List 6 to 6");
+    expect(framePrompt(3).task).toContain("List 4 to 6");
+  });
+
+  it("keeps the drafts a set finished when a later persona fails, with all usage counted", async () => {
+    const run = await ready();
+    const client = fakeChat(JSON.stringify(FRAME), JSON.stringify(PERSONA), "not json", "still not json");
+    const err = await generatePersonaSet(client.llm, run, { setId: "set_test" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PersonaSetError);
+    const e = err as PersonaSetError;
+    expect(e.drafts).toHaveLength(1);
+    expect(e.drafts[0]!.usage.calls).toBe(2); // its own call plus the frame call
+    expect(e.usage.calls).toBe(4);
+    expect(e.message).toMatch(/Persona 2 of 3 failed/);
+  });
+
+  it("does not read software or business copy as on-foot activity", () => {
+    const seg = PERSONA.segmentation;
+    const at = (context: string) => situationOnFoot({ ...seg, job: { ...seg.job, context } });
+    for (const text of [
+      "on self-hosted CI runners", "after a price hike", "walking a new hire through the codebase", "as AWS bills keep climbing",
+      "to jog their memory", "when training runs on GPUs fail", "during daily runs of the pipeline", "while watching football",
+      "to play wheelchair basketball", "as cloud costs keep climbing",
+    ]) expect(at(text), text).toBe(false);
+    for (const text of [
+      "before a half marathon", "for new runners", "when they go for a run", "on trail runs", "while hiking",
+      "to run long distances", "to finish a first 5k",
+    ]) {
+      expect(at(text), text).toBe(true);
+    }
+  });
+
+  it("changes only mobility for an on-foot job: canes stay", () => {
+    for (let i = 0; i < 5000; i++) {
+      const a = drawIdentity(i).identity, b = drawIdentity(i, { onFoot: true }).identity;
+      expect({ ...b, mobility: a.mobility }).toEqual(a);
+    }
+    const caned = Array.from({ length: 20000 }, (_, i) => i).find((i) => drawIdentity(i).identity.assistive.includes("cane"))!;
+    expect(drawIdentity(caned, { onFoot: true }).identity.assistive).toContain("cane");
+  });
+
+});
+
+describe("chat timeout", () => {
+  it("grows with max_tokens so long reasoning is not cut off, and never drops below the configured timeout", () => {
+    expect(chatTimeoutMs({ timeoutMs: 120000 }, { maxTokens: 32000 })).toBe(700000);
+    expect(chatTimeoutMs({ timeoutMs: 120000 }, {})).toBe(120000);
+    expect(chatTimeoutMs({ timeoutMs: 900000 }, { maxTokens: 32000 })).toBe(900000);
   });
 });
 

@@ -1,45 +1,150 @@
 import { z } from "zod";
 import type { PromptSpec } from "../llm/opencode.js";
-import { Persona, type PersonaVersion } from "./schema.js";
+import { FrameOutput, IDENTITY_PARTS, PersonaOutput, type ContrastCell, type PersonaVersion } from "./schema.js";
 
 /**
  * Persona prompts, as product-agnostic instructions. GuardedLlm appends the
  * product facts it checked; nothing here carries facts about the product.
+ *
+ * Nothing about who the persona looks like (name, skin, hair, head covering,
+ * mobility) is ever put in these prompts: identity is drawn in code afterwards
+ * (identity.ts), so it cannot steer interests or beliefs. A test holds that the
+ * prompts are byte-identical whatever identity is drawn.
+ *
+ * The rules follow the persona segmentation report: describe a buying situation and
+ * the person in it, label how each claim is supported, and leave out what a landing
+ * page cannot support (personality, generations, invented prices).
  */
 
-/** JSON Schema of the persona, shown to the model so its output parses first time. */
-export const PERSONA_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(Persona));
+/** Bump when the rules change, so saved versions say which rules made them. */
+export const PROMPT_VERSION = "persona-2.5";
 
-const SYSTEM = `You build customer personas for a product team, and a spec for a cute, stylised 3D claymation mascot of each persona.
+/** JSON Schema of the model's persona output, shown so its answer parses first time. */
+export const PERSONA_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(PersonaOutput));
+export const FRAME_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(FrameOutput));
+
+const PROVENANCE_RULES = `- Every claim has a provenance and evidence. Each evidence item is "<fact key>: <the fact>", using the keys of the product facts you are given (e.g. "useCases: Debug a slow endpoint", "pricingModel: freemium"), or "request: ..." for the team's request, or "category: <category>" for a category norm.
+    "stated" = a product fact or the team's request says it.
+    "inferred" = follows from the cited facts in one short step.
+    "category-norm" = true of buyers in this category generally, not of this brand; cite "category: ...".
+    "hypothesis" = a plausible guess the team should test with real customers; still cite the nearest fact.
+  Use the weakest label that is honest. Never label a guess "stated".`;
+
+const IDENTITY_RULES = `- You are not told what the persona looks like and must not guess. Never mention or imply ethnicity, nationality, religion, skin, hair, head coverings, disability, mobility aids, gender or age group anywhere except where a product fact itself names it. Refer to the persona as "they", never by a name or a gendered word. If the team's request asks for an identity trait, do not change the behavioural fields for it and do not repeat the trait anywhere; end "summary" with exactly "An appearance request was left to the avatar." Their appearance is drawn separately.
+- Never use generation labels (Gen Z, millennial, boomer, Gen X).`;
+
+const SYSTEM = `You build customer personas for a product team. A persona here is a buying situation with a person in it, not an identity: the research behind this tool finds that buyers differ by situation, job, product variant and price tier, while personality, lifestyle and demographics predict little.
 
 Rules:
-- Ground every interest and belief in the product facts you are given. Each "evidence" item names the fact it rests on, e.g. "audience: solo founders" or "pricingModel: freemium". Something the team asked for counts too: cite it as "request: ...". Do not cite anything else.
-- Interests are the persona's own interests (topics, hobbies, communities, media), not product features.
-- Consumption beliefs are what the persona believes about buying and using products like this one. Preferences say how they buy: price, channels, decision drivers, deal-breakers, trust signals.
-- The avatar is a toy-like claymation figure, playful and friendly. Pick only from the allowed options. Use the brand colours where given; otherwise choose a palette that suits the brand voice. Colours are #rrggbb.
+- Build the persona in this order: segmentation (situation, job, outcomes, forces, involvement, risk, price orientation, adoption, category usage), then the text fields, then styling.
+${PROVENANCE_RULES}
+- Forces are the seller's claims: read push from problem copy, pull from benefit copy, anxiety from FAQs, guarantees and trials, habit from the alternative being replaced. Cite them in forces.evidence.
+- Desired outcomes read "minimize|increase + metric + object". Give no importance, satisfaction or other numeric scores.
+- Most buyers of any brand are light buyers who also buy its competitors. Do not give this product's buyers a psychology, lifestyle or values that set them apart from buyers of its competitors.
+- Involvement, risk, price orientation, adoption and category usage are category-level priors: label them "category-norm" or "hypothesis" unless a fact states them.
+- valueEmphasis is optional: at most two Schwartz values, always "hypothesis", and only through a ladder: a product attribute, what it does for the person, the value it serves.
+- Add "b2b" only if the facts show a team, seat, enterprise, compliance or sales-led motion. Derive the role's criteria from the role and the buying situation, not from personality.
+- Demographics: fill a field only from audience facts or a life situation the product itself addresses (e.g. "first-time home buyer"); otherwise null. Do not default to a tech or management job.
+- Interests are the persona's own interests (topics, communities, media), not product features. Each "why" says how the interest connects to the job or situation. An interest the facts do not support is "hypothesis".
+- Consumption beliefs are what the persona believes about buying and using products like this one. Willingness to pay is relative to the stated price tiers (e.g. "starts on the free tier; pays for Team once a second person needs access"). Do not invent prices.
+${IDENTITY_RULES}
+- Styling (eyes, expression, outfit, accessories, prop, pose, palette, material) follows the situation and the brand: a toy-like claymation figure, playful and friendly. Pick only the allowed options. Use the brand colours where given. Colours are #rrggbb. styling.rationale explains the styling and brand fit only.
+- claimedAudience is the seller's stated target audience in a few words, or null.
 - Write in plain, specific language. No marketing fluff.
 - Reply with one json object that matches this JSON Schema exactly, with no extra keys:
 ${PERSONA_JSON_SCHEMA}`;
 
 const REVISE_SYSTEM = `${SYSTEM}
 
-You are revising an existing persona. Keep what still fits so the persona stays recognisable (same name and character unless the request says otherwise); change only what the current facts or the request call for. Add a short note of what you changed and why as a top-level "changeNote" string, alongside the persona fields.`;
+You are revising an existing persona. Keep what still fits so the persona stays recognisable; change only what the current facts or the request call for. Fill any field the old version lacks (older versions have no segmentation or provenance). Drop an interest or belief the facts cannot support. Add a short note of what you changed and why, naming anything you dropped, as a top-level "changeNote" string, alongside the persona fields: "changeNote" is the one key allowed beyond the JSON Schema. Refer to the persona as "they" even where the old version did not.`;
+
+const FRAME_SYSTEM = `You help a product team plan a small set of contrasting customer personas. List the distinct buying situations in which someone would look for a product like the one described: the trigger that sends them looking and what they use today. Situations must differ in trigger or current alternative, not in who the buyer is.
+
+Rules:
+- Name the product category in buyers' words.
+- Spread the situations across the product's different use cases, product lines and price tiers in the facts. Buyers really differ by use and product variant; two situations about the same use and the same product are one situation. Do not build every situation from one product page.
+- Order situations from best to least supported by the facts.
+${PROVENANCE_RULES}
+${IDENTITY_RULES}
+- Reply with one json object that matches this JSON Schema exactly, with no extra keys:
+${FRAME_JSON_SCHEMA}`;
 
 const asRequest = (request?: string) => (request ? `\n\nThe team's request for this persona: ${request}` : "");
 
-export function generatePrompt(request?: string): PromptSpec {
+function describeCell(cell: ContrastCell): string {
+  const parts = [
+    cell.situation && `buying situation "${cell.situation}"`,
+    cell.adoption && `adoption "${cell.adoption}"`,
+    cell.priceOrientation && `price orientation "${cell.priceOrientation}"`,
+    cell.categoryUsage && `category usage "${cell.categoryUsage}"`,
+  ].filter(Boolean);
+  return parts.join(", ");
+}
+
+/** The candidate buying situations a set is built around. */
+export function framePrompt(count: number, request?: string): PromptSpec {
   return {
-    system: SYSTEM,
-    task: `Create the most likely primary buyer persona for the product described below.${asRequest(request)}\n\nReply with the json object only.`,
+    system: FRAME_SYSTEM,
+    task: `List ${Math.min(count + 1, 6)} to 6 distinct buying situations for the product described below.${request ? `\n\nThe team's request: ${request}` : ""}\n\nReply with the json object only.`,
   };
 }
 
-/** The previous persona is the team's own saved output, not product facts, so it rides in the task. */
+/**
+ * One persona. With a cell, it is built for that contrast cell; without one, it is the
+ * best-supported buying situation.
+ */
+export function generatePrompt(request?: string, cell?: ContrastCell): PromptSpec {
+  const target = cell && describeCell(cell)
+    ? `Create the persona for this contrast cell: ${describeCell(cell)}. Keep segmentation consistent with the cell; if the facts make part of it implausible, say why in "summary" and label the affected fields "hypothesis". The cell is a planning choice, not a product fact or a team request: where a value rests on the cell, cite it as "cell: <value>" (never "request:"). Only the buying situation and the adoption, price orientation and category usage values taken from the cell are "hypothesis" because of the cell. Label every other claim (job, outcomes, forces, interests, beliefs) by the product facts it cites, as usual: a claim a cited product fact says is "stated", one that follows from cited facts is "inferred", even when it also fits the cell. Do not label a claim "hypothesis" just to be safe.`
+    : `Create the persona for the best-supported buying situation of the product described below.`;
+  return { system: SYSTEM, task: `${target}${asRequest(request)}\n\nReply with the json object only.` };
+}
+
+/** Gendered pronouns in a legacy version, replaced so the model does not copy them back. */
+const PRONOUNS: [RegExp, string][] = [
+  [/\b(she|he)\b/g, "they"], [/\b(She|He)\b/g, "They"],
+  [/\b(herself|himself)\b/g, "themselves"], [/\b(Herself|Himself)\b/g, "Themselves"],
+  [/\b(him)\b/g, "them"], [/\b(Him)\b/g, "Them"],
+  [/\b(his|hers)\b/g, "their"], [/\b(His|Hers)\b/g, "Their"],
+  [/\b(her)\b/g, "their"], [/\b(Her)\b/g, "Their"],
+];
+
+/**
+ * The saved persona as the model may see it: no name (in any field), no gendered pronouns,
+ * no identity parts and no old styling rationale, which in v1 versions describes appearance.
+ */
+export function scrubForRevise(previous: PersonaVersion): unknown {
+  const { name, avatar, ...rest } = previous.persona;
+  const styling = Object.fromEntries(
+    Object.entries(avatar).filter(([k]) => !(IDENTITY_PARTS as string[]).includes(k) && k !== "rationale"),
+  );
+  const nameParts = name.split(/\s+/).filter((p) => p.length >= 2).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const nameRe = nameParts.length ? new RegExp(`(?<![\\p{L}])(?:${nameParts.join("|")})(?:'s|\u2019s)?(?![\\p{L}])`, "gu") : null;
+  const clean = (text: string) => {
+    let t = nameRe ? text.replace(nameRe, (m) => (/s$/.test(m) && /['\u2019]/.test(m) ? "their" : "they")) : text;
+    for (const [re, to] of PRONOUNS) t = t.replace(re, to);
+    return t;
+  };
+  const walk = (v: unknown): unknown =>
+    typeof v === "string" ? clean(v)
+    : Array.isArray(v) ? v.map(walk)
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
+    : v;
+  return walk({ ...rest, styling });
+}
+
+/**
+ * The previous persona is the team's own saved output, not product facts, so it rides in
+ * the task: scrubbed of its name and identity, which stay in code.
+ */
 export function revisePrompt(previous: PersonaVersion, request?: string): PromptSpec {
+  const shown = scrubForRevise(previous);
   const ask = request ? asRequest(request) : "\n\nThe team gave no specific request: update the persona to fit the current product facts.";
+  const cell = previous.set?.cell && describeCell(previous.set.cell);
+  const keep = cell ? `\n\nIt was built for the contrast cell ${cell}; keep it in that cell unless the request says otherwise.` : "";
   return {
     system: REVISE_SYSTEM,
-    task: `Revise this persona (version ${previous.version}, json):\n${JSON.stringify(previous.persona, null, 2)}${ask}\n\nReply with the revised persona json object only, plus "changeNote".`,
+    task: `Revise this persona (version ${previous.version}, json):\n${JSON.stringify(shown, null, 2)}${keep}${ask}\n\nReply with the revised persona json object only, plus "changeNote".`,
   };
 }
 
@@ -50,6 +155,6 @@ export function revisePrompt(previous: PersonaVersion, request?: string): Prompt
 export function repairPrompt(base: PromptSpec, rejected: string, errors: string): PromptSpec {
   return {
     system: base.system,
-    task: `${base.task}\n\nYour previous answer did not match the schema:\n${errors}\n\nPrevious answer:\n${rejected.slice(0, 20000)}\n\nReply with the corrected json object only.`,
+    task: `${base.task}\n\nYour previous answer did not pass the checks:\n${errors}\n\nPrevious answer:\n${rejected.slice(0, 20000)}\n\nReply with the corrected json object only.`,
   };
 }

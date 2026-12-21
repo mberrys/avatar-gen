@@ -1,0 +1,42 @@
+{
+  "category": "database performance monitoring",
+  "situations": [
+    {
+      "label": "slow endpoint incident",
+      "trigger": "A page got slow in production and nobody knows which query is to blame",
+      "currentAlternative": "general APM plus manual EXPLAIN",
+      "provenance": "stated",
+      "evidence": [
+        "problems: Slow pages with no clue which query is to blame"
+      ]
+    },
+    {
+      "label": "risky migration review",
+      "trigger": "A schema migration is about to ship and could slow production",
+      "currentAlternative": "code review and hope",
+      "provenance": "stated",
+      "evidence": [
+        "useCases: Review a migration before deploy"
+      ]
+    },
+    {
+      "label": "APM bill review",
+      "trigger": "The APM bill and alert noise have grown past what the team accepts",
+      "currentAlternative": "Datadog",
+      "provenance": "inferred",
+      "evidence": [
+        "problems: APM tools that are expensive and noisy",
+        "competitors: Datadog"
+      ]
+    },
+    {
+      "label": "first database owner",
+      "trigger": "The team has no DBA and someone has to own query performance",
+      "currentAlternative": "nothing",
+      "provenance": "hypothesis",
+      "evidence": [
+        "benefits: Cut p95 latency without a DBA"
+      ]
+    }
+  ]
+}

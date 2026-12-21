@@ -1,43 +1,79 @@
+import { randomBytes } from "node:crypto";
+import type { z } from "zod";
 import type { ChatResult, GuardedLlm, PromptSpec } from "../llm/opencode.js";
 import type { PreparedRun } from "../pipeline.js";
-import { generatePrompt, repairPrompt, revisePrompt } from "./prompt.js";
-import { Persona, type PersonaVersion } from "./schema.js";
+import { drawIdentity, identityOf, situationOnFoot, type IdentityDraw } from "./identity.js";
+import { PROMPT_VERSION, framePrompt, generatePrompt, repairPrompt, revisePrompt } from "./prompt.js";
+import {
+  FrameOutput, Persona, PersonaOutput, SCHEMA_VERSION,
+  type ContrastCell, type PersonaVersion,
+} from "./schema.js";
+import { checkFrame, checkPersona, type CheckOptions } from "./validate.js";
 
 /** The guarded path to the model; nothing here can reach the chat endpoint another way. */
 type Llm = Pick<GuardedLlm, "run">;
+type Run = Pick<PreparedRun, "facts" | "report">;
+type Usage = PersonaVersion["usage"];
 
 export interface PersonaRunOptions {
-  /** Free-text steer from the team, e.g. "skew younger" or "they now sell to agencies". */
+  /** Free-text steer from the team, e.g. "they now sell to agencies". */
   request?: string;
   /** DeepSeek reasons before it answers; too low a limit leaves no room for the json. */
   maxTokens?: number;
   temperature?: number;
   now?: () => Date;
+  /** Seed for the identity draw; random when absent. Never reaches the model. */
+  identitySeed?: number;
+  /** The contrast cell this persona is built for (set.ts). */
+  cell?: ContrastCell;
+  /** Revising a persona that was built for a cell: its "cell:" evidence stays valid. */
+  keepCell?: boolean;
+  /** Set membership to record on the version. */
+  set?: { setId: string; index: number; of: number };
 }
 
 export class PersonaOutputError extends Error {
-  constructor(message: string, public raw: string) {
+  constructor(message: string, public raw: string, public usage: Usage = emptyUsage()) {
     super(message);
   }
 }
 
+/** Errors listed in a repair prompt; grouped evidence errors keep this short in practice. */
+const MAX_REPAIR_ERRORS = 20;
 /** At most one repair call when the json does not validate: retries cost money. */
 const MAX_CALLS = 2;
+const DEFAULT_TEMPERATURE = 0.7;
+/**
+ * DeepSeek reasons before it answers, and the reasoning counts against max_tokens. With the
+ * schema-2 rules it used all of 8,000 on a live run (on.com) before writing any json, so the
+ * default leaves room for long reasoning; you pay only for tokens actually generated.
+ */
+export const DEFAULT_MAX_TOKENS = 32000;
 
-interface ModelOutput {
-  persona: Persona;
-  changeNote?: string;
+export const emptyUsage = (): Usage => ({ promptTokens: 0, completionTokens: 0, calls: 0 });
+
+interface Called<T> {
+  value: T;
+  /** Top-level keys the schema does not know, e.g. a revise's changeNote. */
+  extra: Record<string, unknown>;
+  warnings: string[];
   model: string;
-  usage: PersonaVersion["usage"];
+  usage: Usage;
 }
 
-async function callForPersona(
+/**
+ * One model answer that must parse against `schema` and pass `check`. A failure gets one
+ * repair call with the errors named; after that we stop rather than spend more.
+ */
+async function callChecked<S extends z.ZodObject>(
   llm: Llm,
-  run: Pick<PreparedRun, "facts" | "report">,
+  run: Run,
   base: PromptSpec,
+  schema: S,
+  check: (value: z.infer<S>) => { errors: string[]; warnings: string[] },
   opts: PersonaRunOptions,
-): Promise<ModelOutput> {
-  const usage: PersonaVersion["usage"] = { promptTokens: 0, completionTokens: 0, calls: 0 };
+): Promise<Called<z.infer<S>>> {
+  const usage = emptyUsage();
   let prompt = base;
   let lastError = "";
   let lastRaw = "";
@@ -46,42 +82,116 @@ async function callForPersona(
   for (let i = 0; i < MAX_CALLS; i++) {
     const res: ChatResult = await llm.run(run.report, run.facts, prompt, {
       json: true,
-      temperature: opts.temperature ?? 0.7,
-      maxTokens: opts.maxTokens ?? 8000,
+      temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
+      maxTokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
     });
     addUsage(usage, res);
     model = res.model;
     lastRaw = res.content;
+    // A cut-off answer is not a mistake a repair can fix: the same limit would cut it again.
+    if (res.finishReason === "length") {
+      throw new PersonaOutputError(
+        `The model hit max_tokens (${opts.maxTokens ?? DEFAULT_MAX_TOKENS}) before finishing its answer; raise --max-tokens and run again.`,
+        lastRaw,
+        usage,
+      );
+    }
 
     const parsed = parseJson(res.content);
     if (!parsed.ok) {
       lastError = parsed.error;
     } else {
-      const { changeNote, ...rest } = parsed.value as Record<string, unknown>;
-      const check = Persona.safeParse(rest);
-      if (check.success) {
-        const out: ModelOutput = { persona: check.data, model, usage };
-        if (typeof changeNote === "string" && changeNote.trim()) out.changeNote = changeNote.trim();
-        return out;
+      const raw = parsed.value as Record<string, unknown>;
+      const known = new Set(Object.keys(schema.shape));
+      const extra = Object.fromEntries(Object.entries(raw).filter(([k]) => !known.has(k)));
+      const body = Object.fromEntries(Object.entries(raw).filter(([k]) => known.has(k)));
+      const shape = schema.safeParse(body);
+      if (shape.success) {
+        const { errors, warnings } = check(shape.data);
+        if (!errors.length) {
+          // Say why a repair was needed, so repeated causes show up in saved versions.
+          const repaired = i > 0 ? [`repaired after: ${lastError.split("\n").slice(0, 3).map((l) => l.replace(/^- /, "")).join(" | ")}`] : [];
+          return { value: shape.data, extra, warnings: [...warnings, ...repaired], model, usage };
+        }
+        lastError = errors.slice(0, MAX_REPAIR_ERRORS).map((e) => `- ${e}`).join("\n");
+      } else {
+        lastError = shape.error.issues
+          .slice(0, MAX_REPAIR_ERRORS)
+          .map((iss) => `- ${iss.path.join(".") || "(root)"}: ${iss.message}`)
+          .join("\n");
       }
-      lastError = check.error.issues
-        .slice(0, 12)
-        .map((iss) => `- ${iss.path.join(".") || "(root)"}: ${iss.message}`)
-        .join("\n");
     }
     prompt = repairPrompt(base, res.content, lastError);
   }
-  throw new PersonaOutputError(`Model output did not match the persona schema after ${MAX_CALLS} calls:\n${lastError}`, lastRaw);
+  throw new PersonaOutputError(`Model output did not pass the persona checks after ${MAX_CALLS} calls:\n${lastError}`, lastRaw, usage);
 }
+
+const CELL_AXES = ["adoption", "priceOrientation", "categoryUsage"] as const;
+
+/**
+ * An axis the set plan assigned is a planning choice, not something the facts or the category
+ * showed, so it is labelled "hypothesis" whatever the model wrote (live set 2 came back with
+ * assigned axes labelled "category-norm" on invented norms). Done in code: free and certain,
+ * where a repair call would cost money and might not take.
+ */
+export function relabelCellAxes(out: PersonaOutput, cell: ContrastCell | undefined): { value: PersonaOutput; warnings: string[] } {
+  if (!cell) return { value: out, warnings: [] };
+  const seg = { ...out.segmentation };
+  const warnings: string[] = [];
+  for (const axis of CELL_AXES) {
+    const assigned = cell[axis];
+    const got = seg[axis];
+    if (!assigned || got.value !== assigned || got.provenance === "hypothesis") continue;
+    const cite = `cell: ${axis} ${assigned}`;
+    const evidence = got.evidence.some((e) => /^\s*cell\s*:/i.test(e)) ? got.evidence : [cite, ...got.evidence].slice(0, 4);
+    (seg as Record<string, unknown>)[axis] = { ...got, provenance: "hypothesis", evidence };
+    warnings.push(`segmentation.${axis}: assigned by the set plan, relabelled "hypothesis" (the model said "${got.provenance}")`);
+  }
+  // The situation also comes from the set plan (the frame call): the facts show the product suits
+  // it, not that buyers in it exist, so it is a hypothesis too (Michael, 2026-12-21).
+  if (cell.situation && seg.situation.provenance !== "hypothesis") {
+    const was = seg.situation.provenance;
+    const ev = seg.situation.evidence;
+    const evidence = ev.some((e) => /^\s*cell\s*:/i.test(e)) ? ev : [`cell: ${cell.situation}`.slice(0, 300), ...ev].slice(0, 4);
+    seg.situation = { ...seg.situation, provenance: "hypothesis", evidence };
+    warnings.push(`segmentation.situation: planned by the set, relabelled "hypothesis" (the model said "${was}")`);
+  }
+  return { value: { ...out, segmentation: seg }, warnings };
+}
+
+/** The model's persona plus the identity drawn in code: the only place the two meet. */
+export function assemblePersona(out: PersonaOutput, draw: Pick<IdentityDraw, "name" | "identity">): Persona {
+  const { styling, ...text } = out;
+  return Persona.parse({ name: draw.name, ...text, avatar: { ...draw.identity, ...styling } });
+}
+
+function personaCall(llm: Llm, run: Run, prompt: PromptSpec, opts: PersonaRunOptions, check: Omit<CheckOptions, "request" | "cell"> = {}) {
+  const checkOpts: CheckOptions = { ...check, request: opts.request, cell: !!opts.cell || !!opts.keepCell };
+  return callChecked(llm, run, prompt, PersonaOutput, (o) => checkPersona(o, run.facts, checkOpts), opts);
+}
+
+/** Candidate buying situations for a set: one call, checked for identity words and evidence keys. */
+export async function frameSituations(llm: Llm, run: Run, count: number, opts: PersonaRunOptions = {}) {
+  return callChecked(llm, run, framePrompt(count, opts.request), FrameOutput, (f) => checkFrame(f, run.facts, opts.request), opts);
+}
+
+export const randomSeed = () => randomBytes(4).readUInt32BE(0);
 
 /** First version of a persona for a product. The preflight report must be passing. */
 export async function generatePersona(
   llm: Llm,
-  run: Pick<PreparedRun, "facts" | "report">,
+  run: Run,
   opts: PersonaRunOptions = {},
 ): Promise<Omit<PersonaVersion, "personaId">> {
-  const out = await callForPersona(llm, run, generatePrompt(opts.request), opts);
+  // The prompt is built before, and without, the identity draw.
+  const called = await personaCall(llm, run, generatePrompt(opts.request, opts.cell), opts);
+  const relabelled = relabelCellAxes(called.value, opts.cell);
+  const out = { ...called, value: relabelled.value, warnings: [...called.warnings, ...relabelled.warnings] };
+  const seed = opts.identitySeed ?? randomSeed();
+  // Drawn after the call, from the seed alone; only mobility checks the job (identity.ts).
+  const draw = drawIdentity(seed, { onFoot: situationOnFoot(out.value.segmentation) });
   return {
+    schemaVersion: SCHEMA_VERSION,
     version: 1,
     parentVersion: null,
     createdAt: (opts.now?.() ?? new Date()).toISOString(),
@@ -91,49 +201,86 @@ export async function generatePersona(
     product: productRef(run),
     model: out.model,
     usage: out.usage,
-    persona: out.persona,
+    persona: assemblePersona(out.value, draw),
+    ...(opts.set && opts.cell ? { set: { ...opts.set, cell: opts.cell } } : {}),
+    generation: { promptVersion: PROMPT_VERSION, temperature: opts.temperature ?? DEFAULT_TEMPERATURE, identitySeed: seed },
+    ...(out.warnings.length ? { warnings: out.warnings } : {}),
   };
 }
 
 /**
  * Next version of an existing persona, from fresh facts (re-run preflight on
  * the product's current inputs first) and an optional request from the team.
+ * The name and identity parts carry over unchanged, so the character stays
+ * recognisable; the model never sees them.
  */
 export async function revisePersona(
   llm: Llm,
-  run: Pick<PreparedRun, "facts" | "report">,
+  run: Run,
   previous: PersonaVersion,
   opts: PersonaRunOptions = {},
 ): Promise<PersonaVersion> {
-  const out = await callForPersona(llm, run, revisePrompt(previous, opts.request), opts);
+  const called = await personaCall(llm, run, revisePrompt(previous, opts.request), { ...opts, keepCell: !!previous.set }, {
+    // "request:" evidence carried over from the version being revised stays citable.
+    priorRequests: previous.request ? [previous.request] : [],
+    forbiddenName: previous.persona.name,
+  });
+  const relabelled = relabelCellAxes(called.value, previous.set?.cell);
+  const out = { ...called, value: relabelled.value, warnings: [...called.warnings, ...relabelled.warnings] };
+  const note = typeof out.extra.changeNote === "string" && out.extra.changeNote.trim() ? out.extra.changeNote.trim() : undefined;
+  const identity = identityOf(previous.persona.avatar);
+  // The on-foot rule holds on revise too: a revised job done on foot drops the wheelchair only.
+  if (situationOnFoot(out.value.segmentation)) identity.mobility = "standing";
+  const draw = { name: previous.persona.name, identity };
   return {
     personaId: previous.personaId,
+    schemaVersion: SCHEMA_VERSION,
     version: previous.version + 1,
     parentVersion: previous.version,
     createdAt: (opts.now?.() ?? new Date()).toISOString(),
     kind: "revise",
-    changeNote: out.changeNote ?? "Revised (the model gave no change note).",
+    changeNote: note ?? "Revised (the model gave no change note).",
     ...(opts.request ? { request: opts.request } : {}),
     product: productRef(run),
     model: out.model,
     usage: out.usage,
-    persona: out.persona,
+    persona: assemblePersona(out.value, draw),
+    ...(previous.set ? { set: previous.set } : {}),
+    generation: {
+      promptVersion: PROMPT_VERSION,
+      temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
+      identitySeed: previous.generation?.identitySeed ?? null,
+    },
+    ...(out.warnings.length ? { warnings: out.warnings } : {}),
   };
 }
 
-function productRef(run: Pick<PreparedRun, "facts" | "report">): PersonaVersion["product"] {
+function productRef(run: Run): PersonaVersion["product"] {
   const ref: PersonaVersion["product"] = { factsHash: run.report.factsHash };
   if (run.facts.name?.value) ref.name = run.facts.name.value;
   return ref;
 }
 
-function addUsage(u: PersonaVersion["usage"], res: ChatResult) {
+export function addUsage(u: Usage, res: Pick<ChatResult, "usage">) {
   u.calls += 1;
   u.promptTokens += res.usage?.prompt_tokens ?? 0;
   u.completionTokens += res.usage?.completion_tokens ?? 0;
   const oc = res.usage?.opencode;
   if (typeof oc?.list_cost === "number") u.listCostUsd = round6((u.listCostUsd ?? 0) + oc.list_cost);
   if (oc?.billing_source) u.billing = oc.billing_source;
+}
+
+/** Adds one usage record into another (a set's frame call into its first persona). */
+export function mergeUsage(into: Usage, from: Usage): Usage {
+  const out: Usage = {
+    promptTokens: into.promptTokens + from.promptTokens,
+    completionTokens: into.completionTokens + from.completionTokens,
+    calls: into.calls + from.calls,
+  };
+  if (into.listCostUsd !== undefined || from.listCostUsd !== undefined) out.listCostUsd = round6((into.listCostUsd ?? 0) + (from.listCostUsd ?? 0));
+  const billing = into.billing ?? from.billing;
+  if (billing) out.billing = billing;
+  return out;
 }
 
 function parseJson(text: string): { ok: true; value: unknown } | { ok: false; error: string } {

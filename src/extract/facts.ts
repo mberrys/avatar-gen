@@ -3,6 +3,7 @@ import { PricingModel as PricingModelSchema } from "../types.js";
 import { extractHtmlSignals, clean, wordCount, type Section } from "./html.js";
 import {
   findAudience,
+  findCatalogUses,
   findBenefits,
   findBrandVoice,
   findCompetitors,
@@ -300,6 +301,7 @@ function fromText(b: FactBuilder, text: string, id: string, isMetadata: boolean)
     b.list("problems", findProblems(text), id, H);
     b.list("benefits", findBenefits(text), id, H);
     b.list("useCases", findUseCases(text), id, H);
+    b.list("useCases", findCatalogUses(text), id, H);
     b.list("socialProof", findSocialProof(text), id, H);
     b.list("competitors", findCompetitors(text), id, H);
     b.list("brandVoice", findBrandVoice(text), id, CONFIDENCE.weak);

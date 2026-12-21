@@ -6,7 +6,8 @@ import { dirname, resolve } from "node:path";
 import { prepareRun, type PreparedRun } from "./pipeline.js";
 import { formatReport } from "./preflight/format.js";
 import { ConfigError, GuardedLlm, OpencodeClient, PreflightBlockedError, loadLlmConfig } from "./llm/opencode.js";
-import { PersonaOutputError, generatePersona, revisePersona } from "./persona/generate.js";
+import { DEFAULT_MAX_TOKENS, PersonaOutputError, revisePersona, type PersonaRunOptions } from "./persona/generate.js";
+import { DEFAULT_SET_SIZE, MAX_SET_SIZE, PersonaSetError, generatePersonaSet } from "./persona/set.js";
 import { DEFAULT_PERSONA_ROOT, loadVersion, newPersonaId, saveVersion } from "./persona/store.js";
 import { formatPersona } from "./persona/format.js";
 import type { PersonaVersion } from "./persona/schema.js";
@@ -15,8 +16,8 @@ const HELP = `avatar-gen — product personas and claymation avatar specs
 
 Usage:
   avatar-gen preflight [inputs] [--json] [--out FILE]
-  avatar-gen persona   [inputs] [--request TEXT] [--root DIR] [--json]
-  avatar-gen revise    PERSONA [inputs] [--request TEXT] [--json]
+  avatar-gen persona   [inputs] [--count N] [--request TEXT] [--max-tokens N] [--root DIR] [--json]
+  avatar-gen revise    PERSONA [inputs] [--request TEXT] [--max-tokens N] [--json]
   avatar-gen show      PERSONA [--json]
   avatar-gen check-api
 
@@ -27,12 +28,16 @@ Inputs:
   --pages N         Extra same-site pages to read per URL (default 4, 0 to disable)
   --render          Load URLs in headless Chromium (needs Playwright) for JS-only sites
   --min-score X     Per-output score threshold (default 0.6)
+  --max-tokens N    Output cap per model call, reasoning included (default ${DEFAULT_MAX_TOKENS})
 
 preflight   Read inputs, extract product facts, and check there is enough to
             produce interests, consumption beliefs/preferences and a 3D avatar
             spec. Makes no paid call. Exits 0 when ready, 2 when not.
-persona     Preflight, then (only if it passes) one paid model call to create
-            version 1 of a persona under --root (default ./personas).
+persona     Preflight, then (only if it passes) create version 1 of a set of
+            --count contrasting personas (default ${DEFAULT_SET_SIZE}, max ${MAX_SET_SIZE}) under --root
+            (default ./personas). Costs 1 call to frame the buying situations
+            plus 1 call per persona (each may need 1 repair). --count 1 makes a
+            single persona in 1 call. Appearance is drawn in code, never by the model.
 revise      Make the next version of PERSONA (a persona folder). Re-reads the
             inputs saved with it unless you pass new ones, re-runs preflight,
             and applies --request, e.g. --request "they now sell to agencies".
@@ -52,6 +57,8 @@ const INPUT_OPTIONS = {
   out: { type: "string" },
   request: { type: "string" },
   root: { type: "string" },
+  count: { type: "string" },
+  "max-tokens": { type: "string" },
 } as const;
 
 type Values = ReturnType<typeof parseCli>["values"];
@@ -122,13 +129,42 @@ function gate(run: PreparedRun): boolean {
 }
 
 async function persona(run: PreparedRun, inputs: Inputs, values: Values): Promise<number> {
+  const count = values.count === undefined ? DEFAULT_SET_SIZE : Number(values.count);
+  if (!Number.isInteger(count) || count < 1 || count > MAX_SET_SIZE) {
+    process.stderr.write(`--count must be a whole number from 1 to ${MAX_SET_SIZE}\n`);
+    return 64;
+  }
   if (!gate(run)) return 2;
   const llm = new GuardedLlm(loadLlmConfig());
-  const opts = values.request ? { request: values.request } : {};
-  const draft = await generatePersona(llm, run, opts);
   const root = values.root ?? DEFAULT_PERSONA_ROOT;
-  const v: PersonaVersion = { personaId: newPersonaId(root, draft.product.name, draft.persona.name), ...draft, inputs };
-  return report(v, await saveVersion(root, v), values);
+  const save = async (drafts: Omit<PersonaVersion, "personaId">[]) => {
+    const saved: { v: PersonaVersion; path: string }[] = [];
+    for (const draft of drafts) {
+      const v: PersonaVersion = { personaId: newPersonaId(root, draft.product.name, draft.persona.name), ...draft, inputs };
+      saved.push({ v, path: await saveVersion(root, v) });
+    }
+    if (values.json) {
+      // One json document on stdout: an array for a set, the version alone for a single persona.
+      const docs = saved.map((x) => x.v);
+      process.stdout.write(JSON.stringify(count === 1 ? docs[0] : docs, null, 2) + "\n");
+      for (const x of saved) process.stderr.write(`Saved ${x.path}\n`);
+    } else {
+      saved.forEach((x, i) => process.stdout.write((i ? "\n" : "") + formatPersona(x.v) + `\n\nSaved ${x.path}\n`));
+    }
+  };
+  try {
+    await save(await generatePersonaSet(llm, run, { count, ...runOptions(values) }));
+    return 0;
+  } catch (e) {
+    if (!(e instanceof PersonaSetError)) throw e;
+    // Keep what was paid for; the error below says which persona failed.
+    if (e.drafts.length) await save(e.drafts);
+    const cost = e.usage.listCostUsd !== undefined ? `, ~$${e.usage.listCostUsd.toFixed(4)} list` : "";
+    process.stderr.write(`Spent ${e.usage.calls} call(s)${cost} on this set.\n`);
+    if (e.cause instanceof PersonaOutputError) process.stderr.write(`last model output:\n${e.cause.raw.slice(0, 2000)}\n`);
+    process.stderr.write(`error: ${e.message}\n`);
+    return 1;
+  }
 }
 
 async function revise(ref: string | undefined, values: Values): Promise<number> {
@@ -147,10 +183,25 @@ async function revise(ref: string | undefined, values: Values): Promise<number> 
   const run = await prepare(inputs, values);
   if (!gate(run)) return 2;
   const llm = new GuardedLlm(loadLlmConfig());
-  const opts = values.request ? { request: values.request } : {};
-  const v: PersonaVersion = { ...(await revisePersona(llm, run, previous, opts)), inputs };
+  const v: PersonaVersion = { ...(await revisePersona(llm, run, previous, runOptions(values))), inputs };
   const root = personaRoot(ref);
   return report(v, await saveVersion(root, v), values);
+}
+
+/** Guards against a typo (an extra zero) turning into a long, costly call and timeout. */
+const MAX_TOKENS_CAP = 128000;
+
+function runOptions(values: Values): PersonaRunOptions {
+  const opts: PersonaRunOptions = {};
+  if (values.request) opts.request = values.request;
+  if (values["max-tokens"] !== undefined) {
+    const n = Number(values["max-tokens"]);
+    if (!Number.isInteger(n) || n < 1000 || n > MAX_TOKENS_CAP) {
+      throw new Error(`--max-tokens must be a whole number from 1000 to ${MAX_TOKENS_CAP}`);
+    }
+    opts.maxTokens = n;
+  }
+  return opts;
 }
 
 /** The folder that holds persona folders, from a folder, folder@N or version-file ref. */

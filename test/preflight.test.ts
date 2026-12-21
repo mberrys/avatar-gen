@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { extractFacts } from "../src/extract/facts.js";
 import { htmlToText } from "../src/extract/html.js";
+import { findCatalogUses, findSocialProof } from "../src/extract/text.js";
 import { findPriceTiers } from "../src/extract/text.js";
 import { fetchPage, intakeUrl } from "../src/intake/url.js";
 import { intakeMetadata } from "../src/intake/files.js";
@@ -259,6 +260,24 @@ describe("review fixes", () => {
 
   it("keeps visible text that sits directly in a div", () => {
     expect(htmlToText("<body><h1>Product</h1><div>Built for small teams.</div></body>")).toBe("Product\nBuilt for small teams.");
+    // Consent banners are chrome; a bakery's cookie products are not.
+    const banner =
+      '<body><div id="onetrust-banner-sdk"><p>We and our partners use cookies to create a profile of your interests. Trusted by 500 partners.</p></div>' +
+      '<div class="cookie-consent-modal">Accept all</div><h1>Crumb Co.</h1><div class="cookie-card">Chocolate chip cookie, loved by 10,000 customers.</div></body>';
+    expect(htmlToText(banner)).toBe("Crumb Co.\nChocolate chip cookie, loved by 10,000 customers.");
+    expect(findSocialProof("We share data with third-party partners, used by 400 vendors. Loved by 10,000 runners.")).toEqual(["Loved by 10,000 runners."]);
+    // A shop's product cards say what each item is for; recurring activities become use cases,
+    // the gender label is dropped, and one-off or material words are ignored.
+    const cards = [
+      "Women – Everyday running, stable ride", "Men – Everyday running, responsive ride", "Men – Long runs, smooth ride",
+      "Women – Long runs, smooth ride", "Unisex – Trail running, zonal cushioning", "Women – Trail Running, all terrain",
+      "Men – Racing, moisture-wicking", "Lifestyle, all-day comfort", "Free express shipping, gift movement",
+    ].join("\n");
+    expect(findCatalogUses(cards)).toEqual(["Everyday running", "Long runs", "Trail running"]);
+    // Curly apostrophes in labels; business -ing nouns are not activities.
+    expect(findCatalogUses("Women’s – Trail running, grip\nWomen’s – Trail running, light\nBilling, Engineering\nBilling, Engineering")).toEqual(["Trail running"]);
+    // A bakery's social proof about cookies is real proof; a consent line is not.
+    expect(findSocialProof("Our cookies are loved by 10,000 customers. We use cookies, trusted by 400 partners.")).toEqual(["Our cookies are loved by 10,000 customers."]);
   });
 
   it("adds the corroboration bonus once per distinct source", () => {

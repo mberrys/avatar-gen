@@ -173,6 +173,9 @@ async function fetchFollowing(f: FetchLike, url: string, signal: AbortSignal, sa
   throw new Error(`${url}: more than ${MAX_REDIRECTS} redirects`);
 }
 
+/** How long render mode waits for the network to go quiet before reading the page anyway. */
+export const RENDER_SETTLE_MS = 5000;
+
 async function renderWithPlaywright(url: string, timeoutMs: number, sameHostAs?: string): Promise<{ html: string; finalUrl: string }> {
   let pw: { chromium: { launch: (o?: object) => Promise<any> } };
   try {
@@ -209,7 +212,10 @@ async function renderWithPlaywright(url: string, timeoutMs: number, sameHostAs?:
     }
     let res: any;
     try {
-      res = await page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
+      // Shop sites keep analytics and chat sockets busy, so "networkidle" may never come.
+      // Wait for the document, then give scripts a bounded moment to render.
+      res = await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+      await page.waitForLoadState("networkidle", { timeout: Math.min(RENDER_SETTLE_MS, timeoutMs) }).catch(() => {});
     } catch (e) {
       if (offSite) throw new Error(`${url} redirected off-site to ${offSite}; skipped`);
       throw e;

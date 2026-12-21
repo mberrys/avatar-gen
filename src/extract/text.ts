@@ -128,6 +128,36 @@ export function inferPricingModel(text: string, tiers: PriceTier[]): PricingMode
   return "unknown";
 }
 
+/**
+ * Use cases from a shop's product cards. Retail sites rarely say "built for X"; they label
+ * every card with what it is for ("Women – Everyday running, stable ride"). A phrase that
+ * names an activity and recurs on two or more cards is a real use case of the range.
+ * The gender or age label in front is dropped: it is a catalogue section, not an audience.
+ */
+const CARD_LABEL = /^(?:(?:men|women|unisex|kids|boys|girls|adults?)(?:['\u2019]s)?\s*[–—-]\s*)?(.+)$/i;
+const ACTIVITY = /\b(\w+ing|runs?|workouts?|hikes?|rides?|sports?|commutes?|trips?|travel|gym|yoga|tennis|golf|outdoors?)\b/i;
+const NOT_AN_ACTIVITY =
+  /\b(wicking|cushion\w*|breathab\w*|support|stretch|lightweight|lining|padding|pockets?|brief|shipping|clothing|everything|nothing|something|spring|ring|king|ride|thing|string|morning|evening|sterling|lightning|engineering|marketing|billing|pricing|accounting|banking|hosting|building|wedding|bedding|flooring|roofing|plumbing|packaging|listing|setting|booking|ceiling|pudding|stuffing|saving|savings|financing|offering|pending|matching)\b/i;
+
+export function findCatalogUses(text: string): string[] {
+  const counts = new Map<string, { label: string; n: number }>();
+  for (const line of text.split("\n")) {
+    if (wordCount(line) > 12 || !line.includes(",") && !/[–—-]\s/.test(line)) continue;
+    const body = CARD_LABEL.exec(line.trim())?.[1] ?? "";
+    const parts = body.split(/\s*,\s*/).map((p) => clean(p)).filter(Boolean);
+    if (parts.length < 1 || parts.some((p) => wordCount(p) > 4)) continue;
+    for (const part of parts) {
+      if (!ACTIVITY.test(part) || NOT_AN_ACTIVITY.test(part)) continue;
+      const key = part.toLowerCase();
+      const label = part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+      const c = counts.get(key) ?? { label, n: 0 };
+      c.n += 1;
+      counts.set(key, c);
+    }
+  }
+  return [...counts.values()].filter((c) => c.n >= 2).sort((a, b) => b.n - a.n).map((c) => c.label);
+}
+
 // ---------- platforms, competitors, social proof ----------
 
 const PLATFORMS: [RegExp, string][] = [
@@ -168,8 +198,12 @@ export function findCompetitors(text: string): string[] {
 const SOCIAL_RE =
   /\b(trusted by|used by|loved by|join(?:ed)?\s+[\d,.]+[km+]*|[\d,.]+[km+]*\s+(?:users|customers|teams|downloads|reviews)|rated\s+[\d.]+|[\d.]+\s*(?:\/\s*5|stars?)|as seen (?:in|on)|featured (?:in|on))\b/i;
 
+/** Consent and privacy wording that slips past the HTML stripping (text documents, inline banners). */
+// "cookies" alone is not a consent banner: a bakery's reviews talk about cookies too.
+const CONSENT_RE = /\b((?:we|this (?:site|website)|our (?:site|website|partners)) uses? cookies|(?:accept|reject|allow|manage|necessary|essential) (?:all )?cookies|cookies? (?:policy|settings|preferences|notice)|consent|privacy (?:policy|settings|choices)|opt[- ]out|personali[sz]ed ads|third[- ]party partners|profile of your interests)\b/i;
+
 export function findSocialProof(text: string): string[] {
-  return sentences(text).filter((s) => SOCIAL_RE.test(s) && wordCount(s) <= 25);
+  return sentences(text).filter((s) => SOCIAL_RE.test(s) && !CONSENT_RE.test(s) && wordCount(s) <= 25);
 }
 
 // ---------- brand voice and category ----------
