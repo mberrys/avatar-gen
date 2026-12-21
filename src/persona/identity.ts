@@ -89,9 +89,9 @@ export function drawIdentity(seed: number, opts: DrawOptions = {}): IdentityDraw
   // Always roll, so the option changes only the mobility aids and every other part stays the same.
   const rolledWheelchair = chance(0.08);
   const mobility = rolledWheelchair && !opts.onFoot ? "wheelchair" : "standing";
-  // A wheelchair user does not also get a cane, and an on-foot job rules a cane out too. Both
-  // tests use the roll, not the result, so onFoot never brings a cane in that was not drawn.
-  const assistive = ASSISTIVE.filter((a) => chance(0.05) && !(a === "cane" && (rolledWheelchair || opts.onFoot))).slice(0, 2);
+  // A wheelchair user does not also get a cane. The test uses the roll, not the result, so
+  // onFoot changes only mobility: a cane stays (Michael, 2026-12-21: "only wheelchairs").
+  const assistive = ASSISTIVE.filter((a) => chance(0.05) && !(a === "cane" && rolledWheelchair)).slice(0, 2);
 
   return {
     seed,

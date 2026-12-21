@@ -183,7 +183,7 @@ describe("persona generation", () => {
     expect(client.calls[1]![1]!.content).toContain(`mentions the name "${previous.persona.name}"`);
   });
 
-  it("applies the on-foot rule on revise: a revised running job drops the wheelchair and cane", async () => {
+  it("applies the on-foot rule on revise: a revised running job drops the wheelchair, nothing else", async () => {
     const run = await ready();
     const previous: PersonaVersion = { personaId: "x", ...(await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, run, { identitySeed: 3 })) };
     previous.persona.avatar = { ...previous.persona.avatar, mobility: "wheelchair", assistive: ["cane", "hearing-aids"] };
@@ -191,7 +191,7 @@ describe("persona generation", () => {
     const running = { ...seg, job: { ...seg.job, verb: "train", object: "for a first half marathon", context: "on road runs" } };
     const v = await revisePersona(fakeChat(JSON.stringify({ ...PERSONA, segmentation: running, changeNote: "n" })).llm, run, previous);
     expect(v.persona.avatar.mobility).toBe("standing");
-    expect(v.persona.avatar.assistive).toEqual(["hearing-aids"]);
+    expect(v.persona.avatar.assistive).toEqual(["cane", "hearing-aids"]);
   });
 });
 
@@ -493,15 +493,15 @@ describe("review fixes", () => {
     }
   });
 
-  it("never brings in a cane through the on-foot rule, and takes a drawn cane away", () => {
-    const seeds = Array.from({ length: 20000 }, (_, i) => i);
-    const caned = seeds.find((i) => drawIdentity(i).identity.assistive.includes("cane"))!;
-    expect(drawIdentity(caned, { onFoot: true }).identity.assistive).not.toContain("cane");
-    for (const i of seeds.slice(0, 3000)) {
+  it("changes only mobility for an on-foot job: canes stay", () => {
+    for (let i = 0; i < 5000; i++) {
       const a = drawIdentity(i).identity, b = drawIdentity(i, { onFoot: true }).identity;
-      expect(b.assistive.every((x) => a.assistive.includes(x))).toBe(true);
+      expect({ ...b, mobility: a.mobility }).toEqual(a);
     }
+    const caned = Array.from({ length: 20000 }, (_, i) => i).find((i) => drawIdentity(i).identity.assistive.includes("cane"))!;
+    expect(drawIdentity(caned, { onFoot: true }).identity.assistive).toContain("cane");
   });
+
 });
 
 describe("chat timeout", () => {

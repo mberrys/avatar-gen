@@ -220,11 +220,8 @@ export async function revisePersona(
   const out = { ...called, value: relabelled.value, warnings: [...called.warnings, ...relabelled.warnings] };
   const note = typeof out.extra.changeNote === "string" && out.extra.changeNote.trim() ? out.extra.changeNote.trim() : undefined;
   const identity = identityOf(previous.persona.avatar);
-  // The on-foot rule holds on revise too: a revised job done on foot drops the wheelchair (and a cane).
-  if (situationOnFoot(out.value.segmentation)) {
-    identity.mobility = "standing";
-    identity.assistive = identity.assistive.filter((a) => a !== "cane");
-  }
+  // The on-foot rule holds on revise too: a revised job done on foot drops the wheelchair only.
+  if (situationOnFoot(out.value.segmentation)) identity.mobility = "standing";
   const draw = { name: previous.persona.name, identity };
   return {
     personaId: previous.personaId,
