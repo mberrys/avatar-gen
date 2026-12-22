@@ -74,6 +74,8 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
   const anchorScale: Record<string, number> = {};
   // Headwear sits where the top of the hair would be.
   const crownCovered = spec.accessories.includes("cap");
+  const seated = spec.mobility === "wheelchair";
+  const prosthetic = spec.assistive.includes("prosthetic-arm");
   const refs = partsNeeded(spec);
   const sources = await Promise.all(refs.map((ref) => io.read(join(kitDir, kit.parts[ref.id]!.file))));
   refs.forEach((ref, i) => {
@@ -97,7 +99,12 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
           anchorScale[id] = leaf.getScale()[0]!;
           leaf.dispose();
         } else if (rigNode === "hair_top" && crownCovered) leaf.dispose();
+        // A wheelchair brings its own seated legs.
+        else if (seated && ref.id.startsWith("outfit/") && /^(leg|foot)_/.test(rigNode)) leaf.dispose();
+        // Under a long sleeve only the hand of a prosthetic shows.
+        else if (ref.id === "assistive/prosthetic-arm" && rigNode === "forearm_R" && !SHORT_SLEEVES.has(spec.outfit.top)) leaf.dispose();
         else meshes.set(rigNode, [...(meshes.get(rigNode) ?? []), leaf.setName(ref.id)]);
+        if (prosthetic && ref.id.startsWith("outfit/") && /^(forearm|hand)_R$/.test(rigNode)) dropSlot(leaf, "skin");
       }
       node.dispose();
     }
@@ -111,7 +118,7 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
   const laptopOnFloor = spec.prop.kind === "laptop" && spec.pose !== "holding-prop";
   if (laptopOnFloor) rest.prop_lap = [-1, 0.03, 0.5];
 
-  const rig: RigData = { rest, anchors, hands: restingHands(spec) };
+  const rig: RigData = { rest, anchors, hands: restingHands(spec), ...(seated ? { seated } : {}) };
   const program = resolveIdleProgram(spec, {
     personaId: opts.personaId,
     library: LIBRARY.filter((b) => canPlay(b.id) && reachable(b, anchors)),
@@ -149,6 +156,17 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
   return { glb: await io.writeBinary(doc), extras, triangles };
 }
 
+const SHORT_SLEEVES: ReadonlySet<string> = new Set(["tee"]);
+
+function dropSlot(node: Node, slot: string) {
+  const mesh = node.getMesh();
+  for (const prim of mesh?.listPrimitives() ?? []) {
+    if (prim.getMaterial()?.getName() !== slot) continue;
+    mesh!.removePrimitive(prim);
+    prim.dispose();
+  }
+}
+
 /** Every anchor the behaviour reaches for exists on this avatar, on the hand that reaches. */
 export function reachable(b: Behaviour, anchors: RigData["anchors"]): boolean {
   return Object.entries(b.ik ?? {}).every(([ch, a]) => a! in anchors || `${a}_${ch.slice(-1)}` in anchors);
@@ -156,6 +174,14 @@ export function reachable(b: Behaviour, anchors: RigData["anchors"]): boolean {
 
 /** Where each hand rests, from the pose and what is held. */
 export function restingHands(spec: AvatarSpec): RigData["hands"] {
+  const hands = posedHands(spec);
+  if (!spec.assistive.includes("cane") || spec.mobility === "wheelchair") return hands;
+  // The left hand keeps the cane, and a two-handed prop moves to the right hand alone.
+  if (spec.prop.kind === "laptop" && spec.pose === "holding-prop") return hands;
+  return { L: "cane_L", R: /^(text|book|board)_/.test(hands.R) ? "front_R" : hands.R };
+}
+
+function posedHands(spec: AvatarSpec): RigData["hands"] {
   const hang = { L: "hang_L", R: "hang_R" };
   const kind = spec.prop.kind;
   switch (spec.pose) {
@@ -163,6 +189,8 @@ export function restingHands(spec: AvatarSpec): RigData["hands"] {
       if (kind === "laptop") return { L: "hold_L", R: "hold_R" };
       if (kind === "none") return hang;
       if (kind === "phone") return { L: "text_L", R: "text_R" };
+      if (kind === "notebook") return { L: "book_L", R: "book_R" };
+      if (kind === "chart-board") return { L: "board_L", R: "board_R" };
       if (kind === "shopping-bag") return { L: "hips_L", R: "carry_R" };
       return { L: "hang_L", R: "front_R" };
     case "wave":
@@ -206,7 +234,7 @@ function paint(doc: Document, spec: AvatarSpec) {
       }
       if (!made.has(slot)) {
         const rgb = linearRgb(color);
-        const glow = skinGlow(slot, color);
+        const glow = skinGlow(slot, color, spec.skinTone);
         made.set(
           slot,
           doc

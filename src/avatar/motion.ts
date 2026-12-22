@@ -3,7 +3,7 @@ import { IdleScheduler } from "../motion/schedule.js";
 import { between, hash32, rng } from "../motion/rng.js";
 import type { Channel, IdleProgram, PlannedLoop, ScheduledEvent } from "../motion/types.js";
 import { CLIPS, curve } from "./clips.js";
-import { FOREARM, UPPER_ARM, type RigData, type RigNode } from "./rig.js";
+import { FOREARM, UPPER_ARM, WHEEL_RADIUS, type RigData, type RigNode } from "./rig.js";
 
 /**
  * Turns an idle program into node transforms at any time `t`. No scene, no renderer: the
@@ -207,6 +207,7 @@ export class AvatarMotion {
 
   private pose(t: number): Pose {
     const { o, reach } = this.offsets(t);
+    if (this.rig.seated) plant(o);
     const v = (k: string) => o[k] ?? 0;
     const pose: Pose = {};
     const { rest } = this.rig;
@@ -240,7 +241,25 @@ export class AvatarMotion {
     put("badge", euler("badge").multiply(swing));
     for (const s of ["L", "R"] as const) this.arm(pose, s, v, reach[s]);
     put("dangle_hand_R", swing);
+    if (rest.hair_dangle) put("hair_dangle", this.hairSwing(t, o));
+    for (const s of ["L", "R"] as const) put(`wheel_${s}`, new Quaternion().setFromAxisAngle(X, v("root.pz") / WHEEL_RADIUS));
+    if (this.rig.hands.L === "cane_L") {
+      // It moves with the hand that holds it, and stands by while that hand is busy elsewhere.
+      const held = 1 - Math.min(1, Math.max(0, reach.L?.w ?? 0));
+      put("cane", new Quaternion(), undefined, new Vector3(v("hand_L.px") * held, Math.max(0, v("hand_L.py")) * held, v("hand_L.pz") * held));
+    } else put("cane", new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), (this.rig.seated ? 0 : 9) * RAD));
     return pose;
+  }
+
+  /** Long hair trails the head by a moment, gently enough to stay off the face. */
+  private hairSwing(t: number, now: Offsets): Quaternion {
+    const then = this.offsets(Math.max(0, t - 0.14)).o;
+    if (this.rig.seated) plant(then);
+    const lag = (axis: string) => {
+      const d = ["head", "torso", "root"].reduce((n, part) => n + (then[`${part}.${axis}`] ?? 0) - (now[`${part}.${axis}`] ?? 0), 0);
+      return 6 * Math.tanh((d * 0.8) / 6) * RAD;
+    };
+    return new Quaternion().setFromAxisAngle(X, lag("rx")).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), lag("rz")));
   }
 
   /** Things that hang lag behind the body: they lean by what the body did a moment ago. */
@@ -292,6 +311,17 @@ export class AvatarMotion {
     const spin = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), v(`hand_${side}.rz`) * RAD);
     pose[`hand_${side}`] = { p: hand.clone(), q: spin, s: new Vector3(1, 1, 1) };
   }
+}
+
+/** Seated: whatever would tilt or squash the whole avatar moves the body and leaves the chair. Rolling stays. */
+function plant(o: Offsets) {
+  for (const k of ["rx", "ry", "rz", "sy"]) {
+    const v = o[`root.${k}`];
+    if (!v) continue;
+    add(o, `torso.${k}`, v);
+    if (k === "sy") add(o, "torso.sx", -v * 0.5);
+  }
+  for (const k of ["rx", "ry", "rz", "sy", "px", "py"]) delete o[`root.${k}`];
 }
 
 /**

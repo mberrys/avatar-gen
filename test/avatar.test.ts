@@ -42,6 +42,10 @@ function buildable(n: number): AvatarSpec[] {
     accessories: built("accessory", S.ACCESSORIES).filter(() => r() < 0.4).slice(0, 3),
     prop: { kind: pick(["none" as const, ...built("prop", S.PROPS)]), color: "#2d2d3a" },
     pose: pick(S.POSES),
+    headCovering: r() < 0.2 ? ("headwrap" as const) : ("none" as const),
+    facialHair: r() < 0.25 ? ("beard" as const) : ("none" as const),
+    mobility: r() < 0.3 ? ("wheelchair" as const) : ("standing" as const),
+    assistive: S.ASSISTIVE.filter(() => r() < 0.3).slice(0, 2),
   }));
 }
 
@@ -128,15 +132,48 @@ describe("assembly", () => {
   });
 
   it("names every part it lacks instead of drawing something else", async () => {
-    const spec: AvatarSpec = { ...SPEC, hair: { style: "locs", color: "#1c1714" }, mobility: "wheelchair", assistive: ["cane"] };
-    expect(missingParts(spec, kit)).toEqual(["hair/locs", "mobility/wheelchair", "assistive/cane"]);
+    const spec: AvatarSpec = { ...SPEC, hair: { style: "box-braids", color: "#1c1714" }, facialHair: "stubble", prop: { kind: "rocket", color: "#e4572e" } };
+    expect(missingParts(spec, kit)).toEqual(["hair/box-braids", "facial-hair/stubble", "prop/rocket"]);
     await expect(assembleAvatar(spec, { personaId: "x" })).rejects.toThrow(MissingPartsError);
     // A covering hides the hair, so its absence from the kit no longer matters.
-    expect(missingParts({ ...spec, mobility: "standing", assistive: [], headCovering: "hijab" }, kit)).toEqual(["covering/hijab"]);
+    expect(missingParts({ ...spec, facialHair: "none", prop: SPEC.prop, headCovering: "hijab" }, kit)).toEqual(["covering/hijab"]);
+  });
+
+  it("seats a wheelchair user in the chair, which rolls but never tilts", async () => {
+    const spec: AvatarSpec = { ...SPEC, mobility: "wheelchair", assistive: ["cane"] };
+    const { glb, extras } = await assembleAvatar(spec, { personaId: "seated" });
+    const nodes = (await io.readBinary(glb)).getRoot().listNodes();
+    const legs = nodes.filter((n) => /^(leg|foot)_/.test(n.getName())).flatMap((n) => n.listChildren()).filter((n) => n.getMesh());
+    expect(new Set(legs.map((n) => n.getName()))).toEqual(new Set(["mobility/wheelchair"]));
+    expect(extras.program.events.map((e) => e.id)).toContain("wheel_nudge");
+    expect(extras.program.events.map((e) => e.id)).not.toContain("cane_tap");
+    const motion = new AvatarMotion(extras.rig, extras.program);
+    const length = motion.play("wheel_nudge", 1);
+    let far = 0;
+    for (let t = 0; t < 60; t += 0.1) {
+      const { root, wheel_L } = motion.sample(t);
+      expect([root!.q.w, root!.p.x, root!.p.y, root!.s.y]).toEqual([1, 0, 0, 1]);
+      if (t > 1 && t < 1 + length) far = Math.max(far, Math.min(root!.p.z, wheel_L!.q.x));
+    }
+    expect(far).toBeGreaterThan(0.1);
+  });
+
+  it("gives a cane to the left hand and swaps only the forearm and hand for a prosthetic", async () => {
+    const spec: AvatarSpec = { ...SPEC, outfit: { ...SPEC.outfit, top: "tee" }, prop: { kind: "phone", color: "#2d2d3a" }, assistive: ["cane", "prosthetic-arm"] };
+    const { glb, extras } = await assembleAvatar(spec, { personaId: "x" });
+    expect(extras.rig.hands).toEqual({ L: "cane_L", R: "front_R" });
+    const nodes = (await io.readBinary(glb)).getRoot().listNodes();
+    const slots = (name: string) =>
+      nodes.find((n) => n.getName() === name)!.listChildren().flatMap((n) => n.getMesh()?.listPrimitives() ?? []).map((p) => p.getMaterial()!.getName());
+    for (const n of ["forearm_R", "hand_R"]) expect(slots(n), n).not.toContain("skin");
+    expect(slots("hand_R")).toContain("limb");
+    expect(slots("upperarm_R")).toContain("skin");
+    expect(slots("hand_L")).toContain("skin");
+    expect(slotColors(spec).grip).toBe(slotColors(spec).limb);
   });
 
   it("moves any buildable avatar smoothly, with every reach landing on a real anchor", async () => {
-    for (const spec of buildable(16)) {
+    for (const spec of buildable(24)) {
       const { extras } = await assembleAvatar(spec, { personaId: JSON.stringify(spec) });
       const label = `${spec.bodyShape} ${spec.headShape} ${spec.hair.style} ${spec.prop.kind} ${spec.pose}`;
       for (const b of eligibleBehaviours(spec)) if (canPlay(b.id)) expect(reachable(b, extras.rig.anchors), `${label}: ${b.id}`).toBe(true);
@@ -165,7 +202,7 @@ describe("assembly", () => {
         prev = pose;
       }
     }
-  }, 30000);
+  }, 60000);
 });
 
 describe("avatar page", () => {

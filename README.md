@@ -165,26 +165,33 @@ How it fits together:
 1. **Bake, offline** (`kit/bake.py`, then `kit/pack.ts`): Blender models each part
    once per body or head shape and exports it with anchors (where hands can reach)
    and sockets (where the next part goes). Materials are named colour *slots*
-   (`skin`, `top`, `accent`), not colours. The result, `assets/kit/` (4 MB), is committed.
+   (`skin`, `top`, `accent`), not colours. The result, `assets/kit/` (11 MB), is committed.
 2. **Assemble, on the server** (`src/avatar/assemble.ts`): picks the parts a persona's
    spec names, hangs them on the rig, fills the slots, and embeds the idle program.
    Takes well under a second.
 3. **Play, in the browser** (`src/viewer/`, `src/avatar/motion.ts`): Three.js draws it;
    the scheduler from `src/motion/` picks clips, and arms reach by inverse kinematics.
 
-**Parts built so far:** all body shapes, head shapes, expressions and poses; hoodie and
-tee; bald, short, mohawk, bob and puffs; dots, round eyes and glasses; headphones, cap,
-lanyard and watch; laptop, phone and shopping bag. If a persona needs anything else,
-`avatar` stops with exit code 2 and lists it. It never draws a different part instead,
-because a wrong hairstyle or a missing wheelchair would misrepresent the persona.
+**Parts built so far:** all body shapes, head shapes, expressions and poses; hoodie, tee
+and jacket; bald, short, mohawk, bob, puffs, long, locs, cornrows and high-top fade; beard;
+headwrap; dots, round eyes and glasses; headphones, cap, lanyard, watch and backpack; laptop,
+phone, shopping bag, notebook and chart board; wheelchair, cane, hearing aids and prosthetic arm.
+
+**No model yet:** buzz, curly, bun, ponytail, beanie, coily, box-braids and twists; hijab,
+turban and kippah; stubble and moustache; sleepy and sparkle eyes; sweater, shirt, blazer,
+apron, lab coat and overalls; scarf, earrings and tote bag; the other 13 props; and stripes,
+dots and logo patterns. If a persona needs one of these, `avatar` stops with exit code 2 and
+lists it. It never draws a different part instead, because a wrong hairstyle or a missing
+head covering would misrepresent the persona.
 
 **The rig** (`src/avatar/rig.ts`): node names match the motion system's channels. Each
 arm is two rigid segments that meet at a round elbow. Arms stretch a little for far
-reaches, as clay does.
+reaches, as clay does. A seated avatar rolls its chair and turns the wheels where a standing
+one would step or bounce.
 
 **Clips** (`src/avatar/clips.ts`) are keyed curves, not baked Blender transforms: a hand
 pushing up glasses has to land in a different place on every body and head. There are
-60 event clips so far out of the library's 173; `assembleAvatar` offers the resolver only what exists.
+78 event clips so far out of the library's 173; `assembleAvatar` offers the resolver only what exists.
 
 ### Adding a part
 
@@ -192,7 +199,7 @@ Add a builder and a line in `JOBS` in `kit/bake.py`, then:
 
 ```
 pip install "bpy==5.2.*"                                 # needs Python 3.13
-python kit/bake.py out/kit-raw hair-locs                 # just the new file (all: ~30 s)
+python kit/bake.py out/kit-raw hair-twists               # just the new file (all: ~30 s)
 npm run kit:pack
 ```
 

@@ -39,7 +39,10 @@ export function partsNeeded(spec: AvatarSpec): PartRef[] {
   if (spec.facialHair !== "none") parts.push(head(`facial-hair/${spec.facialHair}`));
   if (spec.outfit.pattern !== "plain") parts.push(body(`pattern/${spec.outfit.pattern}`));
   if (spec.mobility !== "standing") parts.push(body(`mobility/${spec.mobility}`));
-  for (const a of new Set(spec.assistive)) parts.push(any(`assistive/${a}`));
+  for (const a of new Set(spec.assistive)) {
+    const id = `assistive/${a}`;
+    parts.push(a === "hearing-aids" ? head(id) : a === "prosthetic-arm" ? body(id) : any(id));
+  }
   for (const a of new Set(spec.accessories)) {
     if (a === "none") continue;
     const id = `accessory/${a}`;

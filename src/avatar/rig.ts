@@ -11,6 +11,8 @@ export const PARENTS = {
   torso: "root",
   head: "torso",
   hair_top: "head",
+  /** Long hair below the ears; swings after the head. */
+  hair_dangle: "head",
   eyes: "head",
   eye_L: "eyes",
   eye_R: "eyes",
@@ -32,6 +34,10 @@ export const PARENTS = {
   leg_R: "root",
   foot_L: "leg_L",
   foot_R: "leg_R",
+  /** Stands beside a walking avatar, moving with the left hand; clipped to a wheelchair's back. */
+  cane: "root",
+  wheel_L: "root",
+  wheel_R: "root",
 } as const satisfies Record<string, string | null>;
 
 export type RigNode = keyof typeof PARENTS;
@@ -40,6 +46,9 @@ export const RIG_NODES = Object.keys(PARENTS) as RigNode[];
 /** Lengths baked into kit/bake.py: shoulder to elbow, elbow to the centre of the hand. */
 export const UPPER_ARM = 0.36;
 export const FOREARM = 0.38;
+
+/** Radius of a wheelchair's big wheels in kit/bake.py. */
+export const WHEEL_RADIUS = 0.42;
 
 export type Vec3 = [number, number, number];
 
@@ -51,4 +60,6 @@ export interface RigData {
   anchors: Record<string, { node: RigNode; at: Vec3 }>;
   /** Anchor each hand rests at in this persona's pose. */
   hands: { L: string; R: string };
+  /** In a wheelchair: the chair stays planted and the body above it does the swaying. */
+  seated?: true;
 }

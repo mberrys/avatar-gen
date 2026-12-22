@@ -146,8 +146,8 @@ export const FAMILIES = {
     ev("seated_shoulder_shift", ["seated"], ["torso"], 1.8, 2, { mirrorable: true }),
     ev("armrest_tap", ["wheelchair"], ["hand_R"], 1.6, 2, { mirrorable: true }),
     ev("seated_sway", ["seated"], ["root", "torso"], 2.4, 1),
-    ev("cane_shift", ["cane"], ["hand_L", "root"], 1.8, 1),
-    ev("cane_tap", ["cane"], ["hand_L"], 1.4, 2),
+    ev("cane_shift", ["cane"], ["hand_L", "root"], 1.8, 1, { excludes: ["seated"] }),
+    ev("cane_tap", ["cane"], ["hand_L"], 1.4, 2, { excludes: ["seated"] }),
     ev("hearing_aid_adjust", ["hearing-aid"], ["hand_R", "head"], 1.6, 1, { ik: { hand_R: "ear_R" }, mirrorable: true }),
   ],
   face: [

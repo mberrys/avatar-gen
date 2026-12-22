@@ -49,6 +49,7 @@ HEAD = {
     "egg": (0.61, 0.59, 0.62),
 }
 EXPRESSIONS = ("smile", "grin", "focused", "curious", "calm", "determined", "surprised")
+CANE = 0.64  # height of a cane's handle
 UPPER, FORE = 0.36, 0.38  # shoulder to elbow, elbow to hand centre
 LUMP = 0.03  # clay; softer materials are flattened at runtime by roughness only
 SIDES = ((1, "L"), (-1, "R"))
@@ -241,7 +242,7 @@ def taper(o, b):  # towards the shoulders
         v.co.y *= k
 
 
-def shell(b, grow, co, no, color, top=None):
+def shell(b, grow, co, no, color, top=None, clip=None):
     """The body again, a touch larger, keeping only the side of a plane that `no` points to."""
     bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1, location=(0, 0, b.z))
     o = bpy.context.object
@@ -256,6 +257,9 @@ def shell(b, grow, co, no, color, top=None):
     bm.from_mesh(o.data)
     bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co - Vector((0, 0, b.z)),
                            plane_no=no.normalized(), clear_inner=True)
+    if clip:
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=clip[0] - Vector((0, 0, b.z)),
+                               plane_no=clip[1].normalized(), clear_inner=True)
     bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
     bm.to_mesh(o.data)
     bm.free()
@@ -339,6 +343,21 @@ def outfit(top, shape):
             pts = [b.front(x * s, z + b.bz * k, 0.03) for x, k in ((0.085, 0.62), (0.10, 0.5), (0.095, 0.36), (0.105, 0.26))]
             tube(pts, 0.017, "cord", sides=8)
             blob(pts[-1] - Vector((0, 0, 0.012)), (0.026, 0.026, 0.034), "cord", lumps=0, seg=12)
+    elif top == "jacket":  # zipped, with a stand-up collar
+        neck_z = lambda y: z + b.bz * 0.82 + 0.26 * y  # noqa: E731
+        shell(b, 1.03, Vector((0, 0, neck_z(0))), Vector((0, -0.26, 1)), "skin")
+        ring_around(b, neck_z, 0.062, "top85", 0.012)
+        torus((0, 0, hem_z), r(hem_z, "x") - 0.01, 0.06, "top85", scale=(1, b.by / b.bx, 1), lumps=0.6)
+        yoke = z + b.bz * 0.42
+        shell(b, 1.035, Vector((0, 0, yoke)), Vector((0, 0, 1)), "top85", clip=(Vector((0, 0, neck_z(0))), Vector((0, 0.26, -1))))
+        front_z = neck_z(-b.r(neck_z(-0.3), "y"))
+        zs = [front_z + (hem_z - front_z) * k / 6 for k in range(7)]
+        tube([b.front(0, q, 0.012) for q in zs], 0.034, "top85", sides=10)
+        tube([b.front(0, q, 0.040) for q in zs], 0.013, "zip", sides=8)
+        box(b.front(0, front_z - 0.06, 0.055), (0.03, 0.02, 0.07), "zip", bevel=0.009)
+        for s in (1, -1):
+            x = b.bx / 0.55
+            tube([b.front(0.21 * x * s, z - 0.02, 0.012), b.front(0.27 * x * s, z - b.bz * 0.36, 0.012)], 0.022, "top45", sides=8)
     else:  # tee: an open crew neck, a shirt that stops above the hips, trousers below
         neck_z = lambda y: z + b.bz * 0.80 + 0.30 * y  # noqa: E731  lower in front
         shell(b, 1.03, Vector((0, 0, neck_z(0))), Vector((0, -0.30, 1)), "skin")
@@ -349,6 +368,7 @@ def outfit(top, shape):
         ring_around(b, lambda y: waist - 0.02, 0.034, "top85", 0.03)
         chest_pocket(b)
 
+    sleeved = top != "tee"
     for s, S in SIDES:
         sh, a = b.shoulder[s], b.arm
         # Two rigid segments that meet inside one round elbow. Baked hanging straight down from their joint.
@@ -356,7 +376,7 @@ def outfit(top, shape):
         up_r, el_r, wr_r = 0.135 * a, 0.122 * a, 0.112 * a
         on(f"upperarm_{S}", sh)
         P.socket(f"upperarm_{S}", sh - b.pivot)
-        if top == "hoodie":
+        if sleeved:
             tube([sh, sh.lerp(el, 0.5), el], [up_r, up_r * 0.98, el_r], "top", lumps=0.5, sides=20, steps=6, keep=0.7)
         else:
             tube([sh, sh.lerp(el, 0.4), sh.lerp(el, 0.62)], [up_r, up_r * 1.0, up_r * 0.98], "top", lumps=0.5,
@@ -364,15 +384,15 @@ def outfit(top, shape):
             torus(sh.lerp(el, 0.80), up_r * 0.86, 0.034, "top85", lumps=0.3, seg=28)
             tube([sh.lerp(el, 0.5), el], [0.105 * a, 0.1 * a], "skin", lumps=0.4, sides=18, steps=6, keep=0.7)
         on(f"forearm_{S}", el)
-        if top == "hoodie":
+        if sleeved:
             tube([el, el.lerp(ha, 0.4), el.lerp(ha, 0.72)], [el_r, el_r * 0.97, wr_r], "top", lumps=0.5, sides=20,
                  steps=6, keep=0.7)
             torus(el.lerp(ha, 0.76), 0.098 * a, 0.04, "top85", lumps=0.3, seg=28)
         else:
             tube([el, el.lerp(ha, 0.5), el.lerp(ha, 0.9)], [0.1 * a, 0.097 * a, 0.088 * a], "skin", lumps=0.4, sides=18,
                  steps=6, keep=0.7)
-        wrist = 0.56 if top == "hoodie" else 0.62
-        P.anchor(f"forearm_{S}", f"wrist_{S}", el.lerp(ha, wrist), el, (wr_r if top == "hoodie" else 0.093 * a) * 1.02)
+        wrist = 0.56 if sleeved else 0.62
+        P.anchor(f"forearm_{S}", f"wrist_{S}", el.lerp(ha, wrist), el, (wr_r if sleeved else 0.093 * a) * 1.02)
         on(f"hand_{S}", ha)
         blob(ha, (0.12 * a, 0.12 * a, 0.11 * a), "skin")
 
@@ -383,7 +403,7 @@ def outfit(top, shape):
         on(f"foot_{S}", heel)
         P.socket(f"foot_{S}", heel - Vector((b.leg_x * s, 0, 0.32)))
         blob((b.leg_x * s, -0.07, 0.10), (0.17 * a, 0.25, 0.11), "secondary")
-        if top == "tee":  # trainers: a pale sole and toe cap
+        if top != "hoodie":  # trainers: a pale sole and toe cap
             blob((b.leg_x * s, -0.075, 0.045), (0.182 * a, 0.265, 0.05), "sole", lumps=0.3)
             tube([(b.leg_x * s + dx * a, y, zz) for dx, y, zz in ((-0.07, -0.13, 0.196), (0, -0.14, 0.212), (0.07, -0.13, 0.196))],
                  0.014, "sole", sides=8)
@@ -398,8 +418,15 @@ def outfit(top, shape):
         T("carry", (max(r(side_z, "x") + 0.16, sh.x * s + 0.12) * s, -0.24, max(sh.z - 0.42, 0.63)))
         T("view", b.front(0.24 * s, z + b.bz * 0.5, 0.27))  # hold up a wrist or a prop to look at it
         T("text", b.front(0.115 * s, z + b.bz * 0.16, 0.20))  # both hands round a phone
+        T("book", b.front(0.2 * s, z + b.bz * 0.10, 0.19))  # both edges of a notebook
+        T("board", b.front(0.31 * s, z - b.bz * 0.02, 0.25))  # both edges of a chart board
+        T("collar", b.front(0.1 * s, z + b.bz * 0.62, 0.13))
         T("chest", b.front(0.13 * s, z + b.bz * 0.33, 0.13))
         T("up", (sh.x + 0.34 * s, -0.16, sh.z + 0.42))
+    # A cane stands beside the left foot; its handle is where that hand rests.
+    cane = Vector((max(b.r(CANE, "x") + 0.17, b.shoulder[1].x + 0.13), -0.2, CANE))
+    P.anchor("torso", "cane_L", cane, b.pivot)
+    P.socket("cane", cane)
     P.socket("torso", b.pivot)
     P.socket("head", b.neck - b.pivot)
     lap_z = z - b.bz * 0.19
@@ -421,6 +448,9 @@ class Head:
     def normal(self, x, dz):
         q = max(0.0, 1 - (x / self.hx) ** 2 - (dz / self.hz) ** 2)
         return Vector((x / self.hx ** 2, -math.sqrt(q) / self.hy, dz / self.hz ** 2)).normalized()
+
+    def swing(self):  # where hanging hair pivots
+        return self.c + Vector((0, 0, 0.15))
 
     def drop(self, p, n, out):  # onto the real, lumpy surface, so nothing floats or sinks
         hit = self.tree.ray_cast(p + n * 0.4, -n)[0]
@@ -492,6 +522,7 @@ def head(_, shape):
         blob(p + Vector((0.034 * s, -0.052, 0.005)), (0.026, 0.038, 0.06), "ear_in", rot=(0, 0, math.radians(24 * s)), lumps=0, seg=16)
     for n in ("eyes", "brows"):
         P.socket(n, h.c - NECK)
+    P.socket("hair_dangle", h.swing() - NECK)
     A = lambda name, p: P.anchor("head", name, p, NECK)  # noqa: E731
     A("bridge_L", h.face(0.12, -0.13, 0.22))
     A("bridge_R", h.face(-0.12, -0.13, 0.22))
@@ -621,6 +652,17 @@ def hairline(h, cut_z, slope, count):
         yield i, math.degrees(a), dz
 
 
+def beside_ear(deg):
+    """Hair lies flatter beside the ears, so headphones sit over it."""
+    off = min(abs(deg - 90), abs(deg - 270))
+    return 0.25 + 0.75 * min(1.0, off / 30)
+
+
+def strands(P, h):  # a lock beside the face, for a hand to play with
+    for s, S in SIDES:
+        P.anchor("head", f"strand_{S}", h.around(72, s, -h.hz * 0.55, 0.20), NECK)
+
+
 # Pieces on `hair_top` are left out when headwear covers the crown.
 def hair(style, shape):
     h, P = get_head(shape), PART
@@ -690,6 +732,109 @@ def hair(style, shape):
             on("hair_top" if dz > CAP_LINE else "head", NECK)
             r = 0.082 + 0.014 * math.sin(i * 2.4)
             blob(h.around(a, 1, dz, 0.008) + Vector((0, 0, 0.02)), (r, r, r * 0.8), "hair", seg=16)
+    elif style == "long":
+        cap_mass(h, "hair_top", 1.09, 0.07, 0.66, lumps=0.7)
+        cap_mass(h, "head", 1.06, -0.22, 1.5, lumps=0.6)
+        on("hair_dangle", h.swing())
+        for i in range(19):
+            deg = 60 + 240 * i / 18
+            c = lambda dz, out: h.around(deg, 1, dz, out)  # noqa: E731
+            thin = beside_ear(deg)
+            mid = c(-0.04, 0.065 * thin)
+            flat = Vector((mid.x, mid.y, 0))
+            jaw = flat * 0.99 + Vector((0, 0, h.c.z - h.hz * 0.66))
+            end = flat * 0.90 + Vector((0, 0, h.c.z - h.hz * 0.62 - 0.30 - 0.03 * (i % 3)))
+            tube([c(h.hz * 0.62, 0.0), c(h.hz * 0.34, 0.045 * thin), mid, jaw, jaw.lerp(end, 0.55) + flat * 0.05, end],
+                 [0.05, 0.09 * thin, 0.105 * thin, 0.11, 0.10, 0.045], "hair", lumps=0.5, sides=12, steps=4, keep=0.55)
+        on("hair_top", NECK)
+        k = h.hz / 0.59
+        part = h.c + Vector((0, -h.hy * 0.60, h.hz * 0.92))
+        for s in (1, -1):  # curtains from a centre part
+            for x, dz, r in ((0.555, -0.02, 0.095), (0.50, 0.17, 0.12), (0.36, 0.31, 0.12), (0.19, 0.40, 0.10)):
+                end = h.face(x * s, dz * k, 0.045) if x < h.hx * 0.93 else h.around(76, s, dz * k, 0.05)
+                start = part + Vector((0.035 * s, 0, 0))
+                mid = start.lerp(end, 0.55)
+                mid = h.drop(mid, (mid - h.c).normalized(), 0.045)
+                tube([start, mid, end], [r * 0.7, r, r * 0.7], "hair", lumps=0.5, sides=14, steps=6, keep=0.6)
+        strands(P, h)
+    elif style == "locs":
+        cap_mass(h, "hair_top", 1.045, 0.07, 0.66, lumps=0.7)
+        cap_mass(h, "head", 1.045, -0.22, 1.5, lumps=0.6)
+        crown = h.c + Vector((0, 0.06, h.hz * 1.02))
+
+        def loc(points, r, steps=3):  # a rope, a little uneven like rolled clay
+            path = smooth_path(points, steps)
+            tube(path, [r * (0.90 if k % 2 else 1.10) for k in range(len(path) - 1)] + [r * 0.8], "hair", lumps=0.25, sides=8, steps=2)
+
+        for i in range(18):
+            deg = 64 + 232 * i / 17
+            c = lambda dz, out: h.around(deg, 1, dz, out)  # noqa: E731
+            thin = beside_ear(deg)
+            on("hair_top", NECK)
+            loc([crown.lerp(c(h.hz * 0.86, 0.02), 0.6), c(h.hz * 0.78, 0.035), c(h.hz * 0.52, 0.045), c(h.hz * 0.26, 0.045 * thin)], 0.066)
+            on("hair_dangle", h.swing())
+            mid = c(-0.06, 0.05 * thin)
+            flat = Vector((mid.x, mid.y, 0))
+            low = h.hz * 0.62 + 0.13 + 0.05 * math.sin(i * 2.1)
+            loc([c(h.hz * 0.42, 0.01), c(h.hz * 0.18, 0.045 * thin), mid, flat * 1.02 + Vector((0, 0, h.c.z - h.hz * 0.6)),
+                 flat * 0.99 + Vector((0, 0, h.c.z - low))], 0.068)
+        on("hair_top", NECK)
+        k = h.hz / 0.59
+        for s in (1, -1):  # swept to the temples, off the face
+            for x, dz, up in ((0.52, 0.10, 0.42), (0.46, 0.22, 0.30), (0.36, 0.31, 0.18), (0.20, 0.39, 0.06)):
+                end = h.face(x * s, dz * k, 0.035)
+                start = crown + Vector((up * 0.5 * s, -0.10, -0.02))
+                a, d = start.lerp(end, 0.38), start.lerp(end, 0.72)
+                a, d = (h.drop(q, (q - h.c).normalized(), 0.035) for q in (a, d))
+                loc([start, a, d, end], 0.068)
+        strands(P, h)
+    elif style == "cornrows":
+        cap_mass(h, "head", 1.012, 0.04, 0.72, color="hair_fade", lumps=0.4)
+        for j in range(9):
+            u = math.sin(math.radians(-74 + 148 * j / 8))
+            w = math.sqrt(1 - u * u)
+            pts = []
+            for i in range(80):
+                e = math.radians(20 + 190 * i / 79)
+                n = Vector((u, -w * math.cos(e), w * math.sin(e)))
+                dz, y = n.z * h.hz, n.y * h.hy
+                if dz > 0.06 - 0.72 * y:
+                    pts.append(h.drop(h.c + Vector((n.x * h.hx, y, dz)), Vector((n.x / h.hx, n.y / h.hy, n.z / h.hz)).normalized(), 0.018))
+            for node, keep in (("hair_top", lambda q: q.z - h.c.z > CAP_LINE), ("head", lambda q: q.z - h.c.z <= CAP_LINE + 0.05)):
+                row = [q for q in pts if keep(q)]
+                if len(row) < 6:
+                    continue
+                on(node, NECK)
+                row = row[::max(1, len(row) // 22)]  # beads of a braid, thick then thin
+                tube(row, [0.050 if k % 2 else 0.034 for k in range(len(row))], "hair", lumps=0, sides=8, steps=2)
+            if pts and abs(u) < 0.95:  # the free ends at the nape
+                on("head", NECK)
+                q = pts[-1]
+                tube([q, q + Vector((0, 0.03, -0.07)), q + Vector((0, 0.02, -0.13))], [0.045, 0.045, 0.028], "hair", sides=8, steps=3)
+    elif style == "high-top-fade":
+        cap_mass(h, "head", 1.02, 0.06, 0.66, color="hair_fade", lumps=0.4)
+        on("hair_top", NECK)
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=28, radius=1, location=h.c + Vector((0, 0.02, h.hz * 0.86)))
+        o = bpy.context.object
+        for v in o.data.vertices:  # a soft, flat-topped block, a little wider at the top
+            p = v.co
+            f = (abs(p.x) ** 4 + abs(p.y) ** 4 + abs(p.z) ** 5) ** 0.22
+            q = p / max(f, 1e-6)
+            wide = 1 + 0.06 * q.z
+            v.co = Vector((q.x * h.hx * 0.80 * wide, q.y * h.hy * 0.80 * wide, q.z * 0.34))
+        finish(o, "hair", 1.0, 0.5)
+        for i in range(46):  # tight curls over the top and round its edge
+            t = (i + 0.5) / 46
+            a, rr = i * 2.39996, math.sqrt(t)
+            sq = (abs(math.cos(a)) ** 4 + abs(math.sin(a)) ** 4) ** -0.25
+            c = h.c + Vector((math.cos(a) * rr * sq * h.hx * 0.80, 0.02 + math.sin(a) * rr * sq * h.hy * 0.80, h.hz * 0.86 + 0.32 - 0.05 * t ** 4))
+            blob(c, (0.085, 0.085, 0.07), "hair", seg=12)
+        for i in range(66):  # and down its sides
+            row, a = i % 3, i * math.pi / 33
+            sq = (abs(math.cos(a)) ** 4 + abs(math.sin(a)) ** 4) ** -0.25
+            wide = 0.80 * (1 + 0.02 * (2 - row)) * sq
+            c = h.c + Vector((math.cos(a) * wide * h.hx, 0.02 + math.sin(a) * wide * h.hy, h.hz * 0.86 + 0.20 - 0.13 * row))
+            blob(c, (0.075, 0.075, 0.075), "hair", seg=10)
     # bald: an empty part, so "bald" is a built option and not a missing one
 
 
@@ -762,8 +907,183 @@ def cap(_, shape):
     e = math.radians(43)
     n = Vector((0, -math.cos(e), math.sin(e)))
     blob(top + Vector((0, n.y * size.y, n.z * size.z)) + n * 0.028, (0.125, 0.125, 0.03), "white", lumps=0.2, normal=n, seg=24)
-    P.anchor("head", "brim_R", Vector((-0.47, front - 0.06, zb - 0.07)), NECK)
-    P.anchor("head", "brim_L", Vector((0.47, front - 0.06, zb - 0.07)), NECK)
+    P.anchor("head", "brim_R", Vector((-0.42, front, zb - 0.10)), NECK)
+    P.anchor("head", "brim_L", Vector((0.42, front, zb - 0.10)), NECK)
+
+
+def headwrap(_, shape):
+    h, P = get_head(shape), PART
+    cap_mass(h, "head", 1.065, 0.08, 0.68, color="covering", lumps=0.8)
+    on("head", NECK)
+    for lift, r, tilt, color in ((0.0, 0.082, 0.0, "covering"), (0.13, 0.085, 0.10, "covering85"), (0.25, 0.08, -0.08, "covering")):
+        pts = [h.around(a, 1, dz + tilt * math.sin(math.radians(a)), 0.012) for _, a, dz in hairline(h, 0.08 + lift, 0.68, 26)]
+        tube(pts + pts[:1], r, color, lumps=0.7, sides=12, steps=2, keep=0.8)  # folds of cloth
+    # tied above the forehead
+    k = h.c + Vector((0, -h.hy * 0.60, h.hz * 1.02))
+    for s in (1, -1):
+        tube([k, k + Vector((0.11 * s, -0.02, 0.10)), k + Vector((0.23 * s, 0.0, 0.10)), k + Vector((0.22 * s, 0.02, 0.0)), k],
+             [0.05, 0.085, 0.09, 0.08, 0.05], "covering" if s > 0 else "covering85", lumps=0.6, sides=12, steps=5, keep=0.8)
+    blob(k + Vector((0, -0.05, 0.02)), (0.088, 0.075, 0.085), "covering", seg=20)
+    for s, S in SIDES:
+        P.anchor("head", f"covering_edge_{S}", h.around(62, s, h.hz * 0.36, 0.17), NECK)
+
+
+def beard(_, shape):
+    h = get_head(shape)
+    on("head", NECK)
+    # a solid under the jaw, open around the mouth, then rolled clumps along its edge
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1, location=h.c)
+    o = bpy.context.object
+    o.data.transform(Matrix.Diagonal((h.hx * 1.05, h.hy * 1.07, h.hz * 1.05, 1)))
+    square_off(o, h)
+    egg(o, h)
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    edge = lambda y: -0.10 + 0.44 * y  # noqa: E731  high at the ears, below the mouth in front
+    for co, no in ((Vector((0, 0, edge(0))), Vector((0, 0.44, -1))), (Vector((0, 0.05, 0)), Vector((0, -1, 0.5)))):
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=no.normalized(), clear_inner=True)
+        bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+    bm.to_mesh(o.data)
+    bm.free()
+    finish(o, "beard", 1.0, 0.6)
+    for s in (1, -1):
+        for i in range(9):
+            a = 84 * i / 8
+            dz = 0.0
+            for _i in range(30):
+                c = math.sqrt(max(0.0, 1 - (dz / h.hz) ** 2))
+                dz = edge(-h.hy * c * math.cos(math.radians(a)))
+            r = 0.068 + 0.012 * math.sin(i * 2.4)
+            if i or s > 0:
+                blob(h.around(a, s, dz - 0.02, 0.012), (r, r * 0.8, r), "beard", seg=16)
+        tube([h.face(0.012 * s, -0.178, 0.022), h.face(0.085 * s, -0.190, 0.024), h.face(0.165 * s, -0.232, 0.014)],
+             [0.034, 0.036, 0.018], "beard", lumps=0.3, sides=10)  # moustache
+
+
+def hearing_aids(_, shape):
+    h = get_head(shape)
+    on("head", NECK)
+    for s, _S in SIDES:
+        ear = h.around(88, s, -0.05, -0.005)
+        # the body sits behind and over the ear; a clear tube runs to a mould in the canal
+        tube([ear + Vector((0.045 * s, 0.075, -0.055)), ear + Vector((0.052 * s, 0.085, 0.03)), ear + Vector((0.050 * s, 0.045, 0.110))],
+             [0.030, 0.034, 0.025], "aid", sides=12)
+        tube([ear + Vector((0.050 * s, 0.045, 0.112)), ear + Vector((0.055 * s, -0.02, 0.125)), ear + Vector((0.062 * s, -0.075, 0.06)),
+              ear + Vector((0.052 * s, -0.068, 0.0))], 0.011, "white", sides=8)
+        blob(ear + Vector((0.046 * s, -0.066, -0.005)), (0.024, 0.024, 0.028), "aid", lumps=0, seg=14)
+
+
+# ---------------------------------------------------------------- body-worn and mobility
+def prosthetic_arm(_, shape):
+    """Replaces the right forearm and hand: a socket at the elbow, a slim shaft, a wrist joint and a moulded hand."""
+    b = Body(shape)
+    a, sh = b.arm, b.shoulder[-1]
+    el, ha = sh - Vector((0, 0, UPPER)), sh - Vector((0, 0, UPPER + FORE))
+    on("forearm_R", el)
+    tube([el + Vector((0, 0, 0.05)), el - Vector((0, 0, 0.07)), el.lerp(ha, 0.40)], [0.118 * a, 0.122 * a, 0.096 * a], "accent", lumps=0.3, sides=18, steps=5)
+    torus(el.lerp(ha, 0.40), 0.088 * a, 0.02, "limb_dark", seg=24)
+    tube([el.lerp(ha, 0.36), el.lerp(ha, 0.6), el.lerp(ha, 0.78)], [0.074 * a, 0.066 * a, 0.066 * a], "limb", sides=16, steps=5)
+    torus(el.lerp(ha, 0.74), 0.066 * a, 0.026, "limb_dark", seg=24)
+    on("hand_R", ha)
+    blob(ha, (0.115 * a, 0.115 * a, 0.108 * a), "limb", lumps=0.2)
+    torus(ha + Vector((0, 0, 0.075)), 0.07 * a, 0.022, "limb_dark", seg=20)
+
+
+def backpack(_, shape):
+    b, P = Body(shape), PART
+    on("torso", b.pivot)
+    back = b.by * (0.94 + 0.06 * b.taper) + 0.13
+    c = Vector((0, back, b.z + b.bz * 0.12))
+    w = min(0.36, b.bx * 0.62)
+    f = b.bz / 0.62
+    o = blob(c, (w, 0.24, 0.43 * f), "secondary", seg=56, lumps=0.6, keep=0.6)
+    for v in o.data.vertices:  # boxier than a ball
+        n = Vector((v.co.x / w, v.co.y / 0.24, v.co.z / (0.43 * f)))
+        v.co *= (abs(n.x) ** 3.2 + abs(n.y) ** 3.2 + abs(n.z) ** 3.2) ** (-1 / 3.2)
+    blob(c + Vector((0, 0.20, -0.14 * f)), (w * 0.74, 0.12, 0.19 * f), "secondary85", seg=28)
+    tube([c + Vector((x * w, 0.246 - 0.05 * abs(x) ** 2, 0.075 * f)) for x in (-0.62, -0.3, 0, 0.3, 0.62)], 0.014, "zip", sides=8)
+    tube([c + Vector((x, y, 0.40 * f + q)) for x, y, q in ((-0.08, -0.02, 0), (-0.05, -0.02, 0.09), (0.05, -0.02, 0.09), (0.08, -0.02, 0))], 0.022, "secondary85")
+    for s, S in SIDES:
+        x = b.shoulder[1].x * 0.60
+        over = Vector((x * s, 0.02, b.z + b.bz * 0.86 * (1 - 0.12 * (b.bx > 0.7))))
+        pts = [Vector((x * s, b.by * 0.72, b.z + b.bz * 0.62)), over, b.front(x * 1.0 * s, b.z + b.bz * 0.52, 0.035),
+               b.front(x * 1.06 * s, b.z + b.bz * 0.16, 0.035), b.front(x * 1.28 * s, b.z - b.bz * 0.18, 0.03),
+               Vector((b.r(b.z - b.bz * 0.3, "x") * 0.98 * s, 0.06, b.z - b.bz * 0.3)), Vector((w * 0.9 * s, back - 0.05, b.z - b.bz * 0.34))]
+        for k in (-0.024, 0.024):  # two rolls side by side read as one flat strap
+            tube([q + Vector((k * s, 0, 0)) for q in pts], 0.036, "secondary85", lumps=0.2, sides=10, steps=6)
+        box(b.front(x * 1.06 * s, b.z + b.bz * 0.2, 0.078), (0.10, 0.025, 0.045), "dark", bevel=0.01)
+        P.anchor("torso", f"strap_{S}", b.front(x * s, b.z + b.bz * 0.3, 0.14), b.pivot)
+
+
+LIFT, WHEEL = 0.27, 0.42  # how much higher a seated body sits; radius of the big wheels
+
+
+def wheelchair(_, shape):
+    """An everyday active chair fitted to the body, with the legs seated in it. Replaces the standing legs."""
+    b, P = Body(shape), PART
+    pivot = b.pivot + Vector((0, 0, LIFT))
+    wx = max(b.r(q / 20 - LIFT, "x") for q in range(2, 20)) + 0.10
+    seat = 0.40
+    on("root", (0, 0, 0))
+    box((0, 0.0, seat - 0.05), (b.bx * 1.55, b.by * 1.7, 0.09), "dark", bevel=0.04, lumps=0.3)
+    by = b.by * 0.98
+    box((0, by + 0.05, seat + 0.36), (b.bx * 1.45, 0.08, 0.62), "chair", bevel=0.04, lumps=0.3)
+    P.socket("torso", pivot)
+    tube([(-wx, 0.08, WHEEL), (0, 0.08, WHEEL - 0.12), (wx, 0.08, WHEEL)], 0.03, "limb_dark")
+    for s, S in SIDES:
+        x = b.bx * 0.70 * s
+        tube([(x, by + 0.05, seat + 0.1), (x, by + 0.07, seat + 0.62), (x, by + 0.12, seat + 0.74), (x, by + 0.30, seat + 0.75)], 0.03, "chair", sides=10)
+        tube([(x, by + 0.17, seat + 0.75), (x, by + 0.31, seat + 0.75)], 0.045, "dark", sides=12)
+        fx = b.leg_x * s
+        tube([(x, by + 0.02, seat - 0.05), (x, -b.by * 0.7, seat - 0.05), (x * 0.92, -b.by - 0.06, seat - 0.12), (fx * 1.35, -b.by - 0.16, 0.10)],
+             0.032, "chair", sides=10)
+        box((fx, -b.by - 0.24, 0.085), (0.30, 0.42, 0.035), "limb_dark", bevel=0.015)
+        cy = -b.by * 0.62
+        torus((x * 1.08, cy, 0.10), 0.07, 0.032, "tire", rot=(0, math.radians(90), 0), seg=24)
+        blob((x * 1.08, cy, 0.10), (0.03, 0.05, 0.05), "metal", lumps=0, seg=14)
+        tube([(x * 1.08, cy, 0.18), (x * 1.0, cy, seat - 0.06)], 0.026, "chair", sides=8)
+        # skirt guard between clothes and wheel
+        box(((wx - 0.065) * s, 0.10, seat + 0.13), (0.025, 0.46, 0.28), "chair", bevel=0.012)
+
+        hub = Vector((wx * s, 0.08, WHEEL))
+        on(f"wheel_{S}", hub)
+        P.socket(f"wheel_{S}", hub)
+        side = (0, math.radians(90), 0)
+        torus(hub, WHEEL - 0.038, 0.038, "tire", rot=side, seg=56)
+        torus(hub, WHEEL - 0.085, 0.016, "metal", rot=side, seg=48)
+        torus(hub + Vector((0.055 * s, 0, 0)), WHEEL - 0.075, 0.015, "metal", rot=side, seg=48)  # the rim hands push
+        for k in range(7):
+            q = 2 * math.pi * k / 7
+            d = Vector((0, math.cos(q), math.sin(q)))
+            tube([hub, hub + d * (WHEEL - 0.085)], 0.013, "metal", sides=6, steps=2)
+        blob(hub, (0.055, 0.065, 0.065), "chair", lumps=0, seg=18)
+
+        a = b.arm
+        hip = Vector((fx, -b.by * 0.45, seat + 0.09))
+        on(f"leg_{S}", hip)
+        P.socket(f"leg_{S}", hip)
+        tube([hip, (fx, -b.by - 0.04, seat + 0.09), (fx, -b.by - 0.12, seat - 0.02), (fx, -b.by - 0.13, 0.24)],
+             [0.15 * a, 0.15 * a, 0.142 * a, 0.12 * a], "legwear", lumps=0.6, sides=18, steps=6, keep=0.7)
+        heel = Vector((fx, -b.by - 0.03, 0.135))
+        on(f"foot_{S}", heel)
+        P.socket(f"foot_{S}", heel - hip)
+        blob(heel + Vector((0, -0.19, 0.07)), (0.17 * a, 0.25, 0.11), "secondary")
+        blob(heel + Vector((0, -0.195, 0.015)), (0.182 * a, 0.265, 0.05), "sole", lumps=0.3)
+
+        top = Vector(((wx + 0.02) * s, -0.24, 0.80))
+        for name in ("hang", "hips", "rim"):  # idle hands rest on the front of the wheels
+            P.anchor("torso", f"{name}_{S}", top, pivot)
+        P.anchor("torso", f"carry_{S}", Vector(((wx + 0.27) * s, -0.12, 0.78)), pivot)
+    # A cane rides in a clip behind the backrest.
+    P.socket("cane", (b.bx * 0.52, by + 0.17, seat + 0.62))
+
+
+def cane(_, __):
+    on("cane", (0, 0, 0))
+    tube([(0, 0.13, -0.005), (0, 0.02, 0.012), (0, -0.10, 0.012), (0, -0.17, -0.02)], [0.036, 0.034, 0.036, 0.04], "accent", lumps=0.2, sides=12)
+    tube([(0, 0.0, 0.0), (0, 0.0, -0.3), (0, 0, 0.055 - CANE)], [0.030, 0.027, 0.024], "wood", lumps=0.2, sides=12)
+    torus((0, 0, -0.05), 0.028, 0.012, "metal", seg=20)
+    tube([(0, 0, 0.075 - CANE), (0, 0, 0.025 - CANE)], [0.034, 0.040], "tire", sides=12)
 
 
 def lanyard(_, shape):
@@ -821,7 +1141,7 @@ def phone(_, __):
     # a thumb over the edge, so the phone is held and not stuck on
     for dz in (-0.10, -0.035):
         tube([c + M @ Vector((-0.12, 0.0, dz)), c + M @ Vector((-0.11, -0.035, dz + 0.01)), c + M @ Vector((-0.055, -0.043, dz + 0.02))],
-             0.032, "skin", sides=10)
+             0.032, "grip", sides=10)
 
 
 def shopping_bag(_, __):
@@ -847,25 +1167,74 @@ def shopping_bag(_, __):
     blob((0, -d / 2 - 0.012, top - 0.21), (0.036, 0.012, 0.036), "primary", lumps=0, seg=16)
 
 
+def notebook(_, __):
+    """Open in both hands with the cover to the viewer; the right hand holds its edge."""
+    on("hand_R", (0, 0, 0))
+    lean = math.radians(-22)
+    spine = Vector((0.2, -0.12, 0.10))
+    for s in (1, -1):
+        rot = (lean, 0, math.radians(13 * s))
+        M = Matrix.Rotation(rot[2], 3, "Z") @ Matrix.Rotation(rot[0], 3, "X")
+        at = lambda x, y, zz: spine + M @ Vector((x * s, y, zz))  # noqa: E731,B023
+        box(at(0.115, 0, 0), (0.235, 0.026, 0.36), "prop", rot=rot, bevel=0.012)
+        box(at(0.110, 0.030, 0), (0.205, 0.040, 0.325), "white", rot=rot, bevel=0.012)
+        if s < 0:
+            box(at(0.105, -0.016, 0.05), (0.13, 0.008, 0.085), "white", rot=rot, bevel=0.003)
+            for k in (0.07, 0.045):
+                box(at(0.105, -0.021, k), (0.085, 0.005, 0.011), "prop85", rot=rot, bevel=0.002)
+        else:
+            box(at(0.19, 0, 0), (0.022, 0.036, 0.368), "accent", rot=rot, bevel=0.008)  # elastic
+    up = Matrix.Rotation(lean, 3, "X") @ Vector((0, 0, 1))
+    tube([spine + up * -0.17, spine + up * 0.17], 0.026, "prop85", sides=10)
+    tube([spine + up * 0.10 + Vector((0, -0.035, 0)), spine + up * 0.24 + Vector((0, -0.03, 0))], [0.017, 0.017], "pencil", sides=8)
+    for q in (-0.035, 0.03):
+        tube([(-0.05, -0.05, q), (-0.045, -0.12, q + 0.01), (0.03, -0.145, q + 0.02)], 0.034, "grip", sides=10)
+
+
+def chart_board(_, __):
+    """A board with a rising chart, held by both edges."""
+    on("hand_R", (0, 0, 0))
+    lean = math.radians(-9)
+    M = Matrix.Rotation(lean, 3, "X")
+    c = Vector((0.31, -0.06, 0.05))
+    at = lambda x, y, zz: c + M @ Vector((x, y, zz))  # noqa: E731
+    rot = (lean, 0, 0)
+    box(c, (0.64, 0.045, 0.48), "prop", rot=rot, bevel=0.022)
+    box(at(0, -0.017, 0), (0.56, 0.02, 0.40), "white", rot=rot, bevel=0.012)
+    for i, (tall, color) in enumerate(((0.09, "primary"), (0.14, "primary"), (0.12, "primary"), (0.21, "secondary"))):
+        box(at(-0.18 + 0.12 * i, -0.034, -0.15 + tall / 2), (0.075, 0.022, tall), color, rot=rot, bevel=0.009)
+    pts = [at(x, -0.040, zz) for x, zz in ((-0.20, -0.01), (-0.07, 0.045), (0.05, 0.035), (0.17, 0.13))]
+    for p, q in zip(pts, pts[1:]):
+        tube([p, q], 0.010, "dark", sides=8, steps=2)
+    for p in pts:
+        blob(p, (0.021, 0.014, 0.021), "dark", lumps=0, seg=12)
+    for q in (-0.055, 0.0, 0.055):
+        tube([(-0.06, -0.02, q), (-0.045, -0.10, q + 0.005), (0.035, -0.115, q + 0.01)], 0.031, "grip", sides=10)
+
+
 def thumb(_, __):
     on("hand_R", (0, 0, 0))
     # Short, wide and off to the side, over curled fingers: it must never read as another gesture.
-    tube([(0.075, 0.0, 0.05), (0.085, 0.005, 0.1), (0.1, 0.01, 0.145)], [0.07, 0.066, 0.062], "skin", lumps=0.3, sides=16)
+    tube([(0.075, 0.0, 0.05), (0.085, 0.005, 0.1), (0.1, 0.01, 0.145)], [0.07, 0.066, 0.062], "grip", lumps=0.3, sides=16)
     for z in (0.045, -0.005, -0.055):
-        tube([(-0.075, -0.085, z), (0.0, -0.115, z), (0.075, -0.09, z)], 0.032, "skin", lumps=0.2, sides=10)
+        tube([(-0.075, -0.085, z), (0.0, -0.115, z), (0.075, -0.09, z)], 0.032, "grip", lumps=0.2, sides=10)
 
 
 # ---------------------------------------------------------------- what to bake
 HEADS, BODIES, ANY = tuple(HEAD), tuple(BODY), ("any",)
 JOBS = (
-    [("outfit", t, outfit, BODIES) for t in ("hoodie", "tee")]
+    [("outfit", t, outfit, BODIES) for t in ("hoodie", "tee", "jacket")]
     + [("head", "base", head, HEADS)]
-    + [("hair", s, hair, HEADS) for s in ("bald", "short", "mohawk", "bob", "puffs")]
+    + [("hair", s, hair, HEADS) for s in ("bald", "short", "mohawk", "bob", "puffs", "long", "locs", "cornrows", "high-top-fade")]
+    + [("covering", "headwrap", headwrap, HEADS), ("facial-hair", "beard", beard, HEADS)]
     + [("eyes", s, eyes, HEADS) for s in ("dots", "round", "glasses")]
     + [("expression", e, expression, HEADS) for e in EXPRESSIONS]
     + [("accessory", "headphones", headphones, HEADS), ("accessory", "cap", cap, HEADS),
-       ("accessory", "lanyard", lanyard, BODIES), ("accessory", "watch", watch, ANY)]
-    + [("prop", "laptop", laptop, ANY), ("prop", "phone", phone, ANY), ("prop", "shopping-bag", shopping_bag, ANY)]
+       ("accessory", "lanyard", lanyard, BODIES), ("accessory", "watch", watch, ANY), ("accessory", "backpack", backpack, BODIES)]
+    + [("assistive", "cane", cane, ANY), ("assistive", "hearing-aids", hearing_aids, HEADS),
+       ("assistive", "prosthetic-arm", prosthetic_arm, BODIES), ("mobility", "wheelchair", wheelchair, BODIES)]
+    + [("prop", "laptop", laptop, ANY), ("prop", "phone", phone, ANY), ("prop", "shopping-bag", shopping_bag, ANY),
+       ("prop", "notebook", notebook, ANY), ("prop", "chart-board", chart_board, ANY)]
     + [("pose", "thumbs-up", thumb, ANY)]
 )
 

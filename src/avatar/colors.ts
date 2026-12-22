@@ -71,6 +71,7 @@ export function faceColors(skin: string, hair: string, palette: { secondary: str
   };
 }
 
+const LIMB = "#dfe2e8";
 const NAVY = "#39415c";
 const KHAKI = "#b59e7d";
 
@@ -89,6 +90,13 @@ export function slotColors(spec: AvatarSpec): Record<string, string | null> {
   const wears = (a: AvatarSpec["accessories"][number]) => spec.accessories.includes(a);
   return {
     ...faceColors(skin, isDyed(spec.hair.color) ? shade(spec.hair.color, 0.35) : spec.hair.color, spec.palette),
+    grip: spec.assistive.includes("prosthetic-arm") ? LIMB : skin,
+    limb: LIMB,
+    limb_dark: "#3b404d",
+    aid: [spec.palette.accent, spec.palette.secondary, "#f3efe8", "#2d2d3a"].find((c) => contrast(c, skin) >= 1.8)!,
+    beard: isDyed(spec.hair.color) ? shade(spec.hair.color, 0.35) : spec.hair.color,
+    covering: spec.palette.secondary,
+    covering85: shade(spec.palette.secondary, 0.85),
     ear: wears("headphones") ? null : skin,
     ear_in: wears("headphones") ? null : mix(skin, luminance(skin) < 0.18 ? "#c9523f" : "#c8604f", 0.22),
     skin: spec.skinTone,
@@ -97,6 +105,7 @@ export function slotColors(spec: AvatarSpec): Record<string, string | null> {
     // Drawstrings would tangle with a lanyard.
     cord: wears("lanyard") ? null : "#f3efe8",
     pants: contrast(top, NAVY) < 1.6 ? KHAKI : NAVY,
+    legwear: spec.outfit.top === "hoodie" ? shade(top, 0.45) : contrast(top, NAVY) < 1.6 ? KHAKI : NAVY,
     sole: "#f3efe8",
     top,
     top85: shade(top, 0.85),
@@ -110,12 +119,18 @@ export function slotColors(spec: AvatarSpec): Record<string, string | null> {
     dark: "#2d2d3a",
     white: "#ffffff",
     screen: "#dfe9f5",
+    zip: "#e6e3dc",
+    pencil: "#f2b632",
+    wood: "#8a5a36",
+    metal: "#c3c9d2",
+    tire: "#2b2d36",
+    chair: spec.palette.secondary,
   };
 }
 
 const FINISH: Record<AvatarSpec["material"], number> = { clay: 0.88, plasticine: 0.7, "soft-vinyl": 0.45 };
 /** Slots that are glossier than the clay whatever the finish. */
-const GLOSSY: Record<string, number> = { eye: 0.35, glint: 0.3, glasses: 0.4, mouth: 0.5, prop: 0.55, screen: 0.4 };
+const GLOSSY: Record<string, number> = { eye: 0.35, glint: 0.3, glasses: 0.4, mouth: 0.5, prop: 0.55, screen: 0.4, limb: 0.5, limb_dark: 0.5, metal: 0.4, chair: 0.55, aid: 0.45, wood: 0.6, zip: 0.5 };
 
 export function roughness(slot: string, material: AvatarSpec["material"]): number {
   return Math.min(FINISH[material], GLOSSY[slot] ?? 1);
@@ -125,7 +140,7 @@ export function roughness(slot: string, material: AvatarSpec["material"]): numbe
  * Under one key light, deep skin renders far darker than its swatch and loses its shape.
  * Light a little of its own colour back, more the deeper it is; none from mid tones up.
  */
-export function skinGlow(slot: string, color: string): number {
-  if (slot !== "skin" && slot !== "ear") return 0;
+export function skinGlow(slot: string, color: string, skin = color): number {
+  if (!["skin", "ear", "grip"].includes(slot) || color !== skin) return 0;
   return 0.6 * Math.max(0, Math.min(1, (0.12 - luminance(color)) / 0.09));
 }
