@@ -164,7 +164,7 @@ src/
   extract/     html.ts (page signals), text.ts (heuristics), facts.ts (merge → ProductFacts)
   preflight/   requirements.ts (rules), index.ts (scoring, report, factsHash), format.ts
   llm/         opencode.ts (OpenAI-compatible client + GuardedLlm)
-  persona/     schema.ts (persona, segmentation, avatar spec), prompt.ts, generate.ts (generate/revise), set.ts (contrasting sets), identity.ts (seeded look + name), personality.ts (16-type codes and names), validate.ts (content checks), store.ts (versions on disk), format.ts
+  persona/     schema.ts (persona, segmentation, avatar spec), prompt.ts, generate.ts (generate/revise), set.ts (contrasting sets), identity.ts (seeded look + name), validate.ts (content checks), store.ts (versions on disk), format.ts
   pipeline.ts  prepareRun(): intake → facts → preflight
   cli.ts
 test/          vitest suites + fixtures (fake site, metadata, md, pdf, a real persona)
