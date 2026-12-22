@@ -34,5 +34,6 @@ export const axisWord = (axis: PersonalityAxis, letter: string): string =>
 /** The model's axis letters as a stored type: code, name and the fixed "hypothesis" label. */
 export function assignPersonality(reading: PersonalityReading): Personality {
   const type = AXIS_NAMES.map((a) => reading[a].letter).join("") as PersonalityType;
-  return { type, name: PERSONALITY_TYPES[type], provenance: "hypothesis", ...reading };
+  // Derived fields last: a stored personality passed back in must not keep its old type.
+  return { ...reading, type, name: PERSONALITY_TYPES[type], provenance: "hypothesis" };
 }

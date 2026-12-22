@@ -330,6 +330,9 @@ describe("personality type", () => {
     expect(new Set(got.map((p) => p.type))).toEqual(new Set(Object.keys(PERSONALITY_TYPES)));
     expect(got.every((p) => p.name === PERSONALITY_TYPES[p.type])).toBe(true);
     expect(new Set(got.map((p) => p.name)).size).toBe(16);
+    // A stored personality with an edited letter gets the matching type, not its old one.
+    const stored = assignPersonality(r);
+    expect(assignPersonality({ ...stored, mind: { ...stored.mind, letter: "E" } })).toMatchObject({ type: "ESTP", name: "Entrepreneur" });
   });
 
   it("is asked for after the behavioural fields, and is required", () => {
