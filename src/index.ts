@@ -6,6 +6,7 @@ export * from "./preflight/index.js";
 export { formatReport } from "./preflight/format.js";
 export * from "./llm/opencode.js";
 export * from "./persona/schema.js";
+export * from "./persona/personality.js";
 export * from "./persona/generate.js";
 export * from "./persona/store.js";
 export * from "./persona/set.js";

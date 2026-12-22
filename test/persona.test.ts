@@ -13,6 +13,7 @@ import { checkFrame, checkPersona } from "../src/persona/validate.js";
 import { PersonaSetError, contrastCells, generatePersonaSet } from "../src/persona/set.js";
 import { loadVersion, newPersonaId, saveVersion } from "../src/persona/store.js";
 import { formatPersona } from "../src/persona/format.js";
+import { PERSONALITY_TYPES, assignPersonality } from "../src/persona/personality.js";
 import { fixture } from "./helpers.js";
 
 /** A persona saved before schema 2 (DeepSeek's answer for the Tracewell fixtures): no segmentation or provenance. */
@@ -71,7 +72,7 @@ describe("persona generation", () => {
     const run = await ready();
     const client = fakeChat(JSON.stringify(PERSONA));
     const v = await generatePersona(client.llm, run, { request: "skew senior", identitySeed: 7 });
-    expect(v).toMatchObject({ schemaVersion: 2, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
+    expect(v).toMatchObject({ schemaVersion: 3, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
     expect(v.generation).toMatchObject({ promptVersion: PROMPT_VERSION, identitySeed: 7 });
     // Identity comes from the seeded draw, styling from the model.
     const draw = drawIdentity(7);
@@ -142,7 +143,7 @@ describe("persona generation", () => {
     expect(user).not.toContain(previous.persona.avatar.skinTone);
   });
 
-  it("revises a schema-1 persona into schema 2, keeping its name and look", async () => {
+  it("revises a schema-1 persona into the current schema, keeping its name and look", async () => {
     const run = await ready();
     const legacy = PersonaVersionSchema.parse({
       personaId: "tracewell-priya", version: 1, parentVersion: null, createdAt: "2026-12-18T00:00:00.000Z", kind: "generate",
@@ -152,7 +153,8 @@ describe("persona generation", () => {
     expect(legacy.schemaVersion).toBe(1);
     const client = fakeChat(JSON.stringify({ ...PERSONA, changeNote: "Added segmentation." }));
     const v = await revisePersona(client.llm, run, legacy);
-    expect(v.schemaVersion).toBe(2);
+    expect(v.schemaVersion).toBe(3);
+    expect(v.persona.personality?.type).toBe("ISTP");
     expect(v.persona.name).toBe("Priya Raman");
     expect(v.persona.avatar.headCovering).toBe("hijab");
     expect(v.generation?.identitySeed).toBeNull();
@@ -308,6 +310,58 @@ describe("persona content checks", () => {
   });
 });
 
+describe("personality type", () => {
+  it("derives the type and name in code and always labels it a hypothesis", async () => {
+    // A type, name or label the model adds is ignored, without paying for a repair.
+    const reply = { ...PERSONA, personality: { ...PERSONA.personality, type: "ENFJ", name: "Guru", provenance: "stated" } };
+    const v = await generatePersona(fakeChat(JSON.stringify(reply)).llm, await ready(), { identitySeed: 1 });
+    expect(v.usage.calls).toBe(1);
+    expect(v.persona.personality).toEqual({ ...PERSONA.personality, type: "ISTP", name: "Virtuoso", provenance: "hypothesis" });
+    const text = formatPersona({ personaId: "x", ...v });
+    expect(text).toContain("PERSONALITY TYPE [HYPOTHESIS]: ISTP (Virtuoso)");
+    expect(text).toContain("I introverted, slight lean: ");
+  });
+
+  it("maps every combination of letters to one of 16 distinct types", () => {
+    const r = PERSONA.personality;
+    const got = (["I", "E"] as const).flatMap((mind) => (["N", "S"] as const).flatMap((energy) => (["T", "F"] as const).flatMap((nature) => (["J", "P"] as const).map((tactics) =>
+      assignPersonality({ ...r, mind: { ...r.mind, letter: mind }, energy: { ...r.energy, letter: energy }, nature: { ...r.nature, letter: nature }, tactics: { ...r.tactics, letter: tactics } }),
+    ))));
+    expect(new Set(got.map((p) => p.type))).toEqual(new Set(Object.keys(PERSONALITY_TYPES)));
+    expect(got.every((p) => p.name === PERSONALITY_TYPES[p.type])).toBe(true);
+    expect(new Set(got.map((p) => p.name)).size).toBe(16);
+    // A stored personality with an edited letter gets the matching type, not its old one.
+    const stored = assignPersonality(r);
+    expect(assignPersonality({ ...stored, mind: { ...stored.mind, letter: "E" } })).toMatchObject({ type: "ESTP", name: "Entrepreneur" });
+  });
+
+  it("is asked for after the behavioural fields, and is required", () => {
+    const keys = Object.keys(PersonaOutput.shape);
+    for (const k of ["segmentation", "summary", "goals", "interests", "consumption"]) expect(keys.indexOf(k), k).toBeLessThan(keys.indexOf("personality"));
+    const { personality: _p, ...without } = PERSONA;
+    expect(PersonaOutput.safeParse(without).success).toBe(false);
+  });
+
+  it("holds the reasons to the identity and evidence rules", async () => {
+    const run = await ready();
+    const p = PERSONA.personality;
+    const bad = PersonaOutput.parse({ ...PERSONA, personality: { ...p, mind: { ...p.mind, reason: "She keeps to herself." }, evidence: ["vibes: quiet"] } });
+    const errors = checkPersona(bad, run.facts).errors.join("\n");
+    expect(errors).toMatch(/personality\.mind\.reason: "She" \(pronoun\)/);
+    expect(errors).toMatch(/personality: "vibes: quiet"/);
+  });
+
+  it("shows a revise the letters and reasons but not the derived type", async () => {
+    const run = await ready();
+    const previous: PersonaVersion = { personaId: "x", ...(await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, run, { identitySeed: 3 })) };
+    const client = fakeChat(JSON.stringify({ ...PERSONA, changeNote: "n" }));
+    await revisePersona(client.llm, run, previous);
+    const user = client.calls[0]![1]!.content;
+    expect(user).toContain(PERSONA.personality.energy.reason);
+    expect(user).not.toMatch(/ISTP|Virtuoso/);
+  });
+});
+
 describe("persona sets", () => {
   it("frames situations once, then builds one persona per contrast cell", async () => {
     const run = await ready();
@@ -330,6 +384,7 @@ describe("persona sets", () => {
     // The fake model ignored its cells, so the set checks say so.
     expect(drafts[1]!.warnings?.join("\n")).toMatch(/built for adoption "early-majority" but came out "early-adopter"/);
     expect(drafts[0]!.warnings?.join("\n")).toMatch(/personas 1 and 2 share adoption/);
+    expect(drafts[0]!.warnings?.join("\n")).toMatch(/every persona came out ISTP/);
   });
 
   it("makes a single persona in one call with --count 1", async () => {
@@ -381,6 +436,7 @@ describe("persona store", () => {
     expect(v.persona.segmentation).toBeUndefined();
     const text = formatPersona(v);
     expect(text).toContain("[unlabelled]");
+    expect(text).toContain("PERSONALITY TYPE: none");
     expect(text).not.toContain("BUYING SITUATION");
   });
 });

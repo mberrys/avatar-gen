@@ -1,4 +1,5 @@
 import type { PersonaVersion, Provenance } from "./schema.js";
+import { AXIS_NAMES, axisWord } from "./personality.js";
 import { provenanceMix } from "./validate.js";
 
 const trimDot = (s: string) => s.replace(/\.$/, "");
@@ -15,7 +16,8 @@ export function formatPersona(v: PersonaVersion): string {
   const c = p.consumption;
   const s = p.segmentation;
   const d = p.demographics;
-  const claims = [...p.interests, ...c.beliefs, ...(s ? [s.situation, s.job, ...s.outcomes, s.involvement, s.risk, s.priceOrientation, s.adoption, s.categoryUsage] : [])];
+  const t = p.personality;
+  const claims = [...p.interests, ...c.beliefs, ...(s ? [s.situation, s.job, ...s.outcomes, s.involvement, s.risk, s.priceOrientation, s.adoption, s.categoryUsage] : []), ...(t ? [t] : [])];
   const mix = provenanceMix(claims);
   const mixLine = Object.entries(mix).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(", ");
 
@@ -71,6 +73,13 @@ export function formatPersona(v: PersonaVersion): string {
     `  Trusts: ${c.preferences.trustSignals.join(", ")}`,
     `  Research: ${c.preferences.researchStyle}`,
     `  Brand values: ${c.preferences.brandValues.join(", ")}`,
+    "",
+    ...(t
+      ? [
+          `PERSONALITY TYPE ${tag(t.provenance)}: ${t.type} (${t.name})`,
+          ...AXIS_NAMES.map((a) => `  ${t[a].letter} ${axisWord(a, t[a].letter)}, ${t[a].lean} lean: ${t[a].reason}`),
+        ]
+      : ["PERSONALITY TYPE: none (saved before types were added; revise the persona to infer one)"]),
     "",
     "AVATAR (claymation spec; identity drawn in code, styling by the model)",
     `  ${a.material} ${a.bodyShape} body, ${a.headShape} head, skin ${a.skinTone}, ${a.hair.style} hair ${a.hair.color}, ${a.eyes} eyes, ${a.expression}`,

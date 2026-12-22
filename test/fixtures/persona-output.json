@@ -322,6 +322,32 @@
       ]
     }
   },
+  "personality": {
+    "mind": {
+      "letter": "I",
+      "lean": "slight",
+      "reason": "Tries the free tier alone before talking to anyone, though they do trust peers' recommendations."
+    },
+    "energy": {
+      "letter": "S",
+      "lean": "clear",
+      "reason": "Trusts an index suggestion only once the explain-plan diff is in front of them."
+    },
+    "nature": {
+      "letter": "T",
+      "lean": "clear",
+      "reason": "Compares setup time and cost against named alternatives before choosing."
+    },
+    "tactics": {
+      "letter": "P",
+      "lean": "slight",
+      "reason": "Clicks through a real slow endpoint to see what turns up rather than planning an evaluation."
+    },
+    "evidence": [
+      "features: Explain plan diff",
+      "pricingModel: freemium"
+    ]
+  },
   "styling": {
     "eyes": "glasses",
     "expression": "curious",
