@@ -40,11 +40,12 @@ export function versionFile(version: number): string {
 }
 
 export async function saveVersion(root: string, v: PersonaVersion): Promise<string> {
-  const dir = join(root, v.personaId);
+  const checked = PersonaVersion.parse(v);
+  const dir = join(root, checked.personaId);
   await mkdir(dir, { recursive: true });
   const path = join(dir, versionFile(v.version));
   // "wx": refuse to overwrite an existing version.
-  await writeFile(path, JSON.stringify(PersonaVersion.parse(v), null, 2) + "\n", { flag: "wx" });
+  await writeFile(path, JSON.stringify(checked, null, 2) + "\n", { flag: "wx" });
   return path;
 }
 

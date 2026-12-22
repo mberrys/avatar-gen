@@ -1,0 +1,422 @@
+[
+ {
+  "skin": "#f6ede4",
+  "hair": "#2b1b12",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#2b1b12",
+   "mouth": "#946460",
+   "cheek": "#efa69a",
+   "nose": "#e6d5ca",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#f6ede4",
+  "hair": "#e8d5a3",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#b6a681",
+   "mouth": "#946460",
+   "cheek": "#efa69a",
+   "nose": "#e6d5ca",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#f6ede4",
+  "hair": "#3d5afe",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#3d5afe",
+   "mouth": "#946460",
+   "cheek": "#efa69a",
+   "nose": "#e6d5ca",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#f3e7db",
+  "hair": "#2b1b12",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#2b1b12",
+   "mouth": "#93635e",
+   "cheek": "#eea495",
+   "nose": "#e3cfc3",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#f3e7db",
+  "hair": "#e8d5a3",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#ab9d7a",
+   "mouth": "#93635e",
+   "cheek": "#eea495",
+   "nose": "#e3cfc3",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#f3e7db",
+  "hair": "#3d5afe",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#3d5afe",
+   "mouth": "#93635e",
+   "cheek": "#eea495",
+   "nose": "#e3cfc3",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#f7ead0",
+  "hair": "#2b1b12",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#2b1b12",
+   "mouth": "#94645a",
+   "cheek": "#f0a590",
+   "nose": "#e7d2ba",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#f7ead0",
+  "hair": "#e8d5a3",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#b6a681",
+   "mouth": "#94645a",
+   "cheek": "#f0a590",
+   "nose": "#e7d2ba",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#f7ead0",
+  "hair": "#3d5afe",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#3d5afe",
+   "mouth": "#94645a",
+   "cheek": "#f0a590",
+   "nose": "#e7d2ba",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#eadaba",
+  "hair": "#2b1b12",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#2b1b12",
+   "mouth": "#905f54",
+   "cheek": "#e99d84",
+   "nose": "#dcc4a7",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#eadaba",
+  "hair": "#e8d5a3",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#a19474",
+   "mouth": "#905f54",
+   "cheek": "#e99d84",
+   "nose": "#dcc4a7",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#eadaba",
+  "hair": "#3d5afe",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#3d5afe",
+   "mouth": "#905f54",
+   "cheek": "#e99d84",
+   "nose": "#dcc4a7",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#d7bd96",
+  "hair": "#2b1b12",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#2b1b12",
+   "mouth": "#8b5649",
+   "cheek": "#e08e72",
+   "nose": "#cbac88",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#d7bd96",
+  "hair": "#e8d5a3",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#8d8166",
+   "mouth": "#8b5649",
+   "cheek": "#e08e72",
+   "nose": "#cbac88",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#d7bd96",
+  "hair": "#3d5afe",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#3d5afe",
+   "mouth": "#8b5649",
+   "cheek": "#e08e72",
+   "nose": "#cbac88",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#a07e56",
+  "hair": "#2b1b12",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#2b1b12",
+   "mouth": "#5b2b26",
+   "cheek": "#c46f52",
+   "nose": "#996e4e",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#a07e56",
+  "hair": "#e8d5a3",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#e8d5a3",
+   "mouth": "#5b2b26",
+   "cheek": "#c46f52",
+   "nose": "#996e4e",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#a07e56",
+  "hair": "#3d5afe",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": null,
+   "brow": "#3447ba",
+   "mouth": "#5b2b26",
+   "cheek": "#c46f52",
+   "nose": "#996e4e",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#825c43",
+  "hair": "#2b1b12",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#b59d8b",
+   "brow": "#2b1b12",
+   "mouth": "#c48a76",
+   "cheek": "#a05841",
+   "nose": "#8d6a53",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#825c43",
+  "hair": "#e8d5a3",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#b59d8b",
+   "brow": "#e8d5a3",
+   "mouth": "#c48a76",
+   "cheek": "#a05841",
+   "nose": "#8d6a53",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#825c43",
+  "hair": "#3d5afe",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#b59d8b",
+   "brow": "#ad939c",
+   "mouth": "#c48a76",
+   "cheek": "#a05841",
+   "nose": "#8d6a53",
+   "glasses": "#242430"
+  }
+ },
+ {
+  "skin": "#604134",
+  "hair": "#2b1b12",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#a38e82",
+   "brow": "#987557",
+   "mouth": "#a06a5a",
+   "cheek": "#8c4839",
+   "nose": "#6f5245",
+   "glasses": "#00c2a8"
+  }
+ },
+ {
+  "skin": "#604134",
+  "hair": "#e8d5a3",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#a38e82",
+   "brow": "#e8d5a3",
+   "mouth": "#a06a5a",
+   "cheek": "#8c4839",
+   "nose": "#6f5245",
+   "glasses": "#00c2a8"
+  }
+ },
+ {
+  "skin": "#604134",
+  "hair": "#3d5afe",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#a38e82",
+   "brow": "#626dde",
+   "mouth": "#a06a5a",
+   "cheek": "#8c4839",
+   "nose": "#6f5245",
+   "glasses": "#00c2a8"
+  }
+ },
+ {
+  "skin": "#3a312a",
+  "hair": "#2b1b12",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#8e857d",
+   "brow": "#765a42",
+   "mouth": "#895e51",
+   "cheek": "#763f33",
+   "nose": "#4d443c",
+   "glasses": "#00c2a8"
+  }
+ },
+ {
+  "skin": "#3a312a",
+  "hair": "#e8d5a3",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#8e857d",
+   "brow": "#e8d5a3",
+   "mouth": "#895e51",
+   "cheek": "#763f33",
+   "nose": "#4d443c",
+   "glasses": "#00c2a8"
+  }
+ },
+ {
+  "skin": "#3a312a",
+  "hair": "#3d5afe",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#8e857d",
+   "brow": "#3d5afe",
+   "mouth": "#895e51",
+   "cheek": "#763f33",
+   "nose": "#4d443c",
+   "glasses": "#00c2a8"
+  }
+ },
+ {
+  "skin": "#292420",
+  "hair": "#2b1b12",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#847e77",
+   "brow": "#6e533c",
+   "mouth": "#80574c",
+   "cheek": "#6c372d",
+   "nose": "#3d3833",
+   "glasses": "#00c2a8"
+  }
+ },
+ {
+  "skin": "#292420",
+  "hair": "#e8d5a3",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#847e77",
+   "brow": "#e8d5a3",
+   "mouth": "#80574c",
+   "cheek": "#6c372d",
+   "nose": "#3d3833",
+   "glasses": "#00c2a8"
+  }
+ },
+ {
+  "skin": "#292420",
+  "hair": "#3d5afe",
+  "colors": {
+   "eye": "#1b1420",
+   "glint": "#ffffff",
+   "eye_ring": "#847e77",
+   "brow": "#3d5afe",
+   "mouth": "#80574c",
+   "cheek": "#6c372d",
+   "nose": "#3d3833",
+   "glasses": "#00c2a8"
+  }
+ }
+]
