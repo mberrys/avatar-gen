@@ -141,6 +141,10 @@ const OPPOSED: [string[], string[]][] = [
   [["achievement", "power"], ["universalism", "benevolence"]],
 ];
 
+/** Talk about how the persona was built (the set plan, the facts, the labels) rather than about the person. */
+const PLANNING_TALK =
+  /\b(?:the|this|planning|contrast)[\s-]cell(?:['\u2019]s)?\b(?!\s+phone)|\bplanning[\s-](?:choice|hypothes[ie]s)|\bthe facts\b|\b(?:product|supplied|audience|performance) facts?\b|\blabell?ed\s+(?:as\s+)?(?:an?\s+)?["'\u201c]?hypothes[ie]s/iu;
+
 const B2B_SIGNAL = /\b(team|teams|seat|seats|per user|workspace|enterprise|soc ?2|sso|saml|compliance|contact sales|organi[sz]ation|admin)\b/i;
 
 export interface CheckOptions {
@@ -188,6 +192,15 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
       if (hit) errors.push(`${path}: mentions the name "${hit}"; refer to the persona as "they"`);
     }
   }
+
+  // A warning, not an error: it reads badly but is not wrong, and a repair call costs money.
+  const shown = JSON.stringify(pf).toLowerCase();
+  const planning = strings(o).flatMap(({ path, text }) => {
+    if (/(?:^|\.)evidence\.\d+$/.test(path)) return [];
+    const m = PLANNING_TALK.exec(text);
+    return m && !shown.includes(m[0].toLowerCase()) ? [`${path} ("${m[0]}")`] : [];
+  });
+  if (planning.length) warnings.push(`planning notes in the persona text: ${planning.join(", ")}`);
 
   const badKeys: { path: string; e: string }[] = [];
   for (const c of claims(o)) {
