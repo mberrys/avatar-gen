@@ -10,6 +10,7 @@ import { MissingPartsError, loadManifest, missingParts, type KitManifest } from 
 import { AvatarMotion, LOOPS, MAX_REACH, PROCEDURAL, canPlay, solveArm } from "../src/avatar/motion.js";
 import { avatarPage, renderStills } from "../src/avatar/page.js";
 import { FOREARM, PARENTS, UPPER_ARM } from "../src/avatar/rig.js";
+import { depth, solidOf, wayOut } from "../src/avatar/solid.js";
 import { LIBRARY, eligibleBehaviours } from "../src/motion/index.js";
 import { rng } from "../src/motion/rng.js";
 import * as S from "../src/persona/schema.js";
@@ -214,6 +215,66 @@ describe("assembly", () => {
       }
     }
   }, 60000);
+});
+
+describe("clearance", () => {
+  it("measures and leaves a solid by the short way", () => {
+    const ball = Array.from({ length: 4000 }, (_, i): [number, number, number] => {
+      const [y, a] = [1 - (2 * (i + 0.5)) / 4000, i * 2.39996];
+      return [Math.sqrt(1 - y * y) * Math.sin(a), y, Math.sqrt(1 - y * y) * Math.cos(a)];
+    });
+    const s = solidOf(ball);
+    expect(wayOut(s, new Vector3(1.4, 0, 0), 0.1)).toBeNull();
+    const p = new Vector3(0.5, 0.1, 0.6);
+    p.add(wayOut(s, p, 0.1)!);
+    expect(depth(s, p, 0.1)).toBeLessThan(0.06);
+    expect(p.length()).toBeGreaterThan(1);
+  });
+
+  it("keeps hands and forearms out of the body and the head in every idle move", async () => {
+    for (const [i, spec] of [SPEC, ...buildable(12)].entries()) {
+      const { extras } = await assembleAvatar(spec, { personaId: `clear-${i}` });
+      const { torso, head } = extras.rig.solids;
+      for (const e of extras.program.events) {
+        const m = new AvatarMotion(extras.rig, extras.program);
+        const len = m.play(e.id, 1);
+        for (let k = 0; k <= 10; k++) {
+          const pose = m.sample(1 + (len * k) / 10);
+          const back = pose.head!.q.clone().invert();
+          for (const side of ["L", "R"] as const) {
+            const [elbow, hand] = [pose[`forearm_${side}`]!.p, pose[`hand_${side}`]!.p];
+            for (const t of [0.4, 0.7, 1]) {
+              const p = elbow.clone().lerp(hand, t);
+              // the middle of the limb, so a sleeve may still press into clay by half its width
+              const deep = Math.max(depth(torso, p, 0.05), depth(head, p.clone().sub(pose.head!.p).applyQuaternion(back), 0.05));
+              if (deep > 0.02) expect.fail(`${e.id} ${k}/10, ${side} at ${t}: ${deep.toFixed(3)} inside, on ${JSON.stringify(spec)}`);
+            }
+          }
+        }
+      }
+    }
+  }, 60_000);
+
+  it("shapes parts around each other and keeps held things away from the head", async () => {
+    const names = async (spec: AvatarSpec) => {
+      const { glb, extras } = await assembleAvatar(spec, { personaId: "p" });
+      const leaves = (await io.readBinary(glb)).getRoot().listNodes().filter((n) => n.getMesh()).map((n) => `${n.getParentNode()!.getName()}:${n.getName()}`);
+      return { leaves, extras };
+    };
+    const plain: AvatarSpec = { ...SPEC, accessories: [], assistive: [], hair: { ...SPEC.hair, style: "long" }, pose: "holding-prop", prop: { kind: "notebook", color: "#2d2d3a" } };
+    const long = await names(plain);
+    expect(long.leaves.filter((n) => /^ear_/.test(n))).toEqual([]);
+    expect((await names({ ...plain, assistive: ["hearing-aids"] })).leaves.some((n) => n.startsWith("ear_L:"))).toBe(true);
+    expect((await names({ ...plain, hair: { ...plain.hair, style: "short" } })).leaves.some((n) => n.startsWith("ear_L:"))).toBe(true);
+    const worn = { ...plain, accessories: ["backpack" as const] };
+    expect((await names(worn)).leaves).toContain("torso:accessory/backpack");
+    expect((await names({ ...worn, mobility: "wheelchair" })).leaves).toContain("root:accessory/backpack");
+
+    const ids = long.extras.program.events.map((e) => e.id);
+    expect(ids).toContain("hair_tuck"); // with the free hand
+    expect(ids).not.toContain("scratch_head");
+    expect(long.extras.program.events.find((e) => e.id === "hair_tuck")!.mirror).toBeNull();
+  });
 });
 
 describe("avatar page", () => {

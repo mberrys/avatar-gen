@@ -3,6 +3,7 @@ import { IdleScheduler } from "../motion/schedule.js";
 import { between, hash32, rng } from "../motion/rng.js";
 import type { Channel, IdleProgram, PlannedLoop, ScheduledEvent } from "../motion/types.js";
 import { CLIPS, curve } from "./clips.js";
+import { depth, wayOut } from "./solid.js";
 import { FOREARM, UPPER_ARM, WHEEL_RADIUS, type RigData, type RigNode } from "./rig.js";
 
 /**
@@ -25,6 +26,11 @@ const RAD = Math.PI / 180;
 const MAX_STRETCH = 1.6;
 const SHOULDER_SLIDE = 0.1;
 export const MAX_REACH = (UPPER_ARM + FOREARM) * MAX_STRETCH + SHOULDER_SLIDE;
+/** Room kept around the middle of a hand and of an arm: a touch less than they measure, so they rest on clay and do not hover. */
+const HAND_PAD = 0.1;
+const ARM_PAD = 0.105;
+/** Radius of the round end of an arm segment. */
+const ARM_END = 0.12;
 const UP = new Vector3(0, 1, 0);
 const DOWN = new Vector3(0, -1, 0);
 const X = new Vector3(1, 0, 0);
@@ -278,6 +284,11 @@ export class AvatarMotion {
     const a = this.rig.anchors[name]!;
     const p = new Vector3(...a.at);
     if (a.node === "torso") return p;
+    if (a.node === "root") {
+      // A point on the chair stays there while the body sways.
+      const body = pose.torso!;
+      return p.sub(body.p).applyQuaternion(body.q.clone().invert()).divide(body.s);
+    }
     const n = pose[a.node];
     if (n) return p.applyQuaternion(n.q).add(n.p);
     return p.add(new Vector3(...(this.rig.rest[a.node] ?? [0, 0, 0])));
@@ -295,21 +306,79 @@ export class AvatarMotion {
     }
     hand.add(new Vector3(v(`hand_${side}.px`), v(`hand_${side}.py`), v(`hand_${side}.pz`)));
 
-    const { elbow, stretch } = solveArm(shoulder, hand, new Vector3(out, -0.75, -0.25));
-    const slim = 1 / Math.sqrt(stretch);
+    this.clear(hand, pose, HAND_PAD);
+    const elbow = this.elbow(shoulder, hand, new Vector3(out, -0.75, -0.25), pose);
     // Roll is carried along, never recomputed: from the baked hanging arm to a relaxed bend,
     // on to the upper arm, then through the elbow. Each turn is far from 180 degrees, where
     // the shortest rotation would flip.
     const turn = (from: Vector3, to: Vector3) => new Quaternion().setFromUnitVectors(from, to);
     const relaxed = new Vector3(out * 0.5, -0.7, 0.5).normalize();
-    const upper = elbow.clone().sub(shoulder).normalize();
-    const fore = hand.clone().sub(elbow).normalize();
-    const qUpper = turn(relaxed, upper).multiply(turn(DOWN, relaxed));
-    const s = () => new Vector3(slim, stretch, slim);
-    pose[`upperarm_${side}`] = { p: shoulder, q: qUpper, s: s() };
-    pose[`forearm_${side}`] = { p: elbow, q: turn(upper, fore).multiply(qUpper), s: s() };
+    const upper = elbow.clone().sub(shoulder);
+    const fore = hand.clone().sub(elbow);
+    // Both segments thin alike, and their rounded ends keep to the joint: stretched as they are,
+    // they would poke out past the elbow on both sides.
+    const [lu, lf] = [upper.length(), fore.length()];
+    const thin = 1 / Math.sqrt(Math.max(1, (Math.max(lu, UPPER_ARM) + Math.max(lf, FOREARM)) / (UPPER_ARM + FOREARM)));
+    const fit = (length: number, full: number) => new Vector3(thin, Math.max(1, (length + ARM_END * thin) / (full + ARM_END)), thin);
+    const [su, sf] = [fit(lu, UPPER_ARM), fit(lf, FOREARM)];
+    const qUpper = turn(relaxed, upper.normalize()).multiply(turn(DOWN, relaxed));
+    pose[`upperarm_${side}`] = { p: shoulder, q: qUpper, s: su };
+    pose[`forearm_${side}`] = { p: elbow.addScaledVector(fore.normalize(), ARM_END * (sf.y - thin)), q: turn(upper, fore).multiply(qUpper), s: sf };
     const spin = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), v(`hand_${side}.rz`) * RAD);
     pose[`hand_${side}`] = { p: hand.clone(), q: spin, s: new Vector3(1, 1, 1) };
+  }
+
+  /** Moves a point of the arm out of the body and the head. */
+  private clear(p: Vector3, pose: Pose, pad: number): void {
+    const { torso, head } = this.rig.solids;
+    const body = wayOut(torso, p, pad);
+    if (body) p.add(body);
+    const { p: at, q } = pose.head!;
+    const local = p.clone().sub(at).applyQuaternion(q.clone().invert());
+    const face = wayOut(head, local, pad);
+    if (face) p.add(face.applyQuaternion(q));
+  }
+
+  /**
+   * Where the elbow goes. It can swing around the line from shoulder to hand, so it swings to
+   * where the arm clears the body and the head. The swing is a weighted mean and not the best
+   * one, so it moves smoothly as the hand does. What is still inside after that is pushed out,
+   * and the arm stretches to follow.
+   */
+  private elbow(shoulder: Vector3, hand: Vector3, pole: Vector3, pose: Pose): Vector3 {
+    const { torso, head } = this.rig.solids;
+    const { p: at, q } = pose.head!;
+    const back = q.clone().invert();
+    const natural = solveArm(shoulder, hand, pole).elbow;
+    const axis = hand.clone().sub(shoulder).normalize();
+    const arm = natural.sub(shoulder);
+    const swung = (deg: number) => arm.clone().applyAxisAngle(axis, deg * RAD).add(shoulder);
+    let [sum, total] = [0, 0];
+    for (let deg = -100; deg <= 100; deg += 20) {
+      const elbow = swung(deg);
+      let blocked = 0;
+      for (const [a, b, t] of [[shoulder, elbow, 0.5], [shoulder, elbow, 0.8], [elbow, hand, 0], [elbow, hand, 0.35], [elbow, hand, 0.7]] as const) {
+        const p = a.clone().lerp(b, t);
+        blocked += depth(torso, p, ARM_PAD) + depth(head, p.sub(at).applyQuaternion(back), ARM_PAD);
+      }
+      const w = Math.exp(-((deg / 70) ** 2) - 30 * blocked);
+      sum += w * deg;
+      total += w;
+    }
+    const elbow = swung(sum / total);
+    for (const t of [0, 0.35, 0.65]) {
+      const p = elbow.clone().lerp(hand, t);
+      const from = p.clone();
+      this.clear(p, pose, ARM_PAD);
+      elbow.addScaledVector(p.sub(from), 1 / (1 - t * 0.6));
+    }
+    // Share the stretch: one long segment and one short one would make a spike of the elbow.
+    const along = hand.clone().sub(shoulder).normalize();
+    for (let i = 0; i < 4; i++) {
+      const [lu, lf] = [Math.max(1, elbow.distanceTo(shoulder) / UPPER_ARM), Math.max(1, elbow.distanceTo(hand) / FOREARM)];
+      elbow.addScaledVector(along, (lf - lu) * 0.5 * Math.min(UPPER_ARM, FOREARM));
+    }
+    return elbow;
   }
 }
 

@@ -6,9 +6,11 @@ import { LIBRARY } from "../motion/library.js";
 import { resolveIdleProgram } from "../motion/resolve.js";
 import type { Behaviour, IdleProgram } from "../motion/types.js";
 import type { AvatarSpec, PersonaVersion } from "../persona/schema.js";
+import { CLIPS } from "./clips.js";
 import { claySkin, linearRgb, roughness, skinGlow, slotColors } from "./colors.js";
 import { KIT_DIR, MissingPartsError, loadManifest, missingParts, partsNeeded } from "./kit.js";
 import { AvatarMotion, canPlay, type Pose } from "./motion.js";
+import { solidOf } from "./solid.js";
 import { PARENTS, RIG_NODES, type RigData, type RigNode, type Vec3 } from "./rig.js";
 
 /** Stored in the .glb's scene extras: all the browser needs besides the meshes. */
@@ -77,6 +79,10 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
   const seated = spec.mobility === "wheelchair";
   const prosthetic = spec.assistive.includes("prosthetic-arm");
   const refs = partsNeeded(spec);
+  const hairOverEars = LONG_SIDES.has(spec.hair.style) && refs.some((ref) => ref.id.startsWith("hair/"));
+  // Pieces that change shape to make room for another part: `torso~bag`, `torso~!seated`.
+  const when: Record<string, boolean> = { bag: spec.accessories.includes("backpack") && !seated, seated, overhair: hairOverEars };
+  const tucked = hairOverEars && spec.assistive.includes("hearing-aids");
   const sources = await Promise.all(refs.map((ref) => io.read(join(kitDir, kit.parts[ref.id]!.file))));
   refs.forEach((ref, i) => {
     const source = sources[i]!;
@@ -84,7 +90,12 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
     const copies = copyToDocument(doc, source, part.listChildren());
     for (const child of part.listChildren()) {
       const node = copies.get(child) as Node;
-      const name = node.getName();
+      const [name, condition] = node.getName().split("~") as [string, string?];
+      if (condition && when[condition.replace("!", "")] === condition.startsWith("!")) {
+        for (const leaf of node.listChildren()) leaf.dispose();
+        node.dispose();
+        continue;
+      }
       if (name.startsWith(SOCKET)) {
         rest[name.slice(SOCKET.length) as RigNode] = node.getTranslation() as Vec3;
         node.dispose();
@@ -101,6 +112,8 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
         } else if (rigNode === "hair_top" && crownCovered) leaf.dispose();
         // A wheelchair brings its own seated legs.
         else if (seated && ref.id.startsWith("outfit/") && /^(leg|foot)_/.test(rigNode)) leaf.dispose();
+        // Hair hangs over the ears, unless it is tucked behind them to clear hearing aids.
+        else if (/^ear_/.test(rigNode) && hairOverEars && !tucked) leaf.dispose();
         // Under a long sleeve only the hand of a prosthetic shows.
         else if (ref.id === "assistive/prosthetic-arm" && rigNode === "forearm_R" && !SHORT_SLEEVES.has(spec.outfit.top)) leaf.dispose();
         else meshes.set(rigNode, [...(meshes.get(rigNode) ?? []), leaf.setName(ref.id)]);
@@ -109,6 +122,7 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
       node.dispose();
     }
   });
+  if (tucked) for (const [ear, out] of [["ear_L", 1], ["ear_R", -1]] as const) rest[ear]![0] += out * TUCK;
   // Looking at a watch or a held thing means bringing that hand up into view.
   anchors.wrist_face = anchors.view_L!;
   anchors.grip = anchors.view_R!;
@@ -118,12 +132,18 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
   const laptopOnFloor = spec.prop.kind === "laptop" && spec.pose !== "holding-prop";
   if (laptopOnFloor) rest.prop_lap = [-1, 0.03, 0.5];
 
-  const rig: RigData = { rest, anchors, hands: restingHands(spec), ...(seated ? { seated } : {}) };
-  const program = resolveIdleProgram(spec, {
+  // Nobody scratches their head with a shopping bag in that hand.
+  const holding = !["none", "laptop"].includes(spec.prop.kind);
+  const rig: RigData = { rest, anchors, hands: restingHands(spec), solids: solids(meshes, rest.hair_dangle), ...(seated ? { seated } : {}) };
+  const resolved = resolveIdleProgram(spec, {
     personaId: opts.personaId,
-    library: LIBRARY.filter((b) => canPlay(b.id) && reachable(b, anchors)),
+    library: LIBRARY.filter((b) => canPlay(b.id) && reachable(b, anchors) && !(holding && reachesHead(b, "hand_R", anchors))),
     ...(opts.bias ? { bias: opts.bias } : {}),
   });
+  const program = !holding ? resolved : {
+    ...resolved,
+    events: resolved.events.map((e) => (e.mirror && reachesHead({ id: e.id, ik: e.mirror.ik }, "hand_R", anchors) ? { ...e, mirror: null } : e)),
+  };
   const motion = new AvatarMotion(rig, program);
   const first = motion.sample(0);
 
@@ -156,6 +176,10 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
   return { glb: await io.writeBinary(doc), extras, triangles };
 }
 
+/** Hairstyles that cover the ears, and how far an ear comes out over hair tucked behind it. */
+const LONG_SIDES: ReadonlySet<string> = new Set(["bob", "long", "locs"]);
+const TUCK = 0.05;
+
 const SHORT_SLEEVES: ReadonlySet<string> = new Set(["tee"]);
 
 function dropSlot(node: Node, slot: string) {
@@ -165,6 +189,41 @@ function dropSlot(node: Node, slot: string) {
     mesh!.removePrimitive(prim);
     prim.dispose();
   }
+}
+
+/** Up to the head or above it. */
+function reachesHead(b: Pick<Behaviour, "id" | "ik">, hand: "hand_L" | "hand_R", anchors: RigData["anchors"]): boolean {
+  const to = b.ik?.[hand] ?? CLIPS[b.id]?.to?.[hand];
+  return !!to && (to.startsWith("up_") || (anchors[to] ?? anchors[`${to}_${hand.slice(-1)}`])?.node === "head");
+}
+
+/** The body and the head with everything worn on them, as seen by the arms. */
+function solids(meshes: ReadonlyMap<RigNode, Node[]>, hair: Vec3 = [0, 0, 0]): RigData["solids"] {
+  // The bill of a cap would keep hands away from its own brim, and the crown lies close to the head.
+  const points = (names: RigNode[]) => names.flatMap((n) => (meshes.get(n) ?? []).filter((m) => m.getName() !== "accessory/cap").flatMap(surface));
+  const hanging = points(["hair_dangle"]).map((p): Vec3 => [p[0] + hair[0], p[1] + hair[1], p[2] + hair[2]]);
+  return { torso: solidOf(points(["torso"])), head: solidOf([...points(["head", "hair_top"]), ...hanging]) };
+}
+
+/** Corners, edge middles and centre of every triangle, in the rig node's space. */
+function surface(leaf: Node): Vec3[] {
+  const m = leaf.getMatrix();
+  const out: Vec3[] = [];
+  for (const prim of leaf.getMesh()?.listPrimitives() ?? []) {
+    const at = prim.getAttribute("POSITION")!;
+    const index = prim.getIndices()!;
+    const v = Array.from({ length: at.getCount() }, (_, i): Vec3 => {
+      const [x, y, z] = at.getElement(i, [0, 0, 0]) as Vec3;
+      return [m[0]! * x + m[4]! * y + m[8]! * z + m[12]!, m[1]! * x + m[5]! * y + m[9]! * z + m[13]!, m[2]! * x + m[6]! * y + m[10]! * z + m[14]!];
+    });
+    out.push(...v);
+    const mean = (...p: Vec3[]): Vec3 => [0, 1, 2].map((k) => p.reduce((n, q) => n + q[k]!, 0) / p.length) as Vec3;
+    for (let i = 0; i < index.getCount(); i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => v[index.getScalar(i + k)]!) as [Vec3, Vec3, Vec3];
+      out.push(mean(a, b), mean(b, c), mean(c, a), mean(a, b, c));
+    }
+  }
+  return out;
 }
 
 /** Every anchor the behaviour reaches for exists on this avatar, on the hand that reaches. */

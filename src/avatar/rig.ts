@@ -14,6 +14,8 @@ export const PARENTS = {
   /** Long hair below the ears; swings after the head. */
   hair_dangle: "head",
   eyes: "head",
+  ear_L: "head",
+  ear_R: "head",
   eye_L: "eyes",
   eye_R: "eyes",
   brows: "head",
@@ -50,6 +52,16 @@ export const FOREARM = 0.38;
 /** Radius of a wheelchair's big wheels in kit/bake.py. */
 export const WHEEL_RADIUS = 0.42;
 
+/**
+ * A shape as its distance from a vertical axis, by height and direction: `r[row * SECTORS + sector]`,
+ * rows from `bottom` to `top`, sectors counted from +z towards +x.
+ */
+export interface Solid {
+  bottom: number;
+  top: number;
+  r: number[];
+}
+
 export type Vec3 = [number, number, number];
 
 /** What the runtime needs to know about one assembled avatar; travels inside its .glb. */
@@ -60,6 +72,8 @@ export interface RigData {
   anchors: Record<string, { node: RigNode; at: Vec3 }>;
   /** Anchor each hand rests at in this persona's pose. */
   hands: { L: string; R: string };
+  /** What arms must go around, in the space of the node of that name. */
+  solids: { torso: Solid; head: Solid };
   /** In a wheelchair: the chair stays planted and the body above it does the swaying. */
   seated?: true;
 }

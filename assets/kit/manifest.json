@@ -12,7 +12,7 @@
         "stocky",
         "tall"
       ],
-      "triangles": 7138,
+      "triangles": 16632,
       "slots": [
         "dark",
         "secondary",
@@ -28,7 +28,7 @@
         "round",
         "square"
       ],
-      "triangles": 2854,
+      "triangles": 8496,
       "slots": [
         "secondary",
         "secondary85",
@@ -43,7 +43,7 @@
         "round",
         "square"
       ],
-      "triangles": 3072,
+      "triangles": 5376,
       "slots": [
         "dark",
         "secondary"
@@ -132,7 +132,7 @@
         "round",
         "square"
       ],
-      "triangles": 5330,
+      "triangles": 11536,
       "slots": [
         "covering",
         "covering85"
@@ -291,7 +291,7 @@
         "round",
         "square"
       ],
-      "triangles": 3148,
+      "triangles": 10224,
       "slots": [
         "beard"
       ]
@@ -315,7 +315,7 @@
         "round",
         "square"
       ],
-      "triangles": 12438,
+      "triangles": 20056,
       "slots": [
         "hair"
       ]
@@ -328,7 +328,7 @@
         "round",
         "square"
       ],
-      "triangles": 17568,
+      "triangles": 16364,
       "slots": [
         "hair",
         "hair_fade"
@@ -342,7 +342,7 @@
         "round",
         "square"
       ],
-      "triangles": 8486,
+      "triangles": 11036,
       "slots": [
         "hair",
         "hair_fade"
@@ -356,7 +356,7 @@
         "round",
         "square"
       ],
-      "triangles": 20740,
+      "triangles": 29924,
       "slots": [
         "hair"
       ]
@@ -369,7 +369,7 @@
         "round",
         "square"
       ],
-      "triangles": 10842,
+      "triangles": 27148,
       "slots": [
         "hair"
       ]
@@ -382,7 +382,7 @@
         "round",
         "square"
       ],
-      "triangles": 9826,
+      "triangles": 12274,
       "slots": [
         "hair",
         "hair_fade"
@@ -396,7 +396,7 @@
         "round",
         "square"
       ],
-      "triangles": 11846,
+      "triangles": 14332,
       "slots": [
         "accent",
         "hair"
@@ -410,7 +410,7 @@
         "round",
         "square"
       ],
-      "triangles": 6276,
+      "triangles": 8656,
       "slots": [
         "hair"
       ]
@@ -423,7 +423,7 @@
         "round",
         "square"
       ],
-      "triangles": 2872,
+      "triangles": 5516,
       "slots": [
         "cheek",
         "ear",
@@ -466,7 +466,7 @@
         "stocky",
         "tall"
       ],
-      "triangles": 11650,
+      "triangles": 15508,
       "slots": [
         "cord",
         "secondary",
@@ -487,7 +487,7 @@
         "stocky",
         "tall"
       ],
-      "triangles": 15236,
+      "triangles": 22118,
       "slots": [
         "pants",
         "secondary",
@@ -510,7 +510,7 @@
         "stocky",
         "tall"
       ],
-      "triangles": 16246,
+      "triangles": 22548,
       "slots": [
         "pants",
         "secondary",

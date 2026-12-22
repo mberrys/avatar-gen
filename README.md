@@ -165,7 +165,7 @@ How it fits together:
 1. **Bake, offline** (`kit/bake.py`, then `kit/pack.ts`): Blender models each part
    once per body or head shape and exports it with anchors (where hands can reach)
    and sockets (where the next part goes). Materials are named colour *slots*
-   (`skin`, `top`, `accent`), not colours. The result, `assets/kit/` (11 MB), is committed.
+   (`skin`, `top`, `accent`), not colours. The result, `assets/kit/` (16 MB), is committed.
 2. **Assemble, on the server** (`src/avatar/assemble.ts`): picks the parts a persona's
    spec names, hangs them on the rig, fills the slots, and embeds the idle program.
    Takes well under a second.
@@ -191,6 +191,13 @@ the palest Monk tones look white on a whole clay head. The persona keeps the ori
 arm is two rigid segments that meet at a round elbow. Arms stretch a little for far
 reaches, as clay does. A seated avatar rolls its chair and turns the wheels where a standing
 one would step or bounce.
+
+**Keeping parts out of each other.** Assembly measures the outline of the finished body
+and of the head with its hair (`src/avatar/solid.ts`), and hands, elbows and forearms go around
+both in every clip. Parts can also carry pieces that depend on what else is worn: a node called
+`torso~bag` is kept only with a backpack and `torso~!bag` only without one (the list of
+conditions is in `src/avatar/assemble.ts`). Whoever holds something in the right hand skips clips
+that would bring it to their head.
 
 **Clips** (`src/avatar/clips.ts`) are keyed curves, not baked Blender transforms: a hand
 pushing up glasses has to land in a different place on every body and head. There are
