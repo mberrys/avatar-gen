@@ -1,0 +1,796 @@
+"""Bakes the clay parts library. Offline only: nothing at runtime needs Blender.
+
+    pip install "bpy==5.2.*"        # Python 3.13; or run inside Blender 5.2
+    python kit/bake.py out/kit-raw [only-this-file ...]
+    npm run kit:pack                # quantize into assets/kit and write the manifest
+
+One .glb per option (`hair-short.glb`). Inside it, one top-level node per fit
+(`hair/short@round`), whose children are named after RIG NODES (`head`, `hand_R`...).
+A part never knows about other parts: the assembler (src/avatar/assemble.ts) moves each
+child's meshes under the rig node of that name.
+
+  socket_<node>   rest position of a rig node, relative to its parent
+  anchor_<name>   a point hands can reach, relative to the rig node it sits under
+
+Materials are colour slots (`skin`, `top`, `accent`...), not colours. src/avatar/colors.ts
+maps slots to a persona's palette, so one part serves every persona.
+
+Shapes and proportions come from the approved style (style-reference/build_avatar.py).
+Blender axes here: Z up, the avatar faces -Y, so its LEFT is +X.
+"""
+import math
+import os
+import sys
+
+import bpy  # first: the pip build of Blender registers bmesh and mathutils
+import bmesh
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+
+args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+OUT = os.path.abspath(args[0] if args else "out/kit-raw")
+ONLY = set(args[1:])
+
+# ---------------------------------------------------------------- tables
+FLOOR_GAP = 0.13
+BODY = {  # half-extents x, y, z; top taper (1 = none); arm thickness
+    "bean": (0.55, 0.45, 0.62, 0.82, 1.0),
+    "round": (0.62, 0.55, 0.60, 1.0, 1.0),
+    "pear": (0.62, 0.52, 0.62, 0.65, 1.0),
+    "tall": (0.48, 0.41, 0.75, 0.9, 0.95),
+    "stocky": (0.66, 0.53, 0.60, 0.97, 1.1),
+    "broad": (0.62, 0.47, 0.65, 1.12, 1.1),
+    "fat": (0.76, 0.68, 0.64, 0.86, 1.15),
+}
+HEAD = {
+    "round": (0.62, 0.60, 0.59),
+    "oval": (0.56, 0.56, 0.66),
+    "square": (0.62, 0.58, 0.58),
+    "egg": (0.58, 0.58, 0.66),
+}
+EXPRESSIONS = ("smile", "grin", "focused", "curious", "calm", "determined", "surprised")
+UPPER, FORE = 0.36, 0.38  # shoulder to elbow, elbow to hand centre
+LUMP = 0.03  # clay; softer materials are flattened at runtime by roughness only
+SIDES = ((1, "L"), (-1, "R"))
+
+# ---------------------------------------------------------------- mesh helpers
+_lump = bpy.data.textures.new("clay_lumps", "CLOUDS")
+_lump.noise_scale = 0.1
+_dent = bpy.data.textures.new("clay_dents", "CLOUDS")
+_dent.noise_scale = 0.55
+
+
+def slot(name):
+    m = bpy.data.materials.get(name)
+    if m is None:
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.88
+    return m
+
+
+class Part:
+    """Collects finished pieces per rig node, then writes them relative to that node."""
+
+    def __init__(self, pid):
+        self.id, self.nodes, self.points = pid, {}, []
+
+    def add(self, node, obj, pivot):
+        self.nodes.setdefault((node, tuple(pivot)), []).append(obj)
+
+    def socket(self, node, pos):
+        self.points.append((None, f"socket_{node}", Vector(pos)))
+
+    def anchor(self, node, name, pos, pivot=(0, 0, 0), scale=1.0):
+        self.points.append((node, f"anchor_{name}", Vector(pos) - Vector(pivot), scale))
+
+
+PART, NODE, PIVOT = None, None, Vector()
+
+
+def on(node, pivot=(0, 0, 0)):
+    """Everything built after this belongs to `node`, whose origin is at `pivot`."""
+    global NODE, PIVOT
+    NODE, PIVOT = node, Vector(pivot)
+
+
+def finish(o, color, lumps=1.0, keep=0.5):
+    for p in o.data.polygons:
+        p.use_smooth = True
+    o.data.materials.clear()
+    o.data.materials.append(slot(color))
+    if lumps > 0:
+        d = o.modifiers.new("lumps", "DISPLACE")
+        d.texture, d.texture_coords, d.strength, d.mid_level = _lump, "GLOBAL", LUMP * lumps, 0.5
+        if lumps >= 0.5:  # broad thumb dents on the big shapes
+            d = o.modifiers.new("dents", "DISPLACE")
+            d.texture, d.texture_coords, d.strength, d.mid_level = _dent, "GLOBAL", LUMP * lumps * 3, 0.5
+    if keep < 1:
+        o.modifiers.new("decimate", "DECIMATE").ratio = keep
+    PART.add(NODE, o, PIVOT)
+    return o
+
+
+def aim(o, direction):
+    o.rotation_mode = "QUATERNION"
+    o.rotation_quaternion = Vector((0, 0, 1)).rotation_difference(Vector(direction).normalized())
+
+
+def blob(loc, scale, color, rot=(0, 0, 0), lumps=1.0, seg=32, normal=None, keep=0.6):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=seg, ring_count=seg // 2, radius=1, location=loc, rotation=rot)
+    o = bpy.context.object
+    o.data.transform(Matrix.Diagonal((*scale, 1.0)))
+    if normal is not None:
+        aim(o, normal)
+    return finish(o, color, lumps, keep)
+
+
+def torus(loc, major, minor, color, rot=(0, 0, 0), scale=(1, 1, 1), lumps=0.0, half=False, seg=48, normal=None):
+    bpy.ops.mesh.primitive_torus_add(major_radius=major, minor_radius=minor, major_segments=seg, minor_segments=12,
+                                     location=loc, rotation=rot)
+    o = bpy.context.object
+    if half:  # keep the local +Y half
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.y < -1e-4], context="VERTS")
+        bm.to_mesh(o.data)
+        bm.free()
+    o.data.transform(Matrix.Diagonal((*scale, 1.0)))
+    if normal is not None:
+        aim(o, normal)
+    return finish(o, color, lumps, 1.0)
+
+
+def box(loc, dims, color, rot=(0, 0, 0), bevel=0.03, lumps=0.0):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=loc, rotation=rot)
+    o = bpy.context.object
+    o.data.transform(Matrix.Diagonal((*dims, 1.0)))
+    b = o.modifiers.new("bevel", "BEVEL")
+    b.width, b.segments = min(bevel, min(dims) * 0.49), 4
+    return finish(o, color, lumps, 1.0)
+
+
+def smooth_path(points, steps):
+    """Catmull-Rom through the points."""
+    p = [Vector(q) for q in points]
+    p = [p[0] * 2 - p[1]] + p + [p[-1] * 2 - p[-2]]
+    out = []
+    for i in range(1, len(p) - 2):
+        for k in range(steps):
+            t = k / steps
+            a, b, c, d = p[i - 1:i + 3]
+            out.append(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3))
+    return out + [p[-2]]
+
+
+def tube(points, r, color, lumps=0.0, sides=10, steps=5, keep=1.0):
+    """One rounded strand through the points, so nothing reads as stacked segments. `r` may be a list."""
+    path = smooth_path(points, steps)
+    radii = r if isinstance(r, (list, tuple)) else [r] * len(points)
+    n = len(path)
+
+    def rad(i):
+        x = i / (n - 1) * (len(radii) - 1)
+        k = min(int(x), len(radii) - 2)
+        return radii[k] + (radii[k + 1] - radii[k]) * (x - k)
+
+    rings = []
+    first, last = (path[1] - path[0]).normalized(), (path[-1] - path[-2]).normalized()
+    for a in (80, 55, 25):  # rounded start
+        a = math.radians(a)
+        rings.append((path[0] - first * rad(0) * math.sin(a), rad(0) * math.cos(a), first))
+    for i in range(n):
+        d = (path[min(i + 1, n - 1)] - path[max(i - 1, 0)]).normalized()
+        rings.append((path[i], rad(i), d))
+    for a in (25, 55, 80):
+        a = math.radians(a)
+        rings.append((path[-1] + last * rad(n - 1) * math.sin(a), rad(n - 1) * math.cos(a), last))
+    side = first.orthogonal().normalized()
+    verts, faces = [], []
+    for c, rr, d in rings:
+        side = (side - d * side.dot(d)).normalized()
+        up = d.cross(side)
+        for k in range(sides):
+            a = 2 * math.pi * k / sides
+            verts.append(c + (side * math.cos(a) + up * math.sin(a)) * rr)
+    for i in range(len(rings) - 1):
+        for k in range(sides):
+            k2 = (k + 1) % sides
+            faces.append((i * sides + k, i * sides + k2, (i + 1) * sides + k2, (i + 1) * sides + k))
+    faces += [tuple(reversed(range(sides))), tuple((len(rings) - 1) * sides + k for k in range(sides))]
+    me = bpy.data.meshes.new("tube")
+    me.from_pydata(verts, [], faces)
+    o = bpy.data.objects.new("tube", me)
+    bpy.context.collection.objects.link(o)
+    return finish(o, color, lumps, keep)
+
+
+def evaluated(o):
+    dg = bpy.context.evaluated_depsgraph_get()
+    dg.update()
+    me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), depsgraph=dg)
+    me.transform(o.matrix_world)
+    return me
+
+
+# ---------------------------------------------------------------- the body: torso, arms, legs
+class Body:
+    def __init__(self, shape):
+        self.bx, self.by, self.bz, self.taper, self.arm = BODY[shape]
+        self.z = self.bz + FLOOR_GAP
+        self.pivot = Vector((0, 0, self.z - self.bz * 0.75))
+        self.neck = Vector((0, 0, self.z + self.bz))
+        sh = self.z + 0.27 * self.bz / 0.62
+        self.shoulder = {s: Vector(((self.r(sh, "x") + 0.02) * s, -0.04, sh)) for s in (1, -1)}
+        self.leg_x = 0.2 * self.bx / 0.55
+
+    def r(self, z, axis):  # half-width at height z
+        t = max(-1.0, min(1.0, (z - self.z) / self.bz))
+        k = 1 + (self.taper - 1) * (t + 1) / 2
+        return (self.bx if axis == "x" else self.by) * k * math.sqrt(max(0.0, 1 - t * t))
+
+    def front(self, x, z, out=0.0):  # a point on the front of the body
+        rx, ry = self.r(z, "x"), self.r(z, "y")
+        return Vector((x, -ry * math.sqrt(max(0.0, 1 - (x / rx) ** 2)) - out, z))
+
+
+def outfit(top, shape):
+    b = Body(shape)
+    P, r = PART, b.r
+    z = b.z
+
+    on("torso", b.pivot)
+    o = blob((0, 0, z), (b.bx, b.by, b.bz), "top", seg=48, keep=0.55)
+    for v in o.data.vertices:  # taper towards the shoulders
+        k = 1 + (b.taper - 1) * (v.co.z / b.bz + 1) / 2
+        v.co.x *= k
+        v.co.y *= k
+    ring_z = z + b.bz * 0.76
+    ring = r(ring_z, "x") * 1.02
+    hem_z = z - b.bz * 0.71
+    if top == "hoodie":
+        torus((0, 0.07, ring_z), ring, 0.13, "top", rot=(math.radians(-12), 0, 0), scale=(1, 1, 0.85), lumps=1.0)
+        torus((0, 0, hem_z), r(hem_z, "x") - 0.01, 0.07, "top85", scale=(1, b.by / b.bx, 1), lumps=0.6)
+        hz = z + b.bz * 0.55
+        blob((0, r(hz, "y") + 0.03, hz), (0.33, 0.17, 0.25), "top")
+    else:  # tee
+        torus((0, 0, ring_z + 0.03), ring * 0.98, 0.06, "top85", scale=(1, b.by / b.bx, 1), lumps=0.5)
+        torus((0, 0, hem_z), r(hem_z, "x") - 0.005, 0.045, "top85", scale=(1, b.by / b.bx, 1), lumps=0.5)
+
+    for s, S in SIDES:
+        sh, a = b.shoulder[s], b.arm
+        # Two rigid segments that meet inside one round elbow. Baked hanging straight down from their joint.
+        el, ha = sh - Vector((0, 0, UPPER)), sh - Vector((0, 0, UPPER + FORE))
+        up_r, el_r, wr_r = 0.135 * a, 0.122 * a, 0.112 * a
+        on(f"upperarm_{S}", sh)
+        P.socket(f"upperarm_{S}", sh - b.pivot)
+        if top == "hoodie":
+            tube([sh, sh.lerp(el, 0.5), el], [up_r, up_r * 0.98, el_r], "top", lumps=0.5, sides=20, steps=6, keep=0.7)
+        else:
+            tube([sh, sh.lerp(el, 0.4), sh.lerp(el, 0.62)], [up_r, up_r * 1.02, up_r * 1.04], "top", lumps=0.5,
+                 sides=20, steps=6, keep=0.7)
+            torus(sh.lerp(el, 0.84), up_r * 0.98, 0.03, "top85", lumps=0.3, seg=28)
+            tube([sh.lerp(el, 0.5), el], [0.105 * a, 0.1 * a], "skin", lumps=0.4, sides=18, steps=6, keep=0.7)
+        on(f"forearm_{S}", el)
+        if top == "hoodie":
+            tube([el, el.lerp(ha, 0.4), el.lerp(ha, 0.72)], [el_r, el_r * 0.97, wr_r], "top", lumps=0.5, sides=20,
+                 steps=6, keep=0.7)
+            torus(el.lerp(ha, 0.76), 0.098 * a, 0.04, "top85", lumps=0.3, seg=28)
+        else:
+            tube([el, el.lerp(ha, 0.5), el.lerp(ha, 0.9)], [0.1 * a, 0.097 * a, 0.088 * a], "skin", lumps=0.4, sides=18,
+                 steps=6, keep=0.7)
+        wrist = 0.56 if top == "hoodie" else 0.62
+        P.anchor(f"forearm_{S}", f"wrist_{S}", el.lerp(ha, wrist), el, (wr_r if top == "hoodie" else 0.093 * a) * 1.02)
+        on(f"hand_{S}", ha)
+        blob(ha, (0.12 * a, 0.12 * a, 0.11 * a), "skin")
+
+        on(f"leg_{S}", (b.leg_x * s, 0, 0.32))
+        P.socket(f"leg_{S}", (b.leg_x * s, 0, 0.32))
+        tube([(b.leg_x * s, 0, 0.34), (b.leg_x * s, 0, 0.14)], 0.15 * a, "top45", lumps=0.8, sides=18, keep=0.7)
+        heel = Vector((b.leg_x * s, 0.12, 0.03))
+        on(f"foot_{S}", heel)
+        P.socket(f"foot_{S}", heel - Vector((b.leg_x * s, 0, 0.32)))
+        blob((b.leg_x * s, -0.07, 0.10), (0.17 * a, 0.25, 0.11), "secondary")
+
+        # Where hands go. Hand centres, clear of this body, in torso space.
+        side_z = z - b.bz * 0.42
+        T = lambda name, p: P.anchor("torso", f"{name}_{S}", p, b.pivot)  # noqa: E731
+        hang_z = sh.z - 0.69
+        T("hang", (max(r(hang_z, "x") + 0.16, sh.x * s + 0.12) * s, -0.12, hang_z))
+        T("hips", ((r(z - 0.1, "x") + 0.05) * s, -0.16, z - 0.14))
+        T("front", b.front(0.27 * s, z + b.bz * 0.1, 0.17))
+        T("carry", (max(r(side_z, "x") + 0.16, sh.x * s + 0.12) * s, -0.24, max(sh.z - 0.5, 0.53)))
+        T("view", b.front(0.24 * s, z + b.bz * 0.5, 0.27))  # hold up a wrist or a prop to look at it
+        T("chest", b.front(0.13 * s, z + b.bz * 0.33, 0.13))
+        T("up", (sh.x + 0.34 * s, -0.16, sh.z + 0.42))
+    P.socket("torso", b.pivot)
+    P.socket("head", b.neck - b.pivot)
+    lap_z = z - b.bz * 0.19
+    P.socket("prop_lap", Vector((0, -r(lap_z, "y") + 0.02, lap_z)) - b.pivot)
+
+
+# ---------------------------------------------------------------- the head and everything on it
+NECK = Vector((0, 0, 1.37))  # where the head node sits while baking (the bean body's neck)
+_heads = {}
+
+
+class Head:
+    def __init__(self, shape):
+        self.shape = shape
+        self.hx, self.hy, self.hz = HEAD[shape]
+        self.c = NECK + Vector((0, 0, self.hz * 0.62))
+        self.tree = None
+
+    def normal(self, x, dz):
+        q = max(0.0, 1 - (x / self.hx) ** 2 - (dz / self.hz) ** 2)
+        return Vector((x / self.hx ** 2, -math.sqrt(q) / self.hy, dz / self.hz ** 2)).normalized()
+
+    def drop(self, p, n, out):  # onto the real, lumpy surface, so nothing floats or sinks
+        hit = self.tree.ray_cast(p + n * 0.4, -n)[0]
+        return (hit if hit is not None else p) + n * out
+
+    def face(self, x, dz, out=0.0):  # a point on the front of the head
+        q = max(0.0, 1 - (x / self.hx) ** 2 - (dz / self.hz) ** 2)
+        return self.drop(self.c + Vector((x, -self.hy * math.sqrt(q), dz)), self.normal(x, dz), out)
+
+    def around(self, deg, s, dz, out):  # a point round the head, deg from straight ahead
+        c = math.sqrt(max(0.0, 1 - (dz / self.hz) ** 2))
+        a = math.radians(deg)
+        p = Vector((self.hx * c * math.sin(a) * s, -self.hy * c * math.cos(a), dz))
+        n = Vector((p.x / self.hx ** 2, p.y / self.hy ** 2, dz / self.hz ** 2)).normalized()
+        return self.drop(self.c + p, n, out)
+
+
+def square_off(o, h, amount=0.12):
+    """Push a sphere towards a soft box, for the square head and what sits on it."""
+    if h.shape != "square":
+        return
+    for v in o.data.vertices:
+        n = v.co.normalized()
+        v.co *= 1 + amount * (1 - max(abs(n.x), abs(n.z), abs(n.y))) * 1.6
+
+
+def egg(o, h):
+    if h.shape != "egg":
+        return
+    for v in o.data.vertices:  # narrower at the top
+        t = max(-1.0, min(1.0, v.co.z / h.hz))
+        k = 1 - 0.09 * t
+        v.co.x *= k
+        v.co.y *= k
+
+
+def skull(h):
+    o = blob(h.c, (h.hx, h.hy, h.hz), "skin", seg=48, lumps=0.6, keep=0.6)
+    square_off(o, h)
+    egg(o, h)
+    return o
+
+
+def get_head(shape):
+    if shape not in _heads:
+        global PART
+        keep, PART = PART, Part("tmp")
+        on("head", NECK)
+        h = Head(shape)
+        me = evaluated(skull(h))
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        h.tree = BVHTree.FromBMesh(bm)
+        PART = keep
+        _heads[shape] = h
+    return _heads[shape]
+
+
+def head(_, shape):
+    h, P = get_head(shape), PART
+    on("head", NECK)
+    skull(h)
+    for s, _S in SIDES:
+        blob(h.face(0.37 * s, -0.17, 0.004), (0.085, 0.055, 0.014), "cheek", lumps=0, normal=h.normal(0.37 * s, -0.17), seg=20)
+    blob(h.face(0, -0.09, 0.01), (0.055, 0.05, 0.045), "nose", lumps=0, seg=20)
+    for n in ("eyes", "brows"):
+        P.socket(n, h.c - NECK)
+    A = lambda name, p: P.anchor("head", name, p, NECK)  # noqa: E731
+    A("bridge_L", h.face(0.12, -0.13, 0.22))
+    A("bridge_R", h.face(-0.12, -0.13, 0.22))
+    A("chin_L", h.face(0.1, -h.hz * 0.72, 0.13))
+    A("chin_R", h.face(-0.1, -h.hz * 0.72, 0.13))
+    A("mouth_L", h.face(0.06, -0.27, 0.15))
+    A("mouth_R", h.face(-0.06, -0.27, 0.15))
+    for s, S in SIDES:
+        A(f"crown_{S}", h.around(62, s, h.hz * 0.42, 0.18))
+        A(f"ear_{S}", h.around(84, s, -0.02, 0.16))
+
+
+EYE_X = 0.23
+
+
+def eyes(style, shape):
+    h, P = get_head(shape), PART
+    big = 1.16 if style == "round" else 1.0
+    ex, ey, ez = 0.062 * big, 0.035, 0.075 * (1.08 if style == "round" else 1.0)
+    for s, S in SIDES:
+        p = h.face(EYE_X * s, 0, 0.02)
+        on(f"eye_{S}", p)
+        P.socket(f"eye_{S}", p - h.c)
+        blob(p, (ex, ey, ez), "eye", lumps=0, seg=24)
+        blob(p + Vector((0.022, -0.03, 0.03)), (0.02 * big, 0.012, 0.02 * big), "glint", lumps=0, seg=14)
+        if style == "round":
+            blob(p + Vector((-0.02, -0.032, -0.03)), (0.01, 0.007, 0.01), "glint", lumps=0, seg=10)
+        blob(h.face(EYE_X * s, 0, 0.004), (ex * 1.25, 0.024, ez * 1.25), "eye_ring", lumps=0, seg=24)
+    if style != "glasses":
+        return
+    on("head", NECK)
+    for s, _S in SIDES:
+        torus(h.face(EYE_X * s, 0, 0.075), 0.155, 0.022, "glasses", rot=(math.radians(90), 0, math.radians(14 * s)))
+        start = math.degrees(math.asin((EYE_X + 0.15) / h.hx))
+        tube([h.face((EYE_X + 0.15) * s, 0, 0.07)] + [h.around(start + (82 - start) * k / 3, s, 0, 0.045) for k in (1, 2, 3)],
+             0.016, "glasses", sides=8)
+    tube([h.face(-0.075, 0.02, 0.085), h.face(0, 0.02, 0.09), h.face(0.075, 0.02, 0.085)], 0.018, "glasses", sides=8)
+
+
+BROWS = {  # height of the inner and outer end, for the left then the right brow
+    "curious": ((0.265, 0.295), (0.24, 0.225)),
+    "smile": ((0.265, 0.25), (0.265, 0.25)),
+    "grin": ((0.29, 0.265), (0.29, 0.265)),
+    "calm": ((0.24, 0.225), (0.24, 0.225)),
+    "focused": ((0.222, 0.242), (0.222, 0.242)),
+    "determined": ((0.212, 0.255), (0.212, 0.255)),
+    "surprised": ((0.33, 0.31), (0.33, 0.31)),
+}
+
+
+def expression(expr, shape):
+    h, P = get_head(shape), PART
+    for (s, S), (inner, outer) in zip(SIDES, BROWS[expr]):
+        a, b = (h.face(0.13 * s, inner, 0.012), h.face(0.31 * s, outer, 0.012))
+        mid = h.face(0.22 * s, (inner + outer) / 2 + (0.0 if expr in ("focused", "determined") else 0.012), 0.014)
+        c = (a + b) / 2
+        on(f"brow_{S}", c)
+        P.socket(f"brow_{S}", c - h.c)
+        tube([a, mid, b], 0.026, "brow", sides=10)
+
+    x0 = 0.04 if expr == "curious" else 0.0
+    m = h.face(x0, -0.26, 0.004)
+    on("mouth", m)
+    P.socket("mouth", m - NECK)
+
+    def line(w, bow, r, dz=-0.26):  # bow > 0 smiles
+        tube([h.face(w * k, dz + bow * (k * k - 0.5), 0.004) for k in (-1, -0.55, 0, 0.55, 1)], r, "mouth", sides=8, steps=4)
+
+    if expr == "curious":
+        blob(m, (0.05, 0.018, 0.04), "mouth", lumps=0, seg=20)
+    elif expr == "surprised":
+        blob(m, (0.055, 0.02, 0.07), "mouth", lumps=0, seg=20)
+    elif expr == "smile":
+        line(0.12, 0.055, 0.017)
+    elif expr == "calm":
+        line(0.075, 0.025, 0.015)
+    elif expr == "focused":
+        line(0.065, 0.006, 0.015)
+    elif expr == "determined":
+        line(0.085, -0.012, 0.018)
+    else:  # grin: an open half-moon with a row of teeth
+        for color, zs, dy, cut in (("mouth", 1.0, 0.0, 0.0), ("white", 0.32, -0.006, 0.0)):
+            bpy.ops.mesh.primitive_uv_sphere_add(segments=28, ring_count=14, radius=1, location=m + Vector((0, dy, 0.03)))
+            o = bpy.context.object
+            o.data.transform(Matrix.Diagonal((0.125 if color == "mouth" else 0.1, 0.024, 0.11 * zs, 1)))
+            bm = bmesh.new()
+            bm.from_mesh(o.data)
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, cut),
+                                   plane_no=(0, 0, 1), clear_outer=True)
+            bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+            bm.to_mesh(o.data)
+            bm.free()
+            n = h.normal(0, -0.24)
+            o.rotation_euler = (math.atan2(n.z, -n.y), 0, 0)
+            finish(o, color, 0, 1.0)
+
+
+def cap_mass(h, node, grow, cut_z, slope, color="hair", lumps=1.0, dz=0.01):
+    """A solid cap sunk into the scalp, cut by a tilted plane: no hollow shell to see into."""
+    on(node, NECK)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1, location=h.c + Vector((0, 0.02, dz)))
+    o = bpy.context.object
+    o.data.transform(Matrix.Diagonal((h.hx * grow, h.hy * (grow + 0.01), h.hz * (grow + 0.01), 1.0)))
+    square_off(o, h)
+    egg(o, h)
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, cut_z - 0.01),
+                           plane_no=Vector((0, slope, 1)).normalized(), clear_inner=True)
+    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+    bm.to_mesh(o.data)
+    bm.free()
+    return finish(o, color, lumps, 0.6)
+
+
+def hairline(h, cut_z, slope, count):
+    """Points where the cut plane meets the head, all the way round."""
+    for i in range(count):
+        a = 2 * math.pi * i / count
+        dz = 0.0
+        for _ in range(30):
+            c = math.sqrt(max(0.0, 1 - (dz / h.hz) ** 2))
+            dz = cut_z - slope * (-h.hy * c * math.cos(a) - 0.02)
+        yield i, math.degrees(a), dz
+
+
+# Pieces on `hair_top` are left out when headwear covers the crown.
+def hair(style, shape):
+    h, P = get_head(shape), PART
+    if style == "short":
+        cap_mass(h, "hair_top", 1.075, 0.14, 0.62)
+        on("head", NECK)
+        for i, a, dz in hairline(h, 0.14, 0.62, 18):
+            r = 0.105 + 0.02 * math.sin(i * 2.4)
+            blob(h.around(a, 1, dz, 0.015) + Vector((0, 0, 0.02)), (r, r, r * 0.78), "hair", seg=20)
+        on("hair_top", NECK)
+        for x, y, z, r in [(-0.2, -0.3, 0.52, 0.17), (0.08, -0.36, 0.53, 0.19), (0.3, -0.24, 0.47, 0.15)]:
+            blob(h.c + Vector((x, y, z * h.hz / 0.59)), (r, r * 0.9, r * 0.6), "hair")
+    elif style == "mohawk":
+        cap_mass(h, "head", 1.018, 0.2, 0.5, lumps=0.4)  # close-cropped sides
+        on("hair_top", NECK)
+        for i in range(9):  # a crest from the forehead to the nape
+            t = i / 8
+            e = math.radians(48 + 147 * t)
+            n = Vector((0, -math.cos(e), math.sin(e)))
+            p = h.c + Vector((0, n.y * h.hy, n.z * h.hz))
+            r = 0.115 + 0.075 * math.sin(math.pi * min(1, t * 1.15 + 0.08))
+            blob(p + n * r * 0.35, (r * 0.72, r * 0.95, r * 1.12), "hair", normal=n)
+    elif style == "bob":
+        # One soft mass to the jaw with the face carved out of it, then a fringe.
+        on("head", NECK)
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=32, radius=1, location=h.c + Vector((0, 0.03, 0.0)))
+        o = bpy.context.object
+        for v in o.data.vertices:
+            low = max(0.0, -v.co.z)
+            v.co = Vector((v.co.x * h.hx * (1.2 + 0.14 * low), v.co.y * h.hy * (1.22 + 0.04 * low), v.co.z * h.hz * 1.17))
+        square_off(o, h, 0.06)
+        bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=1, depth=1.2, location=h.c + Vector((0, -h.hy - 0.12, -0.17)),
+                                            rotation=(math.radians(90), 0, 0))
+        cut = bpy.context.object
+        cut.data.transform(Matrix.Diagonal((h.hx * 0.80, h.hz * 0.72, 1, 1)))
+        bpy.ops.mesh.primitive_cube_add(size=3, location=h.c + Vector((0, 0, -h.hz * 0.72 - 1.5)))
+        floor = bpy.context.object
+        for tool in (cut, floor):
+            m = o.modifiers.new("cut", "BOOLEAN")
+            m.operation, m.object, m.solver = "DIFFERENCE", tool, "EXACT"
+        m = o.modifiers.new("remesh", "REMESH")
+        m.mode, m.voxel_size = "VOXEL", 0.03
+        m = o.modifiers.new("soften", "SMOOTH")
+        m.factor, m.iterations = 0.6, 8
+        me = evaluated(o)
+        for x in (o, cut, floor):
+            bpy.data.objects.remove(x)
+        o = bpy.data.objects.new("bob", me)
+        bpy.context.collection.objects.link(o)
+        finish(o, "hair", 0.9, 0.28)
+        for x, dz, r in [(-0.36, 0.27, 0.13), (-0.19, 0.33, 0.15), (0.0, 0.35, 0.155), (0.19, 0.33, 0.15), (0.36, 0.27, 0.13)]:
+            blob(h.face(x, dz * h.hz / 0.59, 0.09), (r, r * 0.62, r * 0.85), "hair", seg=20)
+    elif style == "puffs":
+        cap_mass(h, "head", 1.05, 0.16, 0.6, lumps=0.8)
+        for s, S in SIDES:
+            c = h.c + Vector((h.hx * 0.80 * s, 0.05, h.hz * 0.72))
+            n = Vector((0.8 * s, 0.05, 0.62)).normalized()
+            on("head", NECK)
+            torus(c - n * 0.13, 0.12, 0.045, "accent", normal=n, seg=24)
+            blob(c + n * 0.10, (0.21, 0.21, 0.2), "hair", seg=32)
+            for i in range(11):  # clumps on the puff, evenly spread
+                y = 1 - 2 * (i + 0.5) / 11
+                q = math.sqrt(1 - y * y)
+                d = Vector((math.cos(i * 2.4) * q, math.sin(i * 2.4) * q, y))
+                blob(c + n * 0.10 + d * 0.145, (0.098, 0.098, 0.093), "hair", seg=16)
+            P.anchor("head", f"puff_{S}", c + Vector((0.13 * s, -0.24, -0.13)), NECK)
+        on("head", NECK)
+        for i, a, dz in hairline(h, 0.16, 0.6, 20):
+            r = 0.07 + 0.012 * math.sin(i * 2.4)
+            blob(h.around(a, 1, dz, 0.005) + Vector((0, 0, 0.02)), (r, r, r * 0.8), "hair", seg=16)
+    # bald: an empty part, so "bald" is a built option and not a missing one
+
+
+# ---------------------------------------------------------------- accessories
+def headphones(_, shape):
+    h, P = get_head(shape), PART
+    on("head", NECK)
+    r = h.hz * 1.085 + 0.05
+    torus(h.c + Vector((0, 0.02, 0.01)), r, 0.04, "secondary", rot=(math.radians(90), 0, 0),
+          scale=((h.hx * 1.075 + 0.045) / r, 1, 1.5), half=True, seg=64)
+    for s, S in SIDES:
+        x = abs(h.around(90, s, -0.02, 0).x)
+        c = h.c + Vector((0, 0.03, -0.02))
+        blob(c + Vector((x * s, 0, 0)), (0.07, 0.17, 0.2), "dark", lumps=0.5)
+        blob(c + Vector(((x + 0.07) * s, 0, 0)), (0.075, 0.15, 0.18), "secondary", lumps=0.5)
+        P.anchor("head", f"cup_{S}", c + Vector(((x + 0.21) * s, -0.04, 0)), NECK)
+
+
+def cap(_, shape):
+    h, P = get_head(shape), PART
+    cap_mass(h, "head", 1.075, 0.27, 0.3, color="secondary", lumps=0.7, dz=0.03)
+    on("head", NECK)
+    blob(h.c + Vector((0, 0.02, h.hz * 1.1 + 0.03)), (0.055, 0.055, 0.035), "secondary", lumps=0.3, seg=16)
+    front = h.face(0, h.hz * 0.68, 0)
+    # the brim: a flat, slightly drooping lens pushed into the front of the cap
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=40, ring_count=16, radius=1, location=front + Vector((0, -0.05, 0.0)),
+                                         rotation=(math.radians(-4), 0, 0))
+    o = bpy.context.object
+    o.data.transform(Matrix.Diagonal((h.hx * 0.80, 0.36, 0.045, 1)))
+    for v in o.data.vertices:
+        v.co.z -= 0.35 * v.co.x ** 2
+    finish(o, "secondary", 0.4, 0.8)
+    P.anchor("head", "brim_R", front + Vector((-0.5, 0.02, -0.03)), NECK)
+    P.anchor("head", "brim_L", front + Vector((0.5, 0.02, -0.03)), NECK)
+
+
+def lanyard(_, shape):
+    b, P = Body(shape), PART
+    on("torso", b.pivot)
+    f = b.bz / 0.62
+    path = [(0.26, 0.5, -0.07), (0.24, 0.41, 0.03), (0.19, 0.34, 0.03), (0.11, 0.28, 0.03), (0.0, 0.245, 0.03)]
+    left = [b.front(x, b.z + dz * f, out) for x, dz, out in path]
+    right = [Vector((-p.x, p.y, p.z)) for p in reversed(left[:-1])]
+    tube(left + right, 0.02, "secondary", sides=10, steps=4)
+    low = b.front(0, b.z + 0.25 * f, 0.02)
+    on("badge", low)
+    P.socket("badge", low - b.pivot)
+    box(low + Vector((0, -0.02, -0.075)), (0.13, 0.025, 0.16), "white", rot=(math.radians(-12), 0, 0), bevel=0.02)
+    blob(low + Vector((0, -0.035, -0.07)), (0.035, 0.01, 0.035), "primary", lumps=0, seg=16)
+    P.anchor("torso", "badge_L", low + Vector((0.08, -0.15, -0.12)), b.pivot)
+    P.anchor("torso", "badge_R", low + Vector((-0.08, -0.15, -0.12)), b.pivot)
+
+
+def watch(_, __):
+    # Baked around an arm of radius 1/8, along Z; the wrist anchor's scale is the real radius.
+    on("watch", (0, 0, 0))
+    R = 0.125
+    torus((0, 0, 0), R + 0.006, 0.02, "accent", scale=(1, 1, 2.2), seg=32)
+    n = Vector((0, -1, 0))  # dial on the front of a hanging arm: up and out once the elbow bends
+    blob(n * (R + 0.014), (0.062, 0.062, 0.03), "white", lumps=0, normal=n, seg=24)
+    blob(n * (R + 0.034), (0.045, 0.045, 0.014), "dark", lumps=0, normal=n, seg=20)
+
+
+# ---------------------------------------------------------------- props
+def laptop(_, __):
+    P = PART
+    on("prop_lap", (0, 0, 0))
+    depth, width, lid_h, tilt = 0.34, 0.6, 0.3, math.radians(20)
+    box((0, -depth / 2, 0), (width, depth, 0.05), "prop", bevel=0.022)
+    hinge = Vector((0, -depth, 0))
+    up = Vector((0, -math.sin(tilt), math.cos(tilt)))
+    box(hinge + up * (lid_h / 2), (width, 0.04, lid_h), "prop", rot=(tilt, 0, 0), bevel=0.018)
+    out = Vector((0, -math.cos(tilt), -math.sin(tilt)))
+    blob(hinge + up * (lid_h / 2) + out * 0.02, (0.06, 0.012, 0.06), "secondary", rot=(tilt, 0, 0), lumps=0, seg=20)
+    for s, S in SIDES:
+        P.anchor("prop_lap", f"hold_{S}", (0.345 * s, -0.19, -0.03))
+        P.anchor("prop_lap", f"keys_{S}", (0.15 * s, -0.13, 0.10))
+
+
+def phone(_, __):
+    on("hand_R", (0, 0, 0))
+    rot = (math.radians(-14), 0, math.radians(16))
+    M = Matrix.Rotation(rot[2], 3, "Z") @ Matrix.Rotation(rot[0], 3, "X")
+    c = Vector((0.03, -0.075, 0.13))
+    box(c, (0.19, 0.034, 0.34), "prop", rot=rot, bevel=0.03)
+    box(c + M @ Vector((0, 0.016, 0)), (0.16, 0.012, 0.30), "screen", rot=rot, bevel=0.02)
+    blob(c + M @ Vector((0.05, -0.018, 0.115)), (0.022, 0.022, 0.01), "dark", lumps=0, normal=M @ Vector((0, -1, 0)), seg=14)
+    blob(c + M @ Vector((0, -0.018, -0.01)), (0.032, 0.032, 0.008), "secondary", lumps=0, normal=M @ Vector((0, -1, 0)), seg=18)
+    # a thumb over the edge, so the phone is held and not stuck on
+    tube([c + M @ Vector((-0.07, -0.0, -0.14)), c + M @ Vector((-0.085, -0.045, -0.10)), c + M @ Vector((-0.045, -0.05, -0.075))],
+         0.032, "skin", sides=10)
+
+
+def shopping_bag(_, __):
+    on("dangle_hand_R", (0, 0, 0))  # swings from the hand
+    top = -0.17
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, top - 0.16))
+    o = bpy.context.object
+    o.data.transform(Matrix.Diagonal((0.36, 0.18, 0.32, 1.0)))
+    for v in o.data.vertices:
+        if v.co.z < 0:
+            v.co.x *= 0.9
+    b = o.modifiers.new("bevel", "BEVEL")
+    b.width, b.segments = 0.03, 4
+    finish(o, "prop", 0.0, 1.0)
+    box((0, 0, top + 0.0), (0.33, 0.16, 0.012), "dark", bevel=0.004)
+    for y in (-0.075, 0.075):
+        tube([(-0.09, y, top - 0.02), (-0.075, y * 0.8, top + 0.12), (0, y * 0.3, top + 0.2), (0.075, y * 0.8, top + 0.12),
+              (0.09, y, top - 0.02)], 0.014, "white", sides=8)
+    blob((0, -0.097, top - 0.16), (0.07, 0.012, 0.07), "white", lumps=0, seg=20)
+
+
+def thumb(_, __):
+    on("hand_R", (0, 0, 0))
+    # Short, wide and off to the side, over curled fingers: it must never read as another gesture.
+    tube([(0.075, 0.0, 0.05), (0.085, 0.005, 0.1), (0.1, 0.01, 0.145)], [0.07, 0.066, 0.062], "skin", lumps=0.3, sides=16)
+    for z in (0.045, -0.005, -0.055):
+        tube([(-0.075, -0.085, z), (0.0, -0.115, z), (0.075, -0.09, z)], 0.032, "skin", lumps=0.2, sides=10)
+
+
+# ---------------------------------------------------------------- what to bake
+HEADS, BODIES, ANY = tuple(HEAD), tuple(BODY), ("any",)
+JOBS = (
+    [("outfit", t, outfit, BODIES) for t in ("hoodie", "tee")]
+    + [("head", "base", head, HEADS)]
+    + [("hair", s, hair, HEADS) for s in ("bald", "short", "mohawk", "bob", "puffs")]
+    + [("eyes", s, eyes, HEADS) for s in ("dots", "round", "glasses")]
+    + [("expression", e, expression, HEADS) for e in EXPRESSIONS]
+    + [("accessory", "headphones", headphones, HEADS), ("accessory", "cap", cap, HEADS),
+       ("accessory", "lanyard", lanyard, BODIES), ("accessory", "watch", watch, ANY)]
+    + [("prop", "laptop", laptop, ANY), ("prop", "phone", phone, ANY), ("prop", "shopping-bag", shopping_bag, ANY)]
+    + [("pose", "thumbs-up", thumb, ANY)]
+)
+
+
+def empty(name, parent=None, loc=(0, 0, 0), scale=1.0):
+    e = bpy.data.objects.new(name, None)
+    e.location, e.scale, e.parent = loc, (scale,) * 3, parent
+    bpy.context.collection.objects.link(e)
+    return e
+
+
+def write(part):
+    """Joins each node's pieces into one mesh (one primitive per colour slot) under its rig node."""
+    root = empty(part.id)
+    root["id"] = part.id  # Blender may rename duplicates; the id survives as an extra
+    kept, nodes = [root], {}
+
+    def node(name):
+        if name not in nodes:
+            nodes[name] = empty(f"{part.id}|{name}", root)
+            nodes[name]["node"] = name
+            kept.append(nodes[name])
+        return nodes[name]
+
+    for (name, pivot), objs in part.nodes.items():
+        bm, slots = bmesh.new(), []
+        for o in objs:
+            me = evaluated(o)
+            color = o.data.materials[0].name
+            if color not in slots:
+                slots.append(color)
+            for p in me.polygons:
+                p.material_index, p.use_smooth = slots.index(color), True
+            bm.from_mesh(me)
+            bpy.data.meshes.remove(me)
+        me = bpy.data.meshes.new(f"{part.id}|{name}")
+        bmesh.ops.translate(bm, verts=bm.verts[:], vec=-Vector(pivot))
+        bm.to_mesh(me)
+        bm.free()
+        for s in slots:
+            me.materials.append(slot(s))
+        o = bpy.data.objects.new(me.name, me)
+        o.parent = node(name)
+        bpy.context.collection.objects.link(o)
+        kept.append(o)
+    for on_node, name, pos, *scale in part.points:
+        e = empty(f"{part.id}|{on_node}|{name}", node(on_node) if on_node else root, pos, scale[0] if scale else 1.0)
+        e["point"] = name
+        kept.append(e)
+    return kept
+
+
+def main():
+    global PART
+    os.makedirs(OUT, exist_ok=True)
+    for slot_name, option, build, fits in JOBS:
+        file = f"{slot_name}-{option}"
+        if ONLY and file not in ONLY:
+            continue
+        for o in list(bpy.data.objects):
+            bpy.data.objects.remove(o)
+        kept = []
+        for fit in fits:
+            PART = Part(f"{slot_name}/{option}@{fit}")
+            build(option, fit)
+            kept += write(PART)
+        bpy.context.view_layer.update()
+        for o in bpy.context.scene.objects:
+            o.select_set(o in kept)
+        bpy.ops.export_scene.gltf(filepath=f"{OUT}/{file}.glb", export_format="GLB", use_selection=True, export_apply=False,
+                                  export_animations=False, export_extras=True, export_texcoords=False, export_yup=True)
+        tris = sum(len(p.vertices) - 2 for o in kept if o.type == "MESH" for p in o.data.polygons)
+        print(f"BAKED {file}: {len(fits)} fit(s), {tris // len(fits)} triangles each", flush=True)
+
+
+main()

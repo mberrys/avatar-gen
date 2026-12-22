@@ -1,0 +1,100 @@
+import { hexToRgb, type AvatarSpec } from "../persona/schema.js";
+
+/**
+ * Colour slots of the baked parts, filled from a persona.
+ *
+ * `faceColors` is a port of style-reference/face_colors.py (the approved rule): features
+ * follow the skin tone so they stay readable on every skin. A test holds the two equal.
+ */
+
+/** Halves go to the even neighbour, as in Python, so the port is exact. */
+const round = (x: number) => (x % 1 === 0.5 ? 2 * Math.round(x / 2) : Math.round(x));
+const toHex = (rgb: readonly number[]) =>
+  "#" + rgb.map((c) => Math.max(0, Math.min(255, round(c))).toString(16).padStart(2, "0")).join("");
+const linear = (c: number) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+
+export const linearRgb = (hex: string) => hexToRgb(hex).map(linear) as [number, number, number];
+
+export function luminance(hex: string): number {
+  const [r, g, b] = linearRgb(hex);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p) as [number, number];
+  return (x + 0.05) / (y + 0.05);
+}
+
+const mix = (a: string, b: string, t: number) => {
+  const [p, q] = [hexToRgb(a), hexToRgb(b)];
+  return toHex(p.map((c, i) => c + (q[i]! - c) * t));
+};
+const shade = (hex: string, f: number) => toHex(hexToRgb(hex).map((c) => c * f));
+
+/** Moves `color` toward `toward` until it reads against the skin. */
+function push(color: string, skin: string, floor: number, toward: string): string {
+  for (let i = 0; i <= 20; i++) {
+    const c = mix(color, toward, i / 20);
+    if (contrast(c, skin) >= floor) return c;
+  }
+  return toward;
+}
+
+const EYE = "#1b1420";
+const LIGHT = "#f4ece2";
+const DARK = "#1e1a1c";
+const WARM_BROW = "#d2a67c";
+
+export interface FaceColors {
+  eye: string;
+  glint: string;
+  /** Deep skin only: a light ring behind the eye. */
+  eye_ring: string | null;
+  brow: string;
+  mouth: string;
+  cheek: string;
+  nose: string;
+  glasses: string;
+}
+
+export function faceColors(skin: string, hair: string, palette: { secondary: string; accent: string }): FaceColors {
+  const deep = luminance(skin) < 0.18;
+  return {
+    eye: EYE,
+    glint: "#ffffff",
+    eye_ring: deep ? push(mix(skin, LIGHT, 0.45), EYE, 3, LIGHT) : null,
+    brow: push(hair, skin, 2, deep ? WARM_BROW : DARK),
+    mouth: deep ? push(mix(skin, "#d88a78", 0.5), skin, 2, "#f0b4a4") : push(mix(skin, "#6a2a28", 0.7), skin, 3, "#4a1e1e"),
+    cheek: mix(skin, deep ? "#c9523f" : "#e8604f", deep ? 0.42 : 0.5),
+    nose: push(skin, skin, 1.16, deep ? LIGHT : "#8a4a3a"),
+    glasses: ["#242430", palette.secondary, palette.accent, "#d9d2c8"].find((c) => contrast(c, skin) >= 2.5) ?? (deep ? LIGHT : DARK),
+  };
+}
+
+/** Slot name -> colour. A slot mapped to null is not drawn. */
+export function slotColors(spec: AvatarSpec): Record<string, string | null> {
+  const top = spec.outfit.color;
+  return {
+    ...faceColors(spec.skinTone, spec.hair.color, spec.palette),
+    skin: spec.skinTone,
+    hair: spec.hair.color,
+    top,
+    top85: shade(top, 0.85),
+    top45: shade(top, 0.45),
+    primary: spec.palette.primary,
+    secondary: spec.palette.secondary,
+    accent: spec.palette.accent,
+    prop: spec.prop.color,
+    dark: "#2d2d3a",
+    white: "#ffffff",
+    screen: "#dfe9f5",
+  };
+}
+
+const FINISH: Record<AvatarSpec["material"], number> = { clay: 0.88, plasticine: 0.7, "soft-vinyl": 0.45 };
+/** Slots that are glossier than the clay whatever the finish. */
+const GLOSSY: Record<string, number> = { eye: 0.35, glint: 0.3, glasses: 0.4, mouth: 0.5, prop: 0.55, screen: 0.4 };
+
+export function roughness(slot: string, material: AvatarSpec["material"]): number {
+  return Math.min(FINISH[material], GLOSSY[slot] ?? 1);
+}

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { prepareRun, type PreparedRun } from "./pipeline.js";
 import { formatReport } from "./preflight/format.js";
 import { ConfigError, GuardedLlm, OpencodeClient, PreflightBlockedError, loadLlmConfig } from "./llm/opencode.js";
@@ -10,6 +10,9 @@ import { DEFAULT_MAX_TOKENS, PersonaOutputError, revisePersona, type PersonaRunO
 import { DEFAULT_SET_SIZE, MAX_SET_SIZE, PersonaSetError, generatePersonaSet } from "./persona/set.js";
 import { DEFAULT_PERSONA_ROOT, loadVersion, newPersonaId, saveVersion } from "./persona/store.js";
 import { formatPersona } from "./persona/format.js";
+import { assemblePersona } from "./avatar/assemble.js";
+import { MissingPartsError } from "./avatar/kit.js";
+import { avatarPage, renderStills } from "./avatar/page.js";
 import type { PersonaVersion } from "./persona/schema.js";
 
 const HELP = `avatar-gen — product personas and claymation avatar specs
@@ -19,6 +22,7 @@ Usage:
   avatar-gen persona   [inputs] [--count N] [--request TEXT] [--max-tokens N] [--root DIR] [--json]
   avatar-gen revise    PERSONA [inputs] [--request TEXT] [--max-tokens N] [--json]
   avatar-gen show      PERSONA [--json]
+  avatar-gen avatar    PERSONA [--out DIR] [--no-png]
   avatar-gen check-api
 
 Inputs:
@@ -42,6 +46,11 @@ revise      Make the next version of PERSONA (a persona folder). Re-reads the
             inputs saved with it unless you pass new ones, re-runs preflight,
             and applies --request, e.g. --request "they now sell to agencies".
 show        Print a persona. PERSONA is a folder (latest), folder@N, or a vNNN.json file.
+avatar      Build PERSONA's 3D avatar from the baked parts library. Writes to --out
+            (default ./avatars): an .html page that shows it idling (open it in
+            any browser), a .glb with a 10 s idle clip at 30 fps, and a .png
+            still (needs Playwright; --no-png skips it). Makes no model call.
+            Exits 2 and lists what is missing if the library lacks a part.
 check-api   Free call to the opencode API: confirms the key works and that
             OPENCODE_MODEL is in the model list.
 `;
@@ -59,6 +68,7 @@ const INPUT_OPTIONS = {
   root: { type: "string" },
   count: { type: "string" },
   "max-tokens": { type: "string" },
+  "no-png": { type: "boolean" },
 } as const;
 
 type Values = ReturnType<typeof parseCli>["values"];
@@ -75,12 +85,13 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (cmd === "check-api") return checkApi();
-  if (!["preflight", "persona", "revise", "show"].includes(cmd)) {
+  if (!["preflight", "persona", "revise", "show", "avatar"].includes(cmd)) {
     process.stderr.write(`unknown command: ${cmd}\n\n${HELP}`);
     return 64;
   }
   const { values, positionals } = parseCli(rest);
   if (cmd === "show") return show(positionals[0], values);
+  if (cmd === "avatar") return avatar(positionals[0], values);
   if (cmd === "revise") return revise(positionals[0], values);
 
   const inputs = inputsFrom(values);
@@ -218,6 +229,39 @@ async function show(ref: string | undefined, values: Values): Promise<number> {
   const v = await loadVersion(ref);
   process.stdout.write((values.json ? JSON.stringify(v, null, 2) : formatPersona(v)) + "\n");
   return 0;
+}
+
+async function avatar(ref: string | undefined, values: Values): Promise<number> {
+  if (!ref) {
+    process.stderr.write("avatar needs a persona folder or version file\n");
+    return 64;
+  }
+  const v = await loadVersion(ref);
+  try {
+    const built = await assemblePersona(v, { idleClipSec: 10 });
+    const title = v.persona.name;
+    const html = await avatarPage(built.glb, {
+      title,
+      ...(v.product.name ? { subtitle: `${v.product.name} persona, version ${v.version}` } : {}),
+      background: built.extras.background,
+    });
+    const out = values.out ?? "avatars";
+    await mkdir(out, { recursive: true });
+    const base = join(out, `${v.personaId}-v${String(v.version).padStart(3, "0")}`);
+    await writeFile(`${base}.glb`, built.glb);
+    await writeFile(`${base}.html`, html);
+    process.stdout.write(`${title}: ${built.triangles} triangles, ${built.extras.program.events.length} idle clips\nSaved ${base}.html\nSaved ${base}.glb\n`);
+    if (!values["no-png"]) {
+      const [png] = await renderStills(html, { size: 600, scale: 2 });
+      await writeFile(`${base}.png`, png!);
+      process.stdout.write(`Saved ${base}.png\n`);
+    }
+    return 0;
+  } catch (e) {
+    if (!(e instanceof MissingPartsError)) throw e;
+    process.stderr.write(`${e.message}\n`);
+    return 2;
+  }
 }
 
 function report(v: PersonaVersion, path: string, values: Values): number {

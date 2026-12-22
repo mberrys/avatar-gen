@@ -3,8 +3,8 @@ import type { Behaviour, Channel } from "./types.js";
 /**
  * The behaviour library (177 behaviours), grouped by the family that shares them.
  *
- * Clip names are the ones the Blender bake must export. Until those exist this is
- * the authoring checklist and the input to the resolver tests.
+ * Clip names are the ones src/avatar/clips.ts implements. Behaviours without a clip yet
+ * are the authoring checklist; `canPlay` (src/avatar/motion.ts) says which are ready.
  */
 
 type Opts = Partial<Omit<Behaviour, "id" | "kind" | "layer" | "requires" | "channels" | "energy">>;

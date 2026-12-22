@@ -1,8 +1,8 @@
 # Avatar style reference
 
 The approved look for the claymation avatar, built in Blender from an avatar
-spec. It is the visual target for step 3 (the Three.js parts kit). It is not
-the renderer: nothing in the app depends on Blender.
+spec. It is the visual target for the parts kit (`kit/bake.py`, which follows these
+rules). It is not the renderer: nothing in the app depends on Blender at runtime.
 
 ![front](reference/avatar_front34.png)
 
@@ -22,7 +22,7 @@ the renderer: nothing in the app depends on Blender.
 
 - Every part is a sphere, capsule, torus or bevelled box. No sharp edges.
 - Big head (about 45% of height), no neck, stubby limbs. Arms are one smooth
-  curved sleeve, not two pieces meeting at an elbow.
+  curved sleeve here. The parts kit uses two segments meeting inside a round elbow, so they can move.
 - Hair is a solid mass sunk into the scalp with a ring of clumps along the
   hairline, so it never reads as a cap.
 - Clay lumps and thumb dents are real geometry, so they survive in the `.glb`.

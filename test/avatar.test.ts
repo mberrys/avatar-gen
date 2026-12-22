@@ -1,0 +1,171 @@
+import { readFileSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "vitest";
+import { NodeIO } from "@gltf-transform/core";
+import { KHRMeshQuantization } from "@gltf-transform/extensions";
+import { Vector3 } from "three";
+import { assembleAvatar, reachable, type AssembledAvatar } from "../src/avatar/assemble.js";
+import { CLIPS } from "../src/avatar/clips.js";
+import { faceColors, slotColors } from "../src/avatar/colors.js";
+import { MissingPartsError, loadManifest, missingParts, type KitManifest } from "../src/avatar/kit.js";
+import { AvatarMotion, LOOPS, MAX_REACH, PROCEDURAL, canPlay, solveArm } from "../src/avatar/motion.js";
+import { avatarPage, renderStills } from "../src/avatar/page.js";
+import { FOREARM, PARENTS, UPPER_ARM } from "../src/avatar/rig.js";
+import { LIBRARY, eligibleBehaviours } from "../src/motion/index.js";
+import { rng } from "../src/motion/rng.js";
+import * as S from "../src/persona/schema.js";
+import type { AvatarSpec } from "../src/persona/schema.js";
+import { fixture } from "./helpers.js";
+
+const PRIYA = S.PersonaVersion.parse(JSON.parse(readFileSync("examples/tracewell-priya-raman/v002.json", "utf8")));
+const SPEC = PRIYA.persona.avatar;
+const io = new NodeIO().registerExtensions([KHRMeshQuantization]);
+
+let kit: KitManifest;
+beforeAll(async () => {
+  kit = await loadManifest();
+});
+
+/** Random avatars from the options the kit has built, seeded. */
+function buildable(n: number): AvatarSpec[] {
+  const r = rng(11);
+  const pick = <T,>(a: readonly T[]) => a[Math.floor(r() * a.length)]!;
+  const built = <T extends string>(slot: string, xs: readonly T[]) => xs.filter((x) => `${slot}/${x}` in kit.parts);
+  return Array.from({ length: n }, () => ({
+    ...SPEC,
+    bodyShape: pick(S.BODY_SHAPES),
+    headShape: pick(S.HEAD_SHAPES),
+    skinTone: pick(S.SKIN_TONES),
+    hair: { style: pick(built("hair", S.HAIR_STYLES)), color: "#4a3223" },
+    eyes: pick(built("eyes", S.EYE_STYLES)),
+    expression: pick(S.EXPRESSIONS),
+    outfit: { top: pick(built("outfit", S.TOPS)), color: "#3860be", pattern: "plain" as const },
+    accessories: built("accessory", S.ACCESSORIES).filter(() => r() < 0.4).slice(0, 3),
+    prop: { kind: pick(["none" as const, ...built("prop", S.PROPS)]), color: "#2d2d3a" },
+    pose: pick(S.POSES),
+  }));
+}
+
+describe("colours", () => {
+  it("matches the approved face colour rule (style-reference/face_colors.py) on every Monk tone", () => {
+    const golden = JSON.parse(readFileSync(fixture("face-colors.json"), "utf8")) as { skin: string; hair: string; colors: object }[];
+    for (const g of golden) expect(faceColors(g.skin, g.hair, { secondary: "#00c2a8", accent: "#ffcf6e" }), `${g.skin} ${g.hair}`).toEqual(g.colors);
+  });
+
+  it("knows every colour slot the kit uses", () => {
+    const known = Object.keys(slotColors(SPEC));
+    for (const [id, part] of Object.entries(kit.parts)) for (const s of part.slots) expect(known, id).toContain(s);
+  });
+});
+
+describe("clips", () => {
+  it("implements only library behaviours, each inside its own channels, starting and ending at rest", () => {
+    for (const id of [...Object.keys(CLIPS), ...Object.keys(LOOPS), ...PROCEDURAL]) expect(LIBRARY.some((b) => b.id === id), id).toBe(true);
+    for (const [id, clip] of Object.entries(CLIPS)) {
+      const channels = LIBRARY.find((b) => b.id === id)!.channels as readonly string[];
+      for (const [track, keys] of Object.entries(clip.tracks)) {
+        const node = track.split(".")[0]!;
+        if (node !== "badge") expect(channels, `${id} ${track}`).toContain(node);
+        expect([keys[0], keys.at(-1)], `${id} ${track}`).toEqual([[0, 0], [1, 0]]);
+        for (let i = 1; i < keys.length; i++) expect(keys[i]![0], `${id} ${track}`).toBeGreaterThan(keys[i - 1]![0]);
+      }
+    }
+  });
+});
+
+describe("arms", () => {
+  it("bends at the elbow, keeps segment lengths, and stretches only past full reach", () => {
+    const shoulder = new Vector3(0.5, 1, 0);
+    for (const [target, stretched] of [[[0.4, 0.6, 0.4], false], [[0.7, 0.32, 0.1], false], [[0.2, 1.6, 0.6], true]] as const) {
+      const hand = new Vector3(...target);
+      const { elbow, stretch } = solveArm(shoulder, hand, new Vector3(1, -0.75, -0.25));
+      expect(stretch > 1).toBe(stretched);
+      expect(shoulder.distanceTo(elbow)).toBeCloseTo(UPPER_ARM * stretch, 5);
+      expect(elbow.distanceTo(hand)).toBeCloseTo(FOREARM * stretch, 5);
+      expect(hand.distanceTo(new Vector3(...target))).toBeLessThan(1e-6);
+    }
+  });
+});
+
+describe("assembly", () => {
+  it("builds a real persona, coloured from its spec, with a clip of at least 30 fps that loops", async () => {
+    const a = await assembleAvatar(SPEC, { personaId: PRIYA.personaId, idleClipSec: 4 });
+    const doc = await io.readBinary(a.glb);
+    expect(a.triangles).toBeLessThan(40000);
+    const names = doc.getRoot().listNodes().map((n) => n.getName());
+    for (const n of ["root", "torso", "head", "eyes", "brows", "mouth", "upperarm_L", "forearm_L", "hand_L", "hand_R", "foot_L", "badge", "watch"]) expect(names).toContain(n);
+    const materials = doc.getRoot().listMaterials().map((m) => m.getName());
+    expect(new Set(materials).size).toBe(materials.length);
+    expect(doc.getRoot().listScenes()[0]!.getExtras().avatar).toMatchObject({ personaId: PRIYA.personaId });
+
+    const [clip] = doc.getRoot().listAnimations();
+    expect(clip!.getName()).toBe("idle");
+    for (const s of clip!.listSamplers()) {
+      const [times, values] = [s.getInput()!, s.getOutput()!];
+      expect(times.getCount() - 1).toBeGreaterThanOrEqual(4 * 30);
+      const [first, last] = [values.getElement(0, []), values.getElement(values.getCount() - 1, [])];
+      first.forEach((v, i) => expect(last[i]).toBeCloseTo(v, 4));
+    }
+    await expect(assembleAvatar(SPEC, { personaId: "x", fps: 24 })).rejects.toThrow(/30 fps/);
+  });
+
+  it("is deterministic and leaves the eye ring to deep skin", async () => {
+    const build = (skinTone: string) => assembleAvatar({ ...SPEC, skinTone }, { personaId: "p" });
+    const [a, b, deep] = await Promise.all([build("#f6ede4"), build("#f6ede4"), build("#3a312a")]);
+    expect(Buffer.from(a.glb).equals(Buffer.from(b.glb))).toBe(true);
+    const slots = async (x: AssembledAvatar) => (await io.readBinary(x.glb)).getRoot().listMaterials().map((m) => m.getName());
+    expect(await slots(a)).not.toContain("eye_ring");
+    expect(await slots(deep)).toContain("eye_ring");
+  });
+
+  it("names every part it lacks instead of drawing something else", async () => {
+    const spec: AvatarSpec = { ...SPEC, hair: { style: "locs", color: "#1c1714" }, mobility: "wheelchair", assistive: ["cane"] };
+    expect(missingParts(spec, kit)).toEqual(["hair/locs", "mobility/wheelchair", "assistive/cane"]);
+    await expect(assembleAvatar(spec, { personaId: "x" })).rejects.toThrow(MissingPartsError);
+    // A covering hides the hair, so its absence from the kit no longer matters.
+    expect(missingParts({ ...spec, mobility: "standing", assistive: [], headCovering: "hijab" }, kit)).toEqual(["covering/hijab"]);
+  });
+
+  it("moves any buildable avatar smoothly, with every reach landing on a real anchor", async () => {
+    for (const spec of buildable(16)) {
+      const { extras } = await assembleAvatar(spec, { personaId: JSON.stringify(spec) });
+      const label = `${spec.bodyShape} ${spec.headShape} ${spec.hair.style} ${spec.prop.kind} ${spec.pose}`;
+      for (const b of eligibleBehaviours(spec)) if (canPlay(b.id)) expect(reachable(b, extras.rig.anchors), `${label}: ${b.id}`).toBe(true);
+      for (const e of extras.program.events) {
+        for (const [ch, a] of Object.entries(CLIPS[e.id]!.to ?? {}).concat(Object.entries(e.ik ?? {}))) {
+          const at = extras.rig.anchors[a!] ?? extras.rig.anchors[`${a}_${ch.slice(-1)}`]!;
+          const p = new Vector3(...at.at);
+          if (at.node !== "torso") p.add(new Vector3(...extras.rig.rest[at.node]!));
+          const far = p.distanceTo(new Vector3(...extras.rig.rest[`upperarm_${ch.slice(-1) as "L" | "R"}`]!));
+          expect(far, `${label}: ${e.id} reaching ${a}`).toBeLessThan(MAX_REACH);
+        }
+      }
+      const motion = new AvatarMotion(extras.rig, extras.program, 3);
+      let prev = motion.sample(0);
+      for (let f = 1; f <= 40 * 30; f++) {
+        const pose = motion.sample(f / 30);
+        for (const [name, n] of Object.entries(pose)) {
+          expect(name in PARENTS).toBe(true);
+          const before = prev[name as keyof typeof prev]!;
+          const step = n.p.distanceTo(before.p);
+          if (!(step < 0.2)) throw new Error(`${label}: ${name} jumped ${step} at ${f / 30}s during ${motion.playing(f / 30).map((e) => e.id)}`);
+          if (/arm/.test(name) && n.q.angleTo(before.q) > 0.95) {
+            throw new Error(`${label}: ${name} spun ${n.q.angleTo(before.q)} at ${f / 30}s during ${motion.playing(f / 30).map((e) => e.id)}`);
+          }
+        }
+        prev = pose;
+      }
+    }
+  }, 30000);
+});
+
+describe("avatar page", () => {
+  it("draws and moves in a real browser, from one file with no network", async () => {
+    const a = await assembleAvatar(SPEC, { personaId: PRIYA.personaId });
+    const html = await avatarPage(a.glb, { title: "<Priya>", background: a.extras.background });
+    expect(html).toContain("&#60;Priya&#62;");
+    const [first, again, later] = await renderStills(html, { size: 160, times: [0, 0, 1.3] });
+    expect(first!.length).toBeGreaterThan(8000); // an empty stage compresses to far less
+    expect(first!.equals(again!)).toBe(true);
+    expect(first!.equals(later!)).toBe(false);
+  }, 90000);
+});
