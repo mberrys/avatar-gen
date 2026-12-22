@@ -392,7 +392,8 @@ export const SCHEMA_VERSION = 4;
 
 /** A saved version of a persona, with everything needed to trace and reproduce it. */
 export const PersonaVersion = z.object({
-  personaId: z.string(),
+  /** Names files, so it may not hold a path. */
+  personaId: z.string().regex(/^[A-Za-z0-9][\w.-]*$/),
   schemaVersion: z.number().int().min(1).default(1),
   version: z.number().int().min(1),
   parentVersion: z.number().int().min(1).nullable(),

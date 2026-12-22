@@ -16,7 +16,7 @@ Inference uses the opencode API with DeepSeek 4.1 flash.
 |---|---|---|
 | 1 | Input intake + preflight check | done |
 | 2 | Versioned persona generation (DeepSeek via `GuardedLlm`) | **done** |
-| 3 | Claymation parts kit + renderer (Three.js → glTF), fed by a JSON avatar spec | planned |
+| 3 | Claymation parts kit + renderer (Three.js → glTF), fed by a JSON avatar spec | **first set of parts done**, more parts to bake |
 | 4 | Internal web UI to run, view, edit and re-run personas | planned |
 
 ## Step 1: intake and preflight
@@ -171,6 +171,76 @@ Go rejects chat calls without an `x-opencode-session` header, and asks clients
 to send their own user agent. `GuardedLlm` sends `avatar-gen/0.1` and one
 session id per instance; each persona run uses a new one, and its repair call reuses it.
 
+## Step 3: 3D avatars
+
+```
+npm run cli -- avatar personas/<id>      # writes avatars/<id>-vNNN.html, .glb and .png
+```
+
+Free: no model call, and no Blender. The `.html` is one self-contained file (about
+1.3 MB) that opens from disk and shows the avatar idling; drag to turn it, or pick
+an animation to play. The `.glb` (about 0.5 MB) also carries a 10 s `idle` clip at
+30 fps for viewers that only play glTF animations.
+
+How it fits together:
+
+1. **Bake, offline** (`kit/bake.py`, then `kit/pack.ts`): Blender models each part
+   once per body or head shape and exports it with anchors (where hands can reach)
+   and sockets (where the next part goes). Materials are named colour *slots*
+   (`skin`, `top`, `accent`), not colours. The result, `assets/kit/` (16 MB), is committed.
+2. **Assemble, on the server** (`src/avatar/assemble.ts`): picks the parts a persona's
+   spec names, hangs them on the rig, fills the slots, and embeds the idle program.
+   Takes well under a second.
+3. **Play, in the browser** (`src/viewer/`, `src/avatar/motion.ts`): Three.js draws it;
+   the scheduler from `src/motion/` picks clips, and arms reach by inverse kinematics.
+
+**Parts built so far:** all body shapes, head shapes, expressions and poses; hoodie, tee
+and jacket; bald, short, mohawk, bob, puffs, long, locs, cornrows and high-top fade; beard;
+headwrap; dots, round eyes and glasses; headphones, cap, lanyard, watch and backpack; laptop,
+phone, shopping bag, notebook and chart board; wheelchair, cane, hearing aids and prosthetic arm.
+
+**No model yet:** buzz, curly, bun, ponytail, beanie, coily, box-braids and twists; hijab,
+turban and kippah; stubble and moustache; sleepy and sparkle eyes; sweater, shirt, blazer,
+apron, lab coat and overalls; scarf, earrings and tote bag; the other 13 props; and stripes,
+dots and logo patterns. If a persona needs one of these, `avatar` stops with exit code 2 and
+lists it. It never draws a different part instead, because a wrong hairstyle or a missing
+head covering would misrepresent the persona.
+
+**Light skin** is drawn a little warmer than its swatch (`claySkin` in `src/avatar/colors.ts`):
+the palest Monk tones look white on a whole clay head. The persona keeps the original tone.
+
+**The rig** (`src/avatar/rig.ts`): node names match the motion system's channels. Each
+arm is two rigid segments that meet at a round elbow. Arms stretch a little for far
+reaches, as clay does. A seated avatar rolls its chair and turns the wheels where a standing
+one would step or bounce.
+
+**Keeping parts out of each other.** Assembly measures the outline of the finished body
+and of the head with its hair (`src/avatar/solid.ts`), and hands, elbows and forearms go around
+both in every clip. Parts can also carry pieces that depend on what else is worn: a node called
+`torso~bag` is kept only with a backpack and `torso~!bag` only without one (the list of
+conditions is in `src/avatar/assemble.ts`). Whoever holds something in the right hand skips clips
+that would bring it to their head.
+
+**Clips** (`src/avatar/clips.ts`) are keyed curves, not baked Blender transforms: a hand
+pushing up glasses has to land in a different place on every body and head. There are
+78 event clips so far out of the library's 173; `assembleAvatar` offers the resolver only what exists.
+
+### Adding a part
+
+Add a builder and a line in `JOBS` in `kit/bake.py`, then:
+
+```
+pip install "bpy==5.2.*"                                 # needs Python 3.13
+python kit/bake.py out/kit-raw hair-twists               # just the new file (all: ~30 s)
+npm run kit:pack
+```
+
+Look at a new part next to Priya's avatar, on several heads and bodies and from all sides,
+before committing it: a part that is fine alone can still poke through a cap or hide the brows.
+`out/kit-raw` is not committed, so run the full bake once before packing. The part's
+name is `<slot>-<option>` with the option spelled as in `src/persona/schema.ts`; nothing
+else needs registering.
+
 ## Layout
 
 ```
@@ -180,6 +250,9 @@ src/
   preflight/   requirements.ts (rules), index.ts (scoring, report, factsHash), format.ts
   llm/         opencode.ts (OpenAI-compatible client + GuardedLlm)
   persona/     schema.ts (persona, segmentation, avatar spec), prompt.ts, generate.ts (generate/revise), set.ts (contrasting sets), identity.ts (seeded look + name), validate.ts (content checks), store.ts (versions on disk), format.ts
+  motion/      which idle clips play and when
+  avatar/      kit.ts (parts index), colors.ts, assemble.ts (persona → .glb), rig.ts, clips.ts, motion.ts (pose at time t), page.ts (standalone page, stills)
+  viewer/      Three.js player
   pipeline.ts  prepareRun(): intake → facts → preflight
   cli.ts
 test/          vitest suites + fixtures (fake site, metadata, md, pdf, a real persona)
@@ -200,7 +273,7 @@ examples/      a real persona, v1 and a revised v2
 
 ## Idle animation (design prototype)
 
-`src/motion/` turns an avatar spec into an **idle program**: which shared clips play, on which body channels, how often and at what tempo. Parts provide tags (`handheld`, `eyewear`, `dangle`), behaviours require tags, so one clip is shared by every part with the tag, and two parts that meet can unlock a combo (headphones + laptop = typing on the beat). The library lists 177 behaviours (173 clips); the clips themselves come from the Blender bake. The scheduler deals clips from a shuffle bag, so a typical avatar (54 playable clips) goes about 4 minutes before its first repeat.
+`src/motion/` turns an avatar spec into an **idle program**: which shared clips play, on which body channels, how often and at what tempo. Parts provide tags (`handheld`, `eyewear`, `dangle`), behaviours require tags, so one clip is shared by every part with the tag, and two parts that meet can unlock a combo (headphones + laptop = typing on the beat). The library lists 177 behaviours (173 clips); the clips themselves are in `src/avatar/clips.ts`. The scheduler deals clips from a shuffle bag, so a typical avatar (54 playable clips) goes about 4 minutes before its first repeat.
 
 ```ts
 import { resolveIdleProgram, scheduleIdle, IdleScheduler } from "avatar-gen";

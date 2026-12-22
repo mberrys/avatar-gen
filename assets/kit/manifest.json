@@ -1,0 +1,602 @@
+{
+  "version": 1,
+  "parts": {
+    "accessory/backpack": {
+      "file": "accessory-backpack.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 16632,
+      "slots": [
+        "dark",
+        "secondary",
+        "secondary85",
+        "zip"
+      ]
+    },
+    "accessory/cap": {
+      "file": "accessory-cap.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 8496,
+      "slots": [
+        "secondary",
+        "secondary85",
+        "white"
+      ]
+    },
+    "accessory/headphones": {
+      "file": "accessory-headphones.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 5376,
+      "slots": [
+        "dark",
+        "secondary"
+      ]
+    },
+    "accessory/lanyard": {
+      "file": "accessory-lanyard.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 1210,
+      "slots": [
+        "primary",
+        "secondary",
+        "white"
+      ]
+    },
+    "accessory/watch": {
+      "file": "accessory-watch.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 1300,
+      "slots": [
+        "accent",
+        "dark",
+        "white"
+      ]
+    },
+    "assistive/cane": {
+      "file": "assistive-cane.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 1692,
+      "slots": [
+        "accent",
+        "metal",
+        "tire",
+        "wood"
+      ]
+    },
+    "assistive/hearing-aids": {
+      "file": "assistive-hearing-aids.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 1704,
+      "slots": [
+        "aid",
+        "white"
+      ]
+    },
+    "assistive/prosthetic-arm": {
+      "file": "assistive-prosthetic-arm.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 3356,
+      "slots": [
+        "accent",
+        "limb",
+        "limb_dark"
+      ]
+    },
+    "covering/headwrap": {
+      "file": "covering-headwrap.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 11536,
+      "slots": [
+        "covering",
+        "covering85"
+      ]
+    },
+    "expression/calm": {
+      "file": "expression-calm.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 1036,
+      "slots": [
+        "brow",
+        "mouth"
+      ]
+    },
+    "expression/curious": {
+      "file": "expression-curious.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 888,
+      "slots": [
+        "brow",
+        "mouth"
+      ]
+    },
+    "expression/determined": {
+      "file": "expression-determined.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 1036,
+      "slots": [
+        "brow",
+        "mouth"
+      ]
+    },
+    "expression/focused": {
+      "file": "expression-focused.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 1036,
+      "slots": [
+        "brow",
+        "mouth"
+      ]
+    },
+    "expression/grin": {
+      "file": "expression-grin.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 1564,
+      "slots": [
+        "brow",
+        "mouth",
+        "white"
+      ]
+    },
+    "expression/smile": {
+      "file": "expression-smile.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 1036,
+      "slots": [
+        "brow",
+        "mouth"
+      ]
+    },
+    "expression/surprised": {
+      "file": "expression-surprised.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 888,
+      "slots": [
+        "brow",
+        "mouth"
+      ]
+    },
+    "eyes/dots": {
+      "file": "eyes-dots.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 1464,
+      "slots": [
+        "eye",
+        "eye_ring",
+        "glint"
+      ]
+    },
+    "eyes/glasses": {
+      "file": "eyes-glasses.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 4732,
+      "slots": [
+        "eye",
+        "eye_ring",
+        "glasses",
+        "glint"
+      ]
+    },
+    "eyes/round": {
+      "file": "eyes-round.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 1560,
+      "slots": [
+        "eye",
+        "eye_ring",
+        "glint"
+      ]
+    },
+    "facial-hair/beard": {
+      "file": "facial-hair-beard.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 10224,
+      "slots": [
+        "beard"
+      ]
+    },
+    "hair/bald": {
+      "file": "hair-bald.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 0,
+      "slots": []
+    },
+    "hair/bob": {
+      "file": "hair-bob.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 20056,
+      "slots": [
+        "hair"
+      ]
+    },
+    "hair/cornrows": {
+      "file": "hair-cornrows.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 16364,
+      "slots": [
+        "hair",
+        "hair_fade"
+      ]
+    },
+    "hair/high-top-fade": {
+      "file": "hair-high-top-fade.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 11036,
+      "slots": [
+        "hair",
+        "hair_fade"
+      ]
+    },
+    "hair/locs": {
+      "file": "hair-locs.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 29924,
+      "slots": [
+        "hair"
+      ]
+    },
+    "hair/long": {
+      "file": "hair-long.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 27148,
+      "slots": [
+        "hair"
+      ]
+    },
+    "hair/mohawk": {
+      "file": "hair-mohawk.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 12274,
+      "slots": [
+        "hair",
+        "hair_fade"
+      ]
+    },
+    "hair/puffs": {
+      "file": "hair-puffs.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 14332,
+      "slots": [
+        "accent",
+        "hair"
+      ]
+    },
+    "hair/short": {
+      "file": "hair-short.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 8656,
+      "slots": [
+        "hair"
+      ]
+    },
+    "head/base": {
+      "file": "head-base.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 5516,
+      "slots": [
+        "cheek",
+        "ear",
+        "ear_in",
+        "nose",
+        "skin"
+      ]
+    },
+    "mobility/wheelchair": {
+      "file": "mobility-wheelchair.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 18828,
+      "slots": [
+        "chair",
+        "dark",
+        "legwear",
+        "limb_dark",
+        "metal",
+        "secondary",
+        "sole",
+        "tire"
+      ]
+    },
+    "outfit/hoodie": {
+      "file": "outfit-hoodie.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 15508,
+      "slots": [
+        "cord",
+        "secondary",
+        "skin",
+        "top",
+        "top45",
+        "top85"
+      ]
+    },
+    "outfit/jacket": {
+      "file": "outfit-jacket.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 22118,
+      "slots": [
+        "pants",
+        "secondary",
+        "skin",
+        "sole",
+        "top",
+        "top45",
+        "top85",
+        "zip"
+      ]
+    },
+    "outfit/tee": {
+      "file": "outfit-tee.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 22548,
+      "slots": [
+        "pants",
+        "secondary",
+        "skin",
+        "sole",
+        "top",
+        "top85"
+      ]
+    },
+    "pose/thumbs-up": {
+      "file": "pose-thumbs-up.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 1548,
+      "slots": [
+        "grip"
+      ]
+    },
+    "prop/chart-board": {
+      "file": "prop-chart-board.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 3516,
+      "slots": [
+        "dark",
+        "grip",
+        "primary",
+        "prop",
+        "secondary",
+        "white"
+      ]
+    },
+    "prop/laptop": {
+      "file": "prop-laptop.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 816,
+      "slots": [
+        "prop",
+        "secondary"
+      ]
+    },
+    "prop/notebook": {
+      "file": "prop-notebook.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 3496,
+      "slots": [
+        "accent",
+        "grip",
+        "pencil",
+        "prop",
+        "prop85",
+        "white"
+      ]
+    },
+    "prop/phone": {
+      "file": "prop-phone.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 1544,
+      "slots": [
+        "dark",
+        "grip",
+        "prop",
+        "screen",
+        "secondary"
+      ]
+    },
+    "prop/shopping-bag": {
+      "file": "prop-shopping-bag.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 2476,
+      "slots": [
+        "primary",
+        "prop",
+        "prop85",
+        "white"
+      ]
+    }
+  }
+}
