@@ -14,7 +14,7 @@ export * from "./persona/validate.js";
 export { formatPersona } from "./persona/format.js";
 export { PROMPT_VERSION, framePrompt, generatePrompt, revisePrompt, repairPrompt } from "./persona/prompt.js";
 export * from "./motion/index.js";
-export { assembleAvatar, assemblePersona } from "./avatar/assemble.js";
+export { assembleAvatar, assemblePersonaAvatar } from "./avatar/assemble.js";
 export type { AssembleOptions, AssembledAvatar, AvatarExtras } from "./avatar/assemble.js";
 export { MissingPartsError, loadManifest, missingParts, partsNeeded } from "./avatar/kit.js";
 export { avatarPage, renderStills } from "./avatar/page.js";

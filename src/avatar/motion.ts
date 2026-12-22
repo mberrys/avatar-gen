@@ -92,6 +92,8 @@ export class AvatarMotion {
   private events: ScheduledEvent[] = [];
   private planned = 0;
   private lastT = 0;
+  /** Events that ended before this are forgotten. */
+  private keptFrom = -Infinity;
 
   constructor(
     readonly rig: RigData,
@@ -119,7 +121,9 @@ export class AvatarMotion {
     if (!e) throw new Error(`"${id}" is not in this avatar's idle program`);
     this.plan(t);
     const end = t + e.durationSec;
-    this.events = this.events.filter((x) => x.startSec >= end + 0.5 || x.startSec + x.durationSec <= t);
+    const used = new Set([...e.channels, ...e.borrows]);
+    const clashes = (x: ScheduledEvent) => [...x.channels, ...x.borrows].some((c) => used.has(c));
+    this.events = this.events.filter((x) => x.startSec >= end + 0.5 || x.startSec + x.durationSec <= t || !clashes(x));
     this.events.push({
       id, startSec: t, durationSec: e.durationSec, channels: e.channels, borrows: e.borrows, speed: 1,
       amp: this.program.squash, mirror: false, ...(e.ik ? { ik: e.ik } : {}),
@@ -128,15 +132,17 @@ export class AvatarMotion {
   }
 
   private plan(t: number) {
-    if (t < this.lastT - 1) {
+    if (t < this.lastT - 1 || t < this.keptFrom) {
       this.scheduler = new IdleScheduler(this.program, { salt: this.salt });
       this.events = [];
       this.planned = 0;
+      this.keptFrom = -Infinity;
     }
     this.lastT = t;
     if (t + 5 > this.planned) {
       this.planned = t + 15;
-      this.events = this.events.filter((e) => e.startSec + e.durationSec > t - 2);
+      this.keptFrom = Math.max(0, t - 2);
+      this.events = this.events.filter((e) => e.startSec + e.durationSec > this.keptFrom);
       this.events.push(...this.scheduler.next(this.planned));
     }
   }

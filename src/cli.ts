@@ -10,7 +10,7 @@ import { DEFAULT_MAX_TOKENS, PersonaOutputError, revisePersona, type PersonaRunO
 import { DEFAULT_SET_SIZE, MAX_SET_SIZE, PersonaSetError, generatePersonaSet } from "./persona/set.js";
 import { DEFAULT_PERSONA_ROOT, loadVersion, newPersonaId, saveVersion } from "./persona/store.js";
 import { formatPersona } from "./persona/format.js";
-import { assemblePersona } from "./avatar/assemble.js";
+import { assemblePersonaAvatar } from "./avatar/assemble.js";
 import { MissingPartsError } from "./avatar/kit.js";
 import { avatarPage, renderStills } from "./avatar/page.js";
 import type { PersonaVersion } from "./persona/schema.js";
@@ -238,7 +238,7 @@ async function avatar(ref: string | undefined, values: Values): Promise<number> 
   }
   const v = await loadVersion(ref);
   try {
-    const built = await assemblePersona(v, { idleClipSec: 10 });
+    const built = await assemblePersonaAvatar(v, { idleClipSec: 10 });
     const title = v.persona.name;
     const html = await avatarPage(built.glb, {
       title,

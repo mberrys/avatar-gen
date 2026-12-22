@@ -217,6 +217,30 @@ describe("assembly", () => {
   }, 60000);
 });
 
+describe("playback", () => {
+  it("lets moves on other channels finish when a clip is played, and rewinds in small steps", async () => {
+    const { extras } = await assembleAvatar(SPEC, { personaId: "p" });
+    const m = new AvatarMotion(extras.rig, extras.program);
+    const free = extras.program.events.find((e) => e.channels.join() === "brows" && !e.borrows.length)!;
+    let t = 0;
+    while (!m.playing(t).some((e) => ![...e.channels, ...e.borrows].includes("brows"))) t += 0.1;
+    const running = m.playing(t).find((e) => ![...e.channels, ...e.borrows].includes("brows"))!;
+    m.play(free.id, t);
+    expect(m.playing(t + 0.01).map((e) => e.id)).toEqual(expect.arrayContaining([free.id, running.id]));
+
+    const back = new AvatarMotion(extras.rig, extras.program);
+    for (let q = 0; q < 60; q += 0.25) back.sample(q);
+    for (let q = 60; q > 0; q -= 0.5) {
+      expect(back.playing(q).map((e) => e.id).sort(), `at ${q}`).toEqual(new AvatarMotion(extras.rig, extras.program).playing(q).map((e) => e.id).sort());
+    }
+  });
+
+  it("refuses a persona id that would leave the output folder", () => {
+    for (const personaId of ["../outside", "a/b", "a\\b", "..", ""]) expect(S.PersonaVersion.safeParse({ ...PRIYA, personaId }).success, personaId).toBe(false);
+    expect(S.PersonaVersion.safeParse(PRIYA).success).toBe(true);
+  });
+});
+
 describe("clearance", () => {
   it("measures and leaves a solid by the short way", () => {
     const ball = Array.from({ length: 4000 }, (_, i): [number, number, number] => {

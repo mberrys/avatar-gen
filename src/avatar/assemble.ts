@@ -45,7 +45,7 @@ const WATCH_RADIUS = 0.125;
 const ANCHOR = "anchor_";
 const SOCKET = "socket_";
 
-export function assemblePersona(v: PersonaVersion, opts: Omit<AssembleOptions, "personaId" | "bias"> = {}) {
+export function assemblePersonaAvatar(v: PersonaVersion, opts: Omit<AssembleOptions, "personaId" | "bias"> = {}) {
   return assembleAvatar(v.persona.avatar, { ...opts, personaId: v.personaId, ...(v.motion ? { bias: v.motion.bias } : {}) });
 }
 

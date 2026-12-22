@@ -3,7 +3,7 @@
  *
  *   tsx kit/pack.ts [raw dir = out/kit-raw] [kit dir = assets/kit]
  */
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Logger, NodeIO, PropertyType, type Node } from "@gltf-transform/core";
 import { KHRMeshQuantization } from "@gltf-transform/extensions";
@@ -16,8 +16,10 @@ const triangles = (n: Node): number =>
   (n.getMesh()?.listPrimitives() ?? []).reduce((s, p) => s + (p.getIndices()?.getCount() ?? 0) / 3, 0) +
   n.listChildren().reduce((s, c) => s + triangles(c), 0);
 
-await rm(kit, { recursive: true, force: true });
-await mkdir(kit, { recursive: true });
+// The kit in use stays until its replacement is complete.
+const fresh = `${kit}.new`;
+await rm(fresh, { recursive: true, force: true });
+await mkdir(fresh, { recursive: true });
 const manifest: KitManifest = { version: 1, parts: {} };
 let bytes = 0;
 for (const file of (await readdir(raw)).filter((f) => f.endsWith(".glb")).sort()) {
@@ -41,7 +43,9 @@ for (const file of (await readdir(raw)).filter((f) => f.endsWith(".glb")).sort()
   }
   const out = await io.writeBinary(doc);
   bytes += out.byteLength;
-  await writeFile(join(kit, file), out);
+  await writeFile(join(fresh, file), out);
 }
-await writeFile(join(kit, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+await writeFile(join(fresh, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+await rm(kit, { recursive: true, force: true });
+await rename(fresh, kit);
 console.log(`packed ${Object.keys(manifest.parts).length} parts, ${(bytes / 1e6).toFixed(2)} MB`);
