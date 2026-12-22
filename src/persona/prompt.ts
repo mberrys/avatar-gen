@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { PromptSpec } from "../llm/opencode.js";
-import { FrameOutput, IDENTITY_PARTS, PersonaOutput, type ContrastCell, type PersonaVersion } from "./schema.js";
+import { FrameOutput, IDENTITY_PARTS, PersonaOutput, PersonalityReading, type ContrastCell, type PersonaVersion } from "./schema.js";
 
 /**
  * Persona prompts, as product-agnostic instructions. GuardedLlm appends the
@@ -13,11 +13,13 @@ import { FrameOutput, IDENTITY_PARTS, PersonaOutput, type ContrastCell, type Per
  *
  * The rules follow the persona segmentation report: describe a buying situation and
  * the person in it, label how each claim is supported, and leave out what a landing
- * page cannot support (personality, generations, invented prices).
+ * page cannot support (generations, invented prices). The one exception is the 16-type
+ * personality, which the team asked for: it is read off the finished persona, last, and
+ * always stored as a hypothesis.
  */
 
 /** Bump when the rules change, so saved versions say which rules made them. */
-export const PROMPT_VERSION = "persona-2.5";
+export const PROMPT_VERSION = "persona-2.6";
 
 /** JSON Schema of the model's persona output, shown so its answer parses first time. */
 export const PERSONA_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(PersonaOutput));
@@ -36,7 +38,7 @@ const IDENTITY_RULES = `- You are not told what the persona looks like and must 
 const SYSTEM = `You build customer personas for a product team. A persona here is a buying situation with a person in it, not an identity: the research behind this tool finds that buyers differ by situation, job, product variant and price tier, while personality, lifestyle and demographics predict little.
 
 Rules:
-- Build the persona in this order: segmentation (situation, job, outcomes, forces, involvement, risk, price orientation, adoption, category usage), then the text fields, then styling.
+- Build the persona in this order: segmentation (situation, job, outcomes, forces, involvement, risk, price orientation, adoption, category usage), then the text fields, then personality, then styling.
 ${PROVENANCE_RULES}
 - Forces are the seller's claims: read push from problem copy, pull from benefit copy, anxiety from FAQs, guarantees and trials, habit from the alternative being replaced. Cite them in forces.evidence.
 - Desired outcomes read "minimize|increase + metric + object". Give no importance, satisfaction or other numeric scores.
@@ -48,6 +50,7 @@ ${PROVENANCE_RULES}
 - Interests are the persona's own interests (topics, communities, media), not product features. Each "why" says how the interest connects to the job or situation. An interest the facts do not support is "hypothesis".
 - Consumption beliefs are what the persona believes about buying and using products like this one. Willingness to pay is relative to the stated price tiers (e.g. "starts on the free tier; pays for Team once a second person needs access"). Do not invent prices.
 ${IDENTITY_RULES}
+- Personality is a guess at the persona's 16-type personality, one letter per axis: mind I (introverted) or E (extraverted), energy N (intuitive: ideas, possibilities) or S (observant: concrete, practical), nature T (decides by logic) or F (decides by people and values), tactics J (plans, wants closure) or P (keeps options open, improvises). Read it off what you already wrote about how this persona researches, decides and buys. Never change another field to fit it or mention it elsewhere, and do not pick it from a stereotype of the occupation or product category. Each "reason" names the behaviour in this persona that points to the letter. Use lean "slight" whenever the persona barely points either way; expect that often. "evidence" cites the nearest facts in the format above.
 - Styling (eyes, expression, outfit, accessories, prop, pose, palette, material) follows the situation and the brand: a toy-like claymation figure, playful and friendly. Pick only the allowed options. Use the brand colours where given. Colours are #rrggbb. styling.rationale explains the styling and brand fit only.
 - claimedAudience is the seller's stated target audience in a few words, or null.
 - Write in plain, specific language. No marketing fluff.
@@ -56,7 +59,7 @@ ${PERSONA_JSON_SCHEMA}`;
 
 const REVISE_SYSTEM = `${SYSTEM}
 
-You are revising an existing persona. Keep what still fits so the persona stays recognisable; change only what the current facts or the request call for. Fill any field the old version lacks (older versions have no segmentation or provenance). Drop an interest or belief the facts cannot support. Add a short note of what you changed and why, naming anything you dropped, as a top-level "changeNote" string, alongside the persona fields: "changeNote" is the one key allowed beyond the JSON Schema. Refer to the persona as "they" even where the old version did not.`;
+You are revising an existing persona. Keep what still fits so the persona stays recognisable; change only what the current facts or the request call for. Fill any field the old version lacks (older versions have no segmentation, provenance or personality). Drop an interest or belief the facts cannot support. Add a short note of what you changed and why, naming anything you dropped, as a top-level "changeNote" string, alongside the persona fields: "changeNote" is the one key allowed beyond the JSON Schema. Refer to the persona as "they" even where the old version did not.`;
 
 const FRAME_SYSTEM = `You help a product team plan a small set of contrasting customer personas. List the distinct buying situations in which someone would look for a product like the one described: the trigger that sends them looking and what they use today. Situations must differ in trigger or current alternative, not in who the buyer is.
 
@@ -111,10 +114,12 @@ const PRONOUNS: [RegExp, string][] = [
 
 /**
  * The saved persona as the model may see it: no name (in any field), no gendered pronouns,
- * no identity parts and no old styling rationale, which in v1 versions describes appearance.
+ * no identity parts, no old styling rationale, which in v1 versions describes appearance, and only the model's own
+ * part of the personality (the type and its name are derived in code).
  */
 export function scrubForRevise(previous: PersonaVersion): unknown {
-  const { name, avatar, ...rest } = previous.persona;
+  const { name, avatar, personality, ...rest } = previous.persona;
+  const reading = personality && PersonalityReading.parse(personality);
   const styling = Object.fromEntries(
     Object.entries(avatar).filter(([k]) => !(IDENTITY_PARTS as string[]).includes(k) && k !== "rationale"),
   );
@@ -130,7 +135,7 @@ export function scrubForRevise(previous: PersonaVersion): unknown {
     : Array.isArray(v) ? v.map(walk)
     : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
     : v;
-  return walk({ ...rest, styling });
+  return walk({ ...rest, ...(reading ? { personality: reading } : {}), styling });
 }
 
 /**

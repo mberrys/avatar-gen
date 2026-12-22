@@ -128,6 +128,7 @@ function claims(o: PersonaOutput): Claim[] {
     { path: "demographics", ...o.demographics },
     ...o.interests.map((c, i) => ({ path: `interests.${i}`, ...c })),
     ...o.consumption.beliefs.map((c, i) => ({ path: `consumption.beliefs.${i}`, ...c })),
+    { path: "personality", provenance: "hypothesis", evidence: o.personality.evidence },
   ];
   return out;
 }

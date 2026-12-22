@@ -112,6 +112,12 @@ reproduce averages but flatten segments and stereotype identity. So:
   that the prompt is byte-identical whatever identity is drawn, and a check
   sends gendered, generational, religious, ethnic, disability and appearance
   words in the text back for repair unless the product facts use them.
+- **An inferred 16-personality type**, such as INTJ (Architect), with a reason
+  and a slight or clear lean per axis. The model picks one letter per axis after
+  it has written the behavioural fields; code derives the type and name
+  (`src/persona/personality.ts`). It is always labelled `hypothesis`: a landing
+  page holds no personality data and personality predicts buying weakly, so use
+  it for tone and empathy, not targeting.
 - **A set, not one "most likely buyer".** `persona` makes `--count`
   contrasting personas (default 3): one call lists the product's buying
   situations, then code gives each persona a different situation, adoption
@@ -137,7 +143,8 @@ never sees them. It writes the next file (`v002.json`) with `parentVersion`,
 the model's change note, the facts hash, the model, prompt version and token
 usage. Earlier versions are never overwritten. Versions saved before schema 2
 still load; their claims show as `[unlabelled]`, and revising one fills in
-segmentation and provenance.
+segmentation and provenance. Versions before schema 3 have no personality type;
+revising one infers it.
 
 See `examples/tracewell-priya-raman/` for a real v1 and v2 from schema 1. Each
 took one call, about 2–4k input and 5k output tokens (list price ≈
@@ -157,7 +164,7 @@ src/
   extract/     html.ts (page signals), text.ts (heuristics), facts.ts (merge → ProductFacts)
   preflight/   requirements.ts (rules), index.ts (scoring, report, factsHash), format.ts
   llm/         opencode.ts (OpenAI-compatible client + GuardedLlm)
-  persona/     schema.ts (persona, segmentation, avatar spec), prompt.ts, generate.ts (generate/revise), set.ts (contrasting sets), identity.ts (seeded look + name), validate.ts (content checks), store.ts (versions on disk), format.ts
+  persona/     schema.ts (persona, segmentation, avatar spec), prompt.ts, generate.ts (generate/revise), set.ts (contrasting sets), identity.ts (seeded look + name), personality.ts (16-type codes and names), validate.ts (content checks), store.ts (versions on disk), format.ts
   pipeline.ts  prepareRun(): intake → facts → preflight
   cli.ts
 test/          vitest suites + fixtures (fake site, metadata, md, pdf, a real persona)

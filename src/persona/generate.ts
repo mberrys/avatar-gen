@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { ChatResult, GuardedLlm, PromptSpec } from "../llm/opencode.js";
 import type { PreparedRun } from "../pipeline.js";
 import { drawIdentity, identityOf, situationOnFoot, type IdentityDraw } from "./identity.js";
+import { assignPersonality } from "./personality.js";
 import { PROMPT_VERSION, framePrompt, generatePrompt, repairPrompt, revisePrompt } from "./prompt.js";
 import {
   FrameOutput, Persona, PersonaOutput, SCHEMA_VERSION,
@@ -161,8 +162,8 @@ export function relabelCellAxes(out: PersonaOutput, cell: ContrastCell | undefin
 
 /** The model's persona plus the identity drawn in code: the only place the two meet. */
 export function assemblePersona(out: PersonaOutput, draw: Pick<IdentityDraw, "name" | "identity">): Persona {
-  const { styling, ...text } = out;
-  return Persona.parse({ name: draw.name, ...text, avatar: { ...draw.identity, ...styling } });
+  const { styling, personality, ...text } = out;
+  return Persona.parse({ name: draw.name, ...text, personality: assignPersonality(personality), avatar: { ...draw.identity, ...styling } });
 }
 
 function personaCall(llm: Llm, run: Run, prompt: PromptSpec, opts: PersonaRunOptions, check: Omit<CheckOptions, "request" | "cell"> = {}) {

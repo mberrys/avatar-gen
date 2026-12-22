@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PERSONALITY_TYPES, type PersonalityType } from "./personality.js";
 
 /**
  * The persona a run produces. Its three parts match the three preflight
@@ -155,6 +156,33 @@ export const Demographics = z.object({
   evidence: z.array(z.string().min(1)).max(4),
 });
 
+const axis = <T extends [string, string]>(letters: T) =>
+  z.object({
+    letter: z.enum(letters),
+    /** "slight" when the persona barely points either way. */
+    lean: z.enum(["slight", "clear"]),
+    /** What in this persona points to the letter. */
+    reason: z.string().min(5),
+  });
+
+/** What the model returns: one letter per axis. Code derives the type (personality.ts). */
+export const PersonalityReading = z.object({
+  mind: axis(["I", "E"]),
+  energy: axis(["N", "S"]),
+  nature: axis(["T", "F"]),
+  tactics: axis(["J", "P"]),
+  evidence: Evidence,
+});
+export type PersonalityReading = z.infer<typeof PersonalityReading>;
+
+/** The inferred 16-type personality as stored. Always a hypothesis. */
+export const Personality = PersonalityReading.extend({
+  type: z.enum(Object.keys(PERSONALITY_TYPES) as [PersonalityType, ...PersonalityType[]]),
+  name: z.string(),
+  provenance: z.literal("hypothesis"),
+});
+export type Personality = z.infer<typeof Personality>;
+
 export const BODY_SHAPES = ["bean", "round", "pear", "tall", "stocky", "broad", "fat"] as const;
 export const HEAD_SHAPES = ["round", "oval", "square", "egg"] as const;
 export const HAIR_STYLES = [
@@ -261,13 +289,16 @@ export const PersonaOutput = z.object({
   frustrations: z.array(z.string()).min(2).max(6),
   interests: z.array(Interest).min(3).max(8),
   consumption: ConsumptionProfile,
+  /** After every behavioural field, so it is read off them and cannot steer them. */
+  personality: PersonalityReading,
   styling: AvatarStyling,
 });
 export type PersonaOutput = z.infer<typeof PersonaOutput>;
 
 /**
  * A stored persona. Versions saved before schema 2 lack segmentation and provenance,
- * so those load as absent here; new versions always carry them (PersonaOutput checks).
+ * and those before schema 3 lack a personality type, so these load as absent here; new
+ * versions always carry them (PersonaOutput checks).
  */
 export const Persona = z.object({
   /** Chosen in code together with the identity parts. */
@@ -284,6 +315,7 @@ export const Persona = z.object({
   consumption: ConsumptionProfile.extend({
     beliefs: z.array(Belief.partial({ provenance: true })).min(3).max(8),
   }),
+  personality: Personality.optional(),
   /** Identity draw merged with the model's styling. */
   avatar: AvatarSpec,
 });
@@ -300,7 +332,7 @@ export const ContrastCell = z.object({
 export type ContrastCell = z.infer<typeof ContrastCell>;
 
 /** Current persona schema version; files without one are 1. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** A saved version of a persona, with everything needed to trace and reproduce it. */
 export const PersonaVersion = z.object({
