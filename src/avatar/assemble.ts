@@ -6,7 +6,7 @@ import { LIBRARY } from "../motion/library.js";
 import { resolveIdleProgram } from "../motion/resolve.js";
 import type { Behaviour, IdleProgram } from "../motion/types.js";
 import type { AvatarSpec, PersonaVersion } from "../persona/schema.js";
-import { linearRgb, roughness, skinGlow, slotColors } from "./colors.js";
+import { claySkin, linearRgb, roughness, skinGlow, slotColors } from "./colors.js";
 import { KIT_DIR, MissingPartsError, loadManifest, missingParts, partsNeeded } from "./kit.js";
 import { AvatarMotion, canPlay, type Pose } from "./motion.js";
 import { PARENTS, RIG_NODES, type RigData, type RigNode, type Vec3 } from "./rig.js";
@@ -234,7 +234,7 @@ function paint(doc: Document, spec: AvatarSpec) {
       }
       if (!made.has(slot)) {
         const rgb = linearRgb(color);
-        const glow = skinGlow(slot, color, spec.skinTone);
+        const glow = skinGlow(slot, color, claySkin(spec.skinTone));
         made.set(
           slot,
           doc

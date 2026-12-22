@@ -5,7 +5,7 @@ import { KHRMeshQuantization } from "@gltf-transform/extensions";
 import { Vector3 } from "three";
 import { assembleAvatar, reachable, type AssembledAvatar } from "../src/avatar/assemble.js";
 import { CLIPS } from "../src/avatar/clips.js";
-import { faceColors, luminance, skinGlow, slotColors } from "../src/avatar/colors.js";
+import { claySkin, faceColors, luminance, skinGlow, slotColors } from "../src/avatar/colors.js";
 import { MissingPartsError, loadManifest, missingParts, type KitManifest } from "../src/avatar/kit.js";
 import { AvatarMotion, LOOPS, MAX_REACH, PROCEDURAL, canPlay, solveArm } from "../src/avatar/motion.js";
 import { avatarPage, renderStills } from "../src/avatar/page.js";
@@ -61,8 +61,19 @@ describe("colours", () => {
     expect(luminance(wear("#3d5afe", []).brow!)).toBeLessThan(0.03);
     expect(wear("#8a5a36", []).brow).toBe("#8a5a36");
     expect(wear("#8a5a36", ["headphones", "lanyard"])).toMatchObject({ ear: null, ear_in: null, cord: null });
-    expect(wear("#8a5a36", []).ear).toBe("#f7ead0");
+    expect(wear("#8a5a36", []).ear).toBe(claySkin("#f7ead0"));
     expect([skinGlow("skin", "#3a312a") > 0.3, skinGlow("skin", "#a07e56"), skinGlow("top", "#101010")]).toEqual([true, 0, 0]);
+  });
+
+  it("draws no skin close to white, and keeps every tone distinct", () => {
+    const drawn = S.SKIN_TONES.map(claySkin);
+    for (const c of drawn) {
+      const [r, g, b] = S.hexToRgb(c);
+      if (luminance(c) > 0.5) expect(r! - b!, c).toBeGreaterThan(40);
+      expect(g, c).toBeLessThan(222);
+    }
+    expect(new Set(drawn).size).toBe(drawn.length);
+    expect(drawn.slice(8)).toEqual(S.SKIN_TONES.slice(8));
   });
 
   it("knows every colour slot the kit uses", () => {

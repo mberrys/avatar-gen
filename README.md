@@ -184,6 +184,9 @@ dots and logo patterns. If a persona needs one of these, `avatar` stops with exi
 lists it. It never draws a different part instead, because a wrong hairstyle or a missing
 head covering would misrepresent the persona.
 
+**Light skin** is drawn a little warmer than its swatch (`claySkin` in `src/avatar/colors.ts`):
+the palest Monk tones look white on a whole clay head. The persona keeps the original tone.
+
 **The rig** (`src/avatar/rig.ts`): node names match the motion system's channels. Each
 arm is two rigid segments that meet at a round elbow. Arms stretch a little for far
 reaches, as clay does. A seated avatar rolls its chair and turns the wheels where a standing

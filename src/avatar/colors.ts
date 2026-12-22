@@ -83,10 +83,19 @@ function isDyed(hair: string): boolean {
   return spread > 60 && !(r >= g && g >= b);
 }
 
+/**
+ * The clay colour for a skin tone. The lightest Monk swatches are close to white, and a whole
+ * head lit in them reads as albinism nobody asked for, so they are warmed with peach: most at
+ * the top of the scale, none from #d7bd96 down. Every tone stays distinct.
+ */
+export function claySkin(tone: string): string {
+  return mix(tone, "#e5a47a", 0.33 * Math.max(0, Math.min(1, (luminance(tone) - 0.55) / 0.3)));
+}
+
 /** Slot name -> colour. A slot mapped to null is not drawn. */
 export function slotColors(spec: AvatarSpec): Record<string, string | null> {
   const top = spec.outfit.color;
-  const skin = spec.skinTone;
+  const skin = claySkin(spec.skinTone);
   const wears = (a: AvatarSpec["accessories"][number]) => spec.accessories.includes(a);
   return {
     ...faceColors(skin, isDyed(spec.hair.color) ? shade(spec.hair.color, 0.35) : spec.hair.color, spec.palette),
@@ -99,7 +108,7 @@ export function slotColors(spec: AvatarSpec): Record<string, string | null> {
     covering85: shade(spec.palette.secondary, 0.85),
     ear: wears("headphones") ? null : skin,
     ear_in: wears("headphones") ? null : mix(skin, luminance(skin) < 0.18 ? "#c9523f" : "#c8604f", 0.22),
-    skin: spec.skinTone,
+    skin,
     hair: spec.hair.color,
     hair_fade: mix(shade(spec.hair.color, 0.8), skin, 0.18),
     // Drawstrings would tangle with a lanyard.
