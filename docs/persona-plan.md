@@ -1,0 +1,46 @@
+# Persona plan
+
+What a persona holds, why, and what comes next. Updated December 2026 with the research on what best predicts spending ([report](https://claude.ai/artifact/8f7ct98NnHchK7d6TqQrhD)). The older research on segmentation is in [persona-segmentation.md](persona-segmentation.md).
+
+## What the research changes
+
+- **Income and a person's own purchase history predict spending best.** A product page shows neither, so the persona states them as assumptions that the team can check.
+- **Which predictor wins depends on the question.** Long-run income leads for total spending, purchase history for repeat buying and response to offers, and a specific intention for one-off purchases. The persona therefore says which kind of purchase this is.
+- **What predicts spending is not what changes it.** Price, availability and proof are causes. They sit in their own field, apart from who the persona is.
+- **Personality predicts buying weakly.** The 16-type personality stays as character detail.
+
+The ranking is a judgement across studies that use different measures. Nobody has tested these fields on personas generated from product pages.
+
+## The fields
+
+| Field | What it holds | Label |
+|---|---|---|
+| `spending.purchaseHistory` | What they paid for this job before, usual price, how often, how recently | `hypothesis`, unless a named competitor, customer evidence or the team's request backs it |
+| `spending.budget` | Tight, comfortable or ample relative to the stated price; one-off or recurring cost | `hypothesis`, unless customer evidence or the request backs it. `unknown` when no price is stated |
+| `spending.rhythm` | Routine, occasional or one-off | `category-norm` or `hypothesis` |
+| `spending.style` | Tightwad, unconflicted or spendthrift | `hypothesis`, unless customer evidence or the request backs it. Varied across a set, where the assigned value is always `hypothesis` |
+| `spending.whatWouldChangeIt` | Changes in price, availability, proof, compatibility or the product that could alter the decision | Usually `inferred` from page facts |
+| `segmentation.b2b` | Adds existing vendor, systems it must work with, and company size | As the rest of `b2b` |
+| `consumption.beliefs` | Unchanged in shape. Each belief is about this category or a close alternative, not life in general | As before |
+| `personality` | The 16-type personality | Always `hypothesis` |
+
+Code, not the model, has the last word on the labels for history, budget and style. It relabels them without a paid call and saves a note with the version.
+
+## Rules for the personality type
+
+1. It is written after every behavioural field.
+2. No other field may mention or cite it. An answer that does is sent back for its one repair.
+3. It shows a slight or clear lean per letter, and never a percentage.
+4. Use it for voice, not for choosing segments, forecasting demand or setting prices.
+5. It is shown with the line "Inferred character detail. Not measured, and not a predictor of what this person buys."
+
+## Real customer evidence
+
+Metadata can carry `customerEvidence`: short notes such as typical order value, repeat rate or what customers switched from. It is optional and never blocks a run. If the team can supply only one real fact per product, what customers bought before is the most useful.
+
+## Order of work
+
+1. **This change:** the fields, rules and optional customer evidence above (schema 4, prompt `persona-2.7`). Tested with saved answers only.
+2. **One live set** to see how the model fills the new fields, and tune the prompt. It costs money, so it needs Michael's go-ahead.
+3. **Input check:** the research suggests asking for price without blocking on it, and requiring a product category. Neither is done, because both change which products can start a paid run. Open question for Michael.
+4. **Check against real customers:** compare a few personas with what the team knows, and record how often each label turns out right.

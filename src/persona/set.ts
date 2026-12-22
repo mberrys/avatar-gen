@@ -7,14 +7,14 @@ import {
 import type { GuardedLlm } from "../llm/opencode.js";
 import type { PreparedRun } from "../pipeline.js";
 import { drawIdentity, identitySeed } from "./identity.js";
-import { ADOPTION, CATEGORY_USAGE, PRICE_ORIENTATION, type ContrastCell, type FrameOutput } from "./schema.js";
+import { ADOPTION, CATEGORY_USAGE, PRICE_ORIENTATION, SPENDING_STYLE, type ContrastCell, type FrameOutput } from "./schema.js";
 
 /**
  * A set of contrasting personas instead of one "most likely buyer".
  *
  * One frame call lists the product's distinct buying situations; code then assigns each
- * persona a different situation and a different adoption stage, price orientation and
- * category usage, and makes one persona call per cell. Diversity comes from explicit
+ * persona a different situation and a different adoption stage, price orientation,
+ * category usage and spending style, and makes one persona call per cell. Diversity comes from explicit
  * behavioural axes, which the research favours over temperature or identity (one call
  * asked for several personas flattens them toward a stereotype).
  */
@@ -30,6 +30,7 @@ export const MAX_SET_SIZE = 6;
 const ADOPTION_ORDER: (typeof ADOPTION)[number][] = ["early-adopter", "early-majority", "late-majority", "innovator", "laggard"];
 const PRICE_ORDER: (typeof PRICE_ORIENTATION)[number][] = ["value-conscious", "price-conscious", "quality-signal", "deal-prone"];
 const USAGE_ORDER: (typeof CATEGORY_USAGE)[number][] = ["heavy", "light", "medium"];
+const STYLE_ORDER: (typeof SPENDING_STYLE)[number][] = ["unconflicted", "tightwad", "spendthrift"];
 
 export interface SetOptions extends Omit<PersonaRunOptions, "cell" | "set" | "identitySeed"> {
   count?: number;
@@ -56,6 +57,7 @@ export function contrastCells(frame: FrameOutput, count: number): ContrastCell[]
       adoption: ADOPTION_ORDER[i % ADOPTION_ORDER.length]!,
       priceOrientation: PRICE_ORDER[i % PRICE_ORDER.length]!,
       categoryUsage: USAGE_ORDER[i % USAGE_ORDER.length]!,
+      spendingStyle: STYLE_ORDER[i % STYLE_ORDER.length]!,
     };
   });
 }
@@ -70,9 +72,10 @@ export function checkSet(drafts: Draft[]): { perPersona: string[][]; set: string
     const cell = d.set?.cell;
     if (!cell || !d.persona.segmentation) return [];
     const got = axes(d);
-    return (["adoption", "priceOrientation", "categoryUsage"] as const)
-      .filter((k) => cell[k] && got[k] !== cell[k])
-      .map((k) => `set: built for ${k} "${cell[k]}" but came out "${got[k]}"`);
+    const all = { ...got, spendingStyle: d.persona.spending?.style.value };
+    return (["adoption", "priceOrientation", "categoryUsage", "spendingStyle"] as const)
+      .filter((k) => cell[k] && all[k] !== cell[k])
+      .map((k) => `set: built for ${k} "${cell[k]}" but came out "${all[k]}"`);
   });
   const set: string[] = [];
   const key = (d: Draft) => JSON.stringify(axes(d));

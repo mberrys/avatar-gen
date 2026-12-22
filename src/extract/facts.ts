@@ -163,6 +163,9 @@ export function extractFacts(sources: SourceDoc[]): ProductFacts {
   return b.finish();
 }
 
+const NOTES_CAP = 10;
+const NOTE_MAX = 500;
+
 function fromMetadata(b: FactBuilder, m: ProductMetadata, id: string) {
   const c = CONFIDENCE.metadata;
   b.scalar("name", m.name, id, c);
@@ -179,6 +182,19 @@ function fromMetadata(b: FactBuilder, m: ProductMetadata, id: string) {
   b.list("brandColors", arr(m.brandColors).map((s) => s.toLowerCase()), id, c);
   b.list("brandVoice", arr(m.brandVoice).map((s) => s.toLowerCase()), id, c);
   b.list("socialProof", arr(m.socialProof), id, c);
+  if (m.customerEvidence) {
+    // One note per line or array item; commas stay, unlike other lists.
+    const notes = (Array.isArray(m.customerEvidence) ? m.customerEvidence : m.customerEvidence.split(/\r?\n/)).map(clean).filter(Boolean);
+    const long = notes.filter((n) => n.length > NOTE_MAX).length;
+    if (long || notes.length > NOTES_CAP) {
+      b.facts.warnings.push(`${id}: customerEvidence keeps ${NOTES_CAP} notes of up to ${NOTE_MAX} characters; the rest was cut`);
+    }
+    b.facts.customerEvidence = [
+      ...(b.facts.customerEvidence ?? []),
+      ...notes.map((n) => ({ value: n.slice(0, NOTE_MAX), sources: [id], confidence: c })),
+    ].slice(0, NOTES_CAP);
+    if (!b.facts.customerEvidence.length) delete b.facts.customerEvidence;
+  }
   if (m.pricingModel) b.pricing(m.pricingModel, id, c);
   if (m.pricing !== undefined) {
     const tiers = pricingFromMetadata(m.pricing);

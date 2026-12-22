@@ -88,7 +88,9 @@ function strings(value: unknown, path: string[] = []): { path: string; text: str
  * trusted text) do not themselves use. Hard finds fail the answer; soft ones warn.
  */
 export function identityLeaks(output: unknown, facts: ProductFacts, extraAllowed = ""): { hard: string[]; soft: string[] } {
-  const corpus = JSON.stringify(factsForPrompt(facts)) + " " + extraAllowed;
+  // Customer notes describe real people ("she said..."), so their words do not lift the ban.
+  const { customerEvidence: _notes, ...productFacts } = factsForPrompt(facts);
+  const corpus = JSON.stringify(productFacts) + " " + extraAllowed;
   const allowed = new Set(TERMS.filter((t) => t.re.test(corpus)).map((t) => t.term));
   const hard: string[] = [];
   const soft: string[] = [];
@@ -125,6 +127,11 @@ function claims(o: PersonaOutput): Claim[] {
     { path: "segmentation.categoryUsage", ...s.categoryUsage },
     ...(s.valueEmphasis ?? []).map((c, i) => ({ path: `segmentation.valueEmphasis.${i}`, ...c })),
     ...(s.b2b ? [{ path: "segmentation.b2b", ...s.b2b }] : []),
+    { path: "spending.purchaseHistory", ...o.spending.purchaseHistory },
+    { path: "spending.rhythm", ...o.spending.rhythm },
+    { path: "spending.budget", ...o.spending.budget },
+    { path: "spending.style", ...o.spending.style },
+    ...o.spending.whatWouldChangeIt.map((c, i) => ({ path: `spending.whatWouldChangeIt.${i}`, ...c })),
     { path: "demographics", ...o.demographics },
     ...o.interests.map((c, i) => ({ path: `interests.${i}`, ...c })),
     ...o.consumption.beliefs.map((c, i) => ({ path: `consumption.beliefs.${i}`, ...c })),
@@ -157,6 +164,19 @@ export interface CheckOptions {
 const norm = (k: string) => k.toLowerCase().replace(/[\s_-]/g, "");
 /** "useCases: x", "use cases: x", "priceTiers[1]: x", "priceTiers.Team: x" all name the useCases/priceTiers key. */
 const EVIDENCE_RE = /^\s*([A-Za-z][A-Za-z _-]*?)(?:\[\d+\]|\.[\w$-]+)*\s*:(.*)$/s;
+
+/** Whether evidence cites one of `keys`, and that key holds something for this run. */
+export function citesAny(evidence: string[], keys: string[], facts: ProductFacts, hasRequest: boolean): boolean {
+  const pf = factsForPrompt(facts) as Record<string, unknown>;
+  const usable = new Set(keys.filter((k) => (k === "request" ? hasRequest : Array.isArray(pf[k]) ? (pf[k] as unknown[]).length > 0 : !!pf[k])).map(norm));
+  return evidence.some((e) => usable.has(norm(EVIDENCE_RE.exec(e)?.[1] ?? "-")));
+}
+
+/** A four-letter type code. Case matters: these are never ordinary words in capitals. */
+const TYPE_CODE = /(?<![\p{L}\p{N}])[IE][NS][TF][JP](?![\p{L}\p{N}])/u;
+const TYPE_WORD = /(?<![\p{L}])(?:introvert|extrovert|extravert)(?:s|ed)?(?![\p{L}])/iu;
+const PRICE = /[$€£¥]\s?\d[\d,]*(?:\.\d+)?/g;
+const amount = (p: string) => p.replace(/[^\d.]/g, "").replace(/\.0+$/, "");
 
 /** Evidence lines grouped, so one systematic mistake is one repair instruction, not 25. */
 function evidenceKeyErrors(bad: { path: string; e: string }[], keys: string[]): string[] {
@@ -234,6 +254,21 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
   }
 
   const corpus = JSON.stringify(pf);
+  // The personality type is read off the persona; nothing may rest on it in return.
+  for (const { path, text } of strings(o)) {
+    if (path.startsWith("personality.")) continue;
+    const code = TYPE_CODE.exec(text);
+    if (code && !corpus.includes(code[0])) errors.push(`${path}: mentions the personality type "${code[0]}"; no other field may use or cite it`);
+    const word = TYPE_WORD.exec(text);
+    if (word && !TYPE_WORD.test(corpus)) warnings.push(`${path}: "${word[0]}" is personality wording outside the personality field`);
+  }
+  const known = new Set((`${corpus} ${requestText}`.match(PRICE) ?? []).map(amount));
+  const { purchaseHistory, budget } = o.spending;
+  for (const [path, text] of [["spending.purchaseHistory.usualPrice", purchaseHistory.usualPrice ?? ""], ["spending.budget.note", budget.note]] as const) {
+    for (const p of text.match(PRICE) ?? []) {
+      if (!known.has(amount(p))) warnings.push(`${path}: "${p}" is not a price in the facts`);
+    }
+  }
   if (o.segmentation.b2b && !B2B_SIGNAL.test(corpus)) {
     warnings.push("segmentation.b2b: the facts show no team, seat, enterprise or compliance signal");
   }

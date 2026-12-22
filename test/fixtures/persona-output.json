@@ -133,8 +133,69 @@
       "evidence": [
         "priceTiers: Team $49/month",
         "competitors: Datadog"
-      ]
+      ],
+      "existingVendor": "Datadog",
+      "mustWorkWith": [
+        "Postgres",
+        "Slack"
+      ],
+      "companySize": null
     }
+  },
+  "spending": {
+    "purchaseHistory": {
+      "boughtBefore": "A general APM tool such as Datadog",
+      "usualPrice": "More than the $49 Team tier",
+      "howOften": "a monthly subscription",
+      "lastBought": null,
+      "provenance": "hypothesis",
+      "evidence": [
+        "competitors: Datadog",
+        "problems: APM tools that are expensive and noisy"
+      ]
+    },
+    "rhythm": {
+      "value": "occasional",
+      "provenance": "category-norm",
+      "evidence": [
+        "category: database performance monitoring"
+      ]
+    },
+    "budget": {
+      "level": "comfortable",
+      "cost": "recurring",
+      "note": "The Team tier fits a small team's tool spend without a sign-off.",
+      "provenance": "hypothesis",
+      "evidence": [
+        "priceTiers: Team $49/month"
+      ]
+    },
+    "style": {
+      "value": "unconflicted",
+      "provenance": "hypothesis",
+      "evidence": [
+        "pricingModel: freemium"
+      ]
+    },
+    "whatWouldChangeIt": [
+      {
+        "lever": "proof",
+        "change": "Seeing it name the query behind their own slow endpoint on the free tier",
+        "provenance": "inferred",
+        "evidence": [
+          "useCases: Debug a slow endpoint",
+          "priceTiers: Hobby $0"
+        ]
+      },
+      {
+        "lever": "compatibility",
+        "change": "No support for the database they run in production",
+        "provenance": "inferred",
+        "evidence": [
+          "audience: platform teams running Postgres"
+        ]
+      }
+    ]
   },
   "archetype": "The slow-endpoint debugger",
   "claimedAudience": "backend engineers at startups; platform teams on Postgres",

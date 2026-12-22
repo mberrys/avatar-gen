@@ -16,8 +16,9 @@ export function formatPersona(v: PersonaVersion): string {
   const c = p.consumption;
   const s = p.segmentation;
   const d = p.demographics;
+  const m = p.spending;
   const t = p.personality;
-  const claims = [...p.interests, ...c.beliefs, ...(s ? [s.situation, s.job, ...s.outcomes, s.involvement, s.risk, s.priceOrientation, s.adoption, s.categoryUsage] : []), ...(t ? [t] : [])];
+  const claims = [...p.interests, ...c.beliefs, ...(s ? [s.situation, s.job, ...s.outcomes, s.involvement, s.risk, s.priceOrientation, s.adoption, s.categoryUsage] : []), ...(m ? [m.purchaseHistory, m.rhythm, m.budget, m.style, ...m.whatWouldChangeIt] : []), ...(t ? [t] : [])];
   const mix = provenanceMix(claims);
   const mixLine = Object.entries(mix).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(", ");
 
@@ -48,9 +49,27 @@ export function formatPersona(v: PersonaVersion): string {
       `  Price ${s.priceOrientation.value} ${tag(s.priceOrientation.provenance)} · adoption ${s.adoption.value} ${tag(s.adoption.provenance)} · usage ${s.categoryUsage.value} ${tag(s.categoryUsage.provenance)}`,
       ...(s.valueEmphasis ?? []).map((x) => `  Value ${tag(x.provenance)}: ${x.value} ← ${x.consequence} ← ${x.attribute}`),
       ...(s.b2b
-        ? [`  B2B ${tag(s.b2b.provenance)}: ${s.b2b.role}, ${s.b2b.buyClass}, ${s.b2b.buyingGroup}, career risk ${s.b2b.careerRisk}; criteria ${s.b2b.decisionCriteria.join(", ")}`]
+        ? [`  B2B ${tag(s.b2b.provenance)}: ${s.b2b.role}, ${s.b2b.buyClass}, ${s.b2b.buyingGroup}, career risk ${s.b2b.careerRisk}; criteria ${s.b2b.decisionCriteria.join(", ")}`,
+          ...(s.b2b.existingVendor || s.b2b.mustWorkWith?.length || s.b2b.companySize
+            ? [`    vendor today: ${orDash(s.b2b.existingVendor)}; must work with: ${s.b2b.mustWorkWith?.join(", ") || "—"}; company: ${orDash(s.b2b.companySize)}`]
+            : [])]
         : []),
     );
+  }
+
+  if (m) {
+    const h = m.purchaseHistory;
+    lines.push(
+      "",
+      "SPENDING (assumptions to check with real customers)",
+      `  Bought before ${tag(h.provenance)}: ${h.boughtBefore}`,
+      ...[["usual price", h.usualPrice], ["how often", h.howOften], ["last bought", h.lastBought]].filter(([, x]) => x).map(([k, x]) => `    ${k}: ${x}`),
+      `  Rhythm ${m.rhythm.value} ${tag(m.rhythm.provenance)} · style ${m.style.value} ${tag(m.style.provenance)}`,
+      `  Budget ${m.budget.level} ${tag(m.budget.provenance)}, ${m.budget.cost === "unknown" ? "cost pattern unknown" : `${m.budget.cost} cost`}: ${m.budget.note}`,
+      ...m.whatWouldChangeIt.map((x) => `  Would change it ${tag(x.provenance)}: ${x.lever}: ${x.change}`),
+    );
+  } else {
+    lines.push("", "SPENDING: none (saved before it was added; revise the persona to fill it)");
   }
 
   lines.push(
@@ -77,6 +96,7 @@ export function formatPersona(v: PersonaVersion): string {
     ...(t
       ? [
           `PERSONALITY TYPE ${tag(t.provenance)}: ${t.type} (${t.name})`,
+          "  Inferred character detail. Not measured, and not a predictor of what this person buys.",
           ...AXIS_NAMES.map((a) => `  ${t[a].letter} ${axisWord(a, t[a].letter)}, ${t[a].lean} lean: ${t[a].reason}`),
         ]
       : ["PERSONALITY TYPE: none (saved before types were added; revise the persona to infer one)"]),

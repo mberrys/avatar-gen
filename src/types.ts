@@ -72,6 +72,8 @@ export interface ProductFacts {
   platforms: Fact<string>[];
   brandColors: Fact<string>[];
   brandVoice: Fact<string>[];
+  /** Only from metadata a person wrote, and absent when none was given. */
+  customerEvidence?: Fact<string>[];
   /** Words of usable text per source, for the thin-input check. */
   corpus: { sourceId: string; words: number }[];
   warnings: string[];
@@ -99,6 +101,8 @@ export const ProductMetadata = z
     brandColors: z.union([z.string(), z.array(z.string())]),
     brandVoice: z.union([z.string(), z.array(z.string())]),
     socialProof: z.union([z.string(), z.array(z.string())]),
+    /** What the team knows about real customers: order value, repeat rate, what they switched from. */
+    customerEvidence: z.union([z.string(), z.array(z.string())]),
   })
   .partial()
   .passthrough();

@@ -9,7 +9,8 @@ import {
   FrameOutput, Persona, PersonaOutput, SCHEMA_VERSION,
   type ContrastCell, type PersonaVersion,
 } from "./schema.js";
-import { checkFrame, checkPersona, type CheckOptions } from "./validate.js";
+import type { ProductFacts } from "../types.js";
+import { checkFrame, checkPersona, citesAny, type CheckOptions } from "./validate.js";
 
 /** The guarded path to the model; nothing here can reach the chat endpoint another way. */
 type Llm = Pick<GuardedLlm, "run">;
@@ -160,6 +161,44 @@ export function relabelCellAxes(out: PersonaOutput, cell: ContrastCell | undefin
   return { value: { ...out, segmentation: seg }, warnings };
 }
 
+/** What can lift each spending assumption above "hypothesis": someone actually said it. */
+const SPENDING_BACKING = {
+  purchaseHistory: ["competitors", "customerEvidence", "request"],
+  budget: ["customerEvidence", "request"],
+  style: ["customerEvidence", "request"],
+};
+
+/**
+ * Purchase history, budget and spending style predict buying best but are not on a product
+ * page, so they stay "hypothesis" unless the evidence is real. A budget is relative to a
+ * price, so with no price it is "unknown". In code for the same reason as relabelCellAxes.
+ */
+export function settleSpending(out: PersonaOutput, facts: ProductFacts, hasRequest: boolean, cell?: ContrastCell): { value: PersonaOutput; warnings: string[] } {
+  const spending = { ...out.spending };
+  const warnings: string[] = [];
+  for (const field of Object.keys(SPENDING_BACKING) as (keyof typeof SPENDING_BACKING)[]) {
+    const got = spending[field];
+    // A style the set plan assigned is a planning choice, whatever it cites.
+    const planned = field === "style" && !!cell?.spendingStyle && spending.style.value === cell.spendingStyle;
+    if (got.provenance === "hypothesis" || (!planned && citesAny(got.evidence, SPENDING_BACKING[field], facts, hasRequest))) continue;
+    (spending as Record<string, unknown>)[field] = { ...got, provenance: "hypothesis" };
+    warnings.push(`spending.${field}: ${planned ? "assigned by the set plan" : "no real evidence behind it"}, relabelled "hypothesis" (the model said "${got.provenance}")`);
+  }
+  const priced = facts.priceTiers.length > 0 || facts.pricingModel?.value === "free";
+  if (!priced && spending.budget.level !== "unknown") {
+    warnings.push(`spending.budget: the facts state no price, so "${spending.budget.level}" was set to "unknown"`);
+    spending.budget = { ...spending.budget, level: "unknown" };
+  }
+  return { value: { ...out, spending }, warnings };
+}
+
+/** The labels code decides, applied to an answer that passed the checks. */
+function settle(called: Called<PersonaOutput>, cell: ContrastCell | undefined, facts: ProductFacts, hasRequest: boolean): Called<PersonaOutput> {
+  const axes = relabelCellAxes(called.value, cell);
+  const spending = settleSpending(axes.value, facts, hasRequest, cell);
+  return { ...called, value: spending.value, warnings: [...called.warnings, ...axes.warnings, ...spending.warnings] };
+}
+
 /** The model's persona plus the identity drawn in code: the only place the two meet. */
 export function assemblePersona(out: PersonaOutput, draw: Pick<IdentityDraw, "name" | "identity">): Persona {
   const { styling, personality, ...text } = out;
@@ -186,8 +225,7 @@ export async function generatePersona(
 ): Promise<Omit<PersonaVersion, "personaId">> {
   // The prompt is built before, and without, the identity draw.
   const called = await personaCall(llm, run, generatePrompt(opts.request, opts.cell), opts);
-  const relabelled = relabelCellAxes(called.value, opts.cell);
-  const out = { ...called, value: relabelled.value, warnings: [...called.warnings, ...relabelled.warnings] };
+  const out = settle(called, opts.cell, run.facts, !!opts.request);
   const seed = opts.identitySeed ?? randomSeed();
   // Drawn after the call, from the seed alone; only mobility checks the job (identity.ts).
   const draw = drawIdentity(seed, { onFoot: situationOnFoot(out.value.segmentation) });
@@ -226,8 +264,7 @@ export async function revisePersona(
     priorRequests: previous.request ? [previous.request] : [],
     forbiddenName: previous.persona.name,
   });
-  const relabelled = relabelCellAxes(called.value, previous.set?.cell);
-  const out = { ...called, value: relabelled.value, warnings: [...called.warnings, ...relabelled.warnings] };
+  const out = settle(called, previous.set?.cell, run.facts, !!(opts.request ?? previous.request));
   const note = typeof out.extra.changeNote === "string" && out.extra.changeNote.trim() ? out.extra.changeNote.trim() : undefined;
   const identity = identityOf(previous.persona.avatar);
   // The on-foot rule holds on revise too: a revised job done on foot drops the wheelchair only.

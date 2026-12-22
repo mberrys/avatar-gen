@@ -143,6 +143,8 @@ export function factsForPrompt(f: ProductFacts) {
     platforms: v(f.platforms),
     brandColors: v(f.brandColors),
     brandVoice: v(f.brandVoice),
+    // Left out when absent, so the model is not shown an empty key it might cite.
+    ...(f.customerEvidence?.length ? { customerEvidence: v(f.customerEvidence) } : {}),
   };
 }
 
