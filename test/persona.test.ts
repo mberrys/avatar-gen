@@ -492,6 +492,7 @@ describe("persona sets", () => {
     // The fake model ignored its cells, so the set checks say so.
     expect(drafts[1]!.warnings?.join("\n")).toMatch(/built for adoption "early-majority" but came out "early-adopter"/);
     expect(drafts[0]!.warnings?.join("\n")).toMatch(/personas 1 and 2 share adoption/);
+    expect(drafts[0]!.warnings?.join("\n")).toMatch(/every persona came out ISTP/);
   });
 
   it("makes a single persona in one call with --count 1", async () => {
