@@ -41,10 +41,11 @@ export class AvatarViewer {
   }
 
   static async mount(canvas: HTMLCanvasElement, glb: ArrayBuffer, opts: { salt?: number } = {}): Promise<AvatarViewer> {
-    const v = new AvatarViewer(canvas);
     const gltf = await new GLTFLoader().parseAsync(glb, "");
     const extras = gltf.scene.userData.avatar as AvatarExtras | undefined;
     if (!extras) throw new Error("this .glb was not made by avatar-gen");
+    // Only now, so a bad file leaves no renderer behind.
+    const v = new AvatarViewer(canvas);
     v.extras = extras;
     v.motion = new AvatarMotion(extras.rig, extras.program, opts.salt ?? 0);
     gltf.scene.traverse((o) => {
