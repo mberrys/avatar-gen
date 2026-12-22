@@ -5,7 +5,7 @@ import { KHRMeshQuantization } from "@gltf-transform/extensions";
 import { Vector3 } from "three";
 import { assembleAvatar, reachable, type AssembledAvatar } from "../src/avatar/assemble.js";
 import { CLIPS } from "../src/avatar/clips.js";
-import { faceColors, slotColors } from "../src/avatar/colors.js";
+import { faceColors, luminance, skinGlow, slotColors } from "../src/avatar/colors.js";
 import { MissingPartsError, loadManifest, missingParts, type KitManifest } from "../src/avatar/kit.js";
 import { AvatarMotion, LOOPS, MAX_REACH, PROCEDURAL, canPlay, solveArm } from "../src/avatar/motion.js";
 import { avatarPage, renderStills } from "../src/avatar/page.js";
@@ -49,6 +49,16 @@ describe("colours", () => {
   it("matches the approved face colour rule (style-reference/face_colors.py) on every Monk tone", () => {
     const golden = JSON.parse(readFileSync(fixture("face-colors.json"), "utf8")) as { skin: string; hair: string; colors: object }[];
     for (const g of golden) expect(faceColors(g.skin, g.hair, { secondary: "#00c2a8", accent: "#ffcf6e" }), `${g.skin} ${g.hair}`).toEqual(g.colors);
+  });
+
+  it("keeps brows natural under dyed hair, and leaves off what other parts would collide with", () => {
+    const wear = (color: string, accessories: AvatarSpec["accessories"], skinTone: string = "#f7ead0") =>
+      slotColors({ ...SPEC, skinTone, hair: { style: "short", color }, accessories });
+    expect(luminance(wear("#3d5afe", []).brow!)).toBeLessThan(0.03);
+    expect(wear("#8a5a36", []).brow).toBe("#8a5a36");
+    expect(wear("#8a5a36", ["headphones", "lanyard"])).toMatchObject({ ear: null, ear_in: null, cord: null });
+    expect(wear("#8a5a36", []).ear).toBe("#f7ead0");
+    expect([skinGlow("skin", "#3a312a") > 0.3, skinGlow("skin", "#a07e56"), skinGlow("top", "#101010")]).toEqual([true, 0, 0]);
   });
 
   it("knows every colour slot the kit uses", () => {

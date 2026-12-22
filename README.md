@@ -196,6 +196,8 @@ python kit/bake.py out/kit-raw hair-locs                 # just the new file (al
 npm run kit:pack
 ```
 
+Look at a new part next to Priya's avatar, on several heads and bodies and from all sides,
+before committing it: a part that is fine alone can still poke through a cap or hide the brows.
 `out/kit-raw` is not committed, so run the full bake once before packing. The part's
 name is `<slot>-<option>` with the option spelled as in `src/persona/schema.ts`; nothing
 else needs registering.

@@ -6,7 +6,7 @@ import { LIBRARY } from "../motion/library.js";
 import { resolveIdleProgram } from "../motion/resolve.js";
 import type { Behaviour, IdleProgram } from "../motion/types.js";
 import type { AvatarSpec, PersonaVersion } from "../persona/schema.js";
-import { linearRgb, roughness, slotColors } from "./colors.js";
+import { linearRgb, roughness, skinGlow, slotColors } from "./colors.js";
 import { KIT_DIR, MissingPartsError, loadManifest, missingParts, partsNeeded } from "./kit.js";
 import { AvatarMotion, canPlay, type Pose } from "./motion.js";
 import { PARENTS, RIG_NODES, type RigData, type RigNode, type Vec3 } from "./rig.js";
@@ -162,7 +162,9 @@ export function restingHands(spec: AvatarSpec): RigData["hands"] {
     case "holding-prop":
       if (kind === "laptop") return { L: "hold_L", R: "hold_R" };
       if (kind === "none") return hang;
-      return { L: "hang_L", R: kind === "shopping-bag" ? "carry_R" : "front_R" };
+      if (kind === "phone") return { L: "text_L", R: "text_R" };
+      if (kind === "shopping-bag") return { L: "hips_L", R: "carry_R" };
+      return { L: "hang_L", R: "front_R" };
     case "wave":
       return { ...hang, R: "up_R" };
     case "thumbs-up":
@@ -203,9 +205,16 @@ function paint(doc: Document, spec: AvatarSpec) {
         continue;
       }
       if (!made.has(slot)) {
+        const rgb = linearRgb(color);
+        const glow = skinGlow(slot, color);
         made.set(
           slot,
-          doc.createMaterial(slot).setBaseColorFactor([...linearRgb(color), 1]).setMetallicFactor(0).setRoughnessFactor(roughness(slot, spec.material)),
+          doc
+            .createMaterial(slot)
+            .setBaseColorFactor([...rgb, 1])
+            .setEmissiveFactor(rgb.map((c) => c * glow) as Vec3)
+            .setMetallicFactor(0)
+            .setRoughnessFactor(roughness(slot, spec.material)),
         );
       }
       prim.setMaterial(made.get(slot)!);

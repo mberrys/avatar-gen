@@ -35,18 +35,18 @@ ONLY = set(args[1:])
 FLOOR_GAP = 0.13
 BODY = {  # half-extents x, y, z; top taper (1 = none); arm thickness
     "bean": (0.55, 0.45, 0.62, 0.82, 1.0),
-    "round": (0.62, 0.55, 0.60, 1.0, 1.0),
-    "pear": (0.62, 0.52, 0.62, 0.65, 1.0),
-    "tall": (0.48, 0.41, 0.75, 0.9, 0.95),
-    "stocky": (0.66, 0.53, 0.60, 0.97, 1.1),
-    "broad": (0.62, 0.47, 0.65, 1.12, 1.1),
-    "fat": (0.76, 0.68, 0.64, 0.86, 1.15),
+    "round": (0.60, 0.54, 0.57, 0.94, 1.0),
+    "pear": (0.60, 0.51, 0.59, 0.68, 1.0),
+    "tall": (0.49, 0.42, 0.69, 0.86, 0.97),
+    "stocky": (0.61, 0.50, 0.56, 0.92, 1.08),
+    "broad": (0.59, 0.47, 0.62, 1.04, 1.08),
+    "fat": (0.73, 0.66, 0.60, 0.84, 1.12),
 }
 HEAD = {
     "round": (0.62, 0.60, 0.59),
-    "oval": (0.56, 0.56, 0.66),
+    "oval": (0.59, 0.575, 0.63),
     "square": (0.62, 0.58, 0.58),
-    "egg": (0.58, 0.58, 0.66),
+    "egg": (0.61, 0.59, 0.62),
 }
 EXPRESSIONS = ("smile", "grin", "focused", "curious", "calm", "determined", "surprised")
 UPPER, FORE = 0.36, 0.38  # shoulder to elbow, elbow to hand centre
@@ -234,17 +234,98 @@ class Body:
         return Vector((x, -ry * math.sqrt(max(0.0, 1 - (x / rx) ** 2)) - out, z))
 
 
+def taper(o, b):  # towards the shoulders
+    for v in o.data.vertices:
+        k = 1 + (b.taper - 1) * (v.co.z / b.bz + 1) / 2
+        v.co.x *= k
+        v.co.y *= k
+
+
+def shell(b, grow, co, no, color, top=None):
+    """The body again, a touch larger, keeping only the side of a plane that `no` points to."""
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1, location=(0, 0, b.z))
+    o = bpy.context.object
+    o.data.transform(Matrix.Diagonal((b.bx, b.by, b.bz, 1)))
+    taper(o, b)
+    for v in o.data.vertices:
+        # a shirt hangs loose at the hem and joins the body higher up
+        k = grow if top is None else 1 + (grow - 1) * max(0.0, min(1.0, (top - b.z - v.co.z) / (top - co.z)))
+        v.co.x *= k
+        v.co.y *= k
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co - Vector((0, 0, b.z)),
+                           plane_no=no.normalized(), clear_inner=True)
+    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+    bm.to_mesh(o.data)
+    bm.free()
+    return finish(o, color, 1.0, 0.6)
+
+
+def ring_around(b, height, r, color, out):
+    """A rolled edge that follows the body at height(y)."""
+    pts = []
+    for i in range(29):
+        a = 2 * math.pi * i / 28 + math.pi / 2
+        y, zz = 0.0, height(0.0)
+        for _ in range(25):
+            y = b.r(zz, "y") * math.sin(a)
+            zz = height(y)
+        pts.append(Vector(((b.r(zz, "x") + out) * math.cos(a), (b.r(zz, "y") + out) * math.sin(a), zz)))
+    tube(pts, r, color, lumps=0.4, sides=12, steps=3)
+
+
+def patch(b, outline, color, out=0.012, thick=0.03):
+    """A soft slab of cloth laid on the front of the body; `outline` is its half-width at each height, top to bottom."""
+    rows, cols = len(outline), 13
+    verts, faces = [], []
+    for layer in (out + thick, -0.03):
+        for x0, w, zz in outline:
+            for c in range(cols):
+                x = x0 + w * (2 * c / (cols - 1) - 1)
+                edge = layer if layer < 0 else out + thick * (1 - abs(2 * c / (cols - 1) - 1) ** 6)
+                verts.append(b.front(x, zz, edge))
+    n = rows * cols
+    for i in range(rows - 1):
+        for c in range(cols - 1):
+            q = (i * cols + c, i * cols + c + 1, (i + 1) * cols + c + 1, (i + 1) * cols + c)
+            faces += [tuple(reversed(q)), tuple(k + n for k in q)]
+    rim = [c for c in range(cols)] + [i * cols + cols - 1 for i in range(1, rows)]
+    rim += [(rows - 1) * cols + c for c in range(cols - 2, -1, -1)] + [i * cols for i in range(rows - 2, 0, -1)]
+    faces += [(rim[i], rim[(i + 1) % len(rim)], rim[(i + 1) % len(rim)] + n, rim[i] + n) for i in range(len(rim))]
+    me = bpy.data.meshes.new("patch")
+    me.from_pydata(verts, [], faces)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("patch", me)
+    bpy.context.collection.objects.link(o)
+    return finish(o, color, 0.0, 1.0)
+
+
+def kangaroo_pocket(b):
+    top, low = b.z - b.bz * 0.10, b.z - b.bz * 0.56
+    w = b.bx * 0.52
+    rows = [(0.0, w * (0.62 + 0.38 * min(1.0, k * 1.7)), top + (low - top) * k) for k in (0, 0.1, 0.25, 0.4, 0.6, 0.8, 1)]
+    patch(b, rows, "top85", 0.02)
+
+
+def chest_pocket(b):
+    top = b.z + b.bz * 0.26
+    x = 0.2 * b.bx / 0.55
+    patch(b, [(x, 0.082, top), (x, 0.082, top - 0.05), (x, 0.082, top - 0.11), (x, 0.066, top - 0.145), (x, 0.03, top - 0.165)],
+          "top85", 0.012, 0.022)
+
+
 def outfit(top, shape):
     b = Body(shape)
     P, r = PART, b.r
     z = b.z
 
     on("torso", b.pivot)
-    o = blob((0, 0, z), (b.bx, b.by, b.bz), "top", seg=48, keep=0.55)
-    for v in o.data.vertices:  # taper towards the shoulders
-        k = 1 + (b.taper - 1) * (v.co.z / b.bz + 1) / 2
-        v.co.x *= k
-        v.co.y *= k
+    taper(blob((0, 0, z), (b.bx, b.by, b.bz), "top", seg=48, keep=0.55), b)
     ring_z = z + b.bz * 0.76
     ring = r(ring_z, "x") * 1.02
     hem_z = z - b.bz * 0.71
@@ -253,9 +334,20 @@ def outfit(top, shape):
         torus((0, 0, hem_z), r(hem_z, "x") - 0.01, 0.07, "top85", scale=(1, b.by / b.bx, 1), lumps=0.6)
         hz = z + b.bz * 0.55
         blob((0, r(hz, "y") + 0.03, hz), (0.33, 0.17, 0.25), "top")
-    else:  # tee
-        torus((0, 0, ring_z + 0.03), ring * 0.98, 0.06, "top85", scale=(1, b.by / b.bx, 1), lumps=0.5)
-        torus((0, 0, hem_z), r(hem_z, "x") - 0.005, 0.045, "top85", scale=(1, b.by / b.bx, 1), lumps=0.5)
+        kangaroo_pocket(b)
+        for s in (1, -1):  # drawstrings; the assembler leaves them off under a lanyard
+            pts = [b.front(x * s, z + b.bz * k, 0.03) for x, k in ((0.085, 0.62), (0.10, 0.5), (0.095, 0.36), (0.105, 0.26))]
+            tube(pts, 0.017, "cord", sides=8)
+            blob(pts[-1] - Vector((0, 0, 0.012)), (0.026, 0.026, 0.034), "cord", lumps=0, seg=12)
+    else:  # tee: an open crew neck, a shirt that stops above the hips, trousers below
+        neck_z = lambda y: z + b.bz * 0.80 + 0.30 * y  # noqa: E731  lower in front
+        shell(b, 1.03, Vector((0, 0, neck_z(0))), Vector((0, -0.30, 1)), "skin")
+        ring_around(b, neck_z, 0.036, "top85", 0.01)
+        waist = z - b.bz * 0.50
+        shell(b, 1.03, Vector((0, 0, waist)), Vector((0, 0, -1)), "pants")
+        shell(b, 1.065, Vector((0, 0, waist - 0.02)), Vector((0, 0, 1)), "top", top=z + b.bz * 0.25)
+        ring_around(b, lambda y: waist - 0.02, 0.034, "top85", 0.03)
+        chest_pocket(b)
 
     for s, S in SIDES:
         sh, a = b.shoulder[s], b.arm
@@ -267,9 +359,9 @@ def outfit(top, shape):
         if top == "hoodie":
             tube([sh, sh.lerp(el, 0.5), el], [up_r, up_r * 0.98, el_r], "top", lumps=0.5, sides=20, steps=6, keep=0.7)
         else:
-            tube([sh, sh.lerp(el, 0.4), sh.lerp(el, 0.62)], [up_r, up_r * 1.02, up_r * 1.04], "top", lumps=0.5,
+            tube([sh, sh.lerp(el, 0.4), sh.lerp(el, 0.62)], [up_r, up_r * 1.0, up_r * 0.98], "top", lumps=0.5,
                  sides=20, steps=6, keep=0.7)
-            torus(sh.lerp(el, 0.84), up_r * 0.98, 0.03, "top85", lumps=0.3, seg=28)
+            torus(sh.lerp(el, 0.80), up_r * 0.86, 0.034, "top85", lumps=0.3, seg=28)
             tube([sh.lerp(el, 0.5), el], [0.105 * a, 0.1 * a], "skin", lumps=0.4, sides=18, steps=6, keep=0.7)
         on(f"forearm_{S}", el)
         if top == "hoodie":
@@ -286,11 +378,15 @@ def outfit(top, shape):
 
         on(f"leg_{S}", (b.leg_x * s, 0, 0.32))
         P.socket(f"leg_{S}", (b.leg_x * s, 0, 0.32))
-        tube([(b.leg_x * s, 0, 0.34), (b.leg_x * s, 0, 0.14)], 0.15 * a, "top45", lumps=0.8, sides=18, keep=0.7)
+        tube([(b.leg_x * s, 0, 0.34), (b.leg_x * s, 0, 0.14)], 0.15 * a, "top45" if top == "hoodie" else "pants", lumps=0.8, sides=18, keep=0.7)
         heel = Vector((b.leg_x * s, 0.12, 0.03))
         on(f"foot_{S}", heel)
         P.socket(f"foot_{S}", heel - Vector((b.leg_x * s, 0, 0.32)))
         blob((b.leg_x * s, -0.07, 0.10), (0.17 * a, 0.25, 0.11), "secondary")
+        if top == "tee":  # trainers: a pale sole and toe cap
+            blob((b.leg_x * s, -0.075, 0.045), (0.182 * a, 0.265, 0.05), "sole", lumps=0.3)
+            tube([(b.leg_x * s + dx * a, y, zz) for dx, y, zz in ((-0.07, -0.13, 0.196), (0, -0.14, 0.212), (0.07, -0.13, 0.196))],
+                 0.014, "sole", sides=8)
 
         # Where hands go. Hand centres, clear of this body, in torso space.
         side_z = z - b.bz * 0.42
@@ -299,8 +395,9 @@ def outfit(top, shape):
         T("hang", (max(r(hang_z, "x") + 0.16, sh.x * s + 0.12) * s, -0.12, hang_z))
         T("hips", ((r(z - 0.1, "x") + 0.05) * s, -0.16, z - 0.14))
         T("front", b.front(0.27 * s, z + b.bz * 0.1, 0.17))
-        T("carry", (max(r(side_z, "x") + 0.16, sh.x * s + 0.12) * s, -0.24, max(sh.z - 0.5, 0.53)))
+        T("carry", (max(r(side_z, "x") + 0.16, sh.x * s + 0.12) * s, -0.24, max(sh.z - 0.42, 0.63)))
         T("view", b.front(0.24 * s, z + b.bz * 0.5, 0.27))  # hold up a wrist or a prop to look at it
+        T("text", b.front(0.115 * s, z + b.bz * 0.16, 0.20))  # both hands round a phone
         T("chest", b.front(0.13 * s, z + b.bz * 0.33, 0.13))
         T("up", (sh.x + 0.34 * s, -0.16, sh.z + 0.42))
     P.socket("torso", b.pivot)
@@ -389,6 +486,10 @@ def head(_, shape):
     for s, _S in SIDES:
         blob(h.face(0.37 * s, -0.17, 0.004), (0.085, 0.055, 0.014), "cheek", lumps=0, normal=h.normal(0.37 * s, -0.17), seg=20)
     blob(h.face(0, -0.09, 0.01), (0.055, 0.05, 0.045), "nose", lumps=0, seg=20)
+    for s, _S in SIDES:  # left off under headphones
+        p = h.around(88, s, -0.05, -0.005)
+        blob(p, (0.055, 0.085, 0.115), "ear", rot=(0, 0, math.radians(24 * s)), lumps=0.3, seg=24)
+        blob(p + Vector((0.034 * s, -0.052, 0.005)), (0.026, 0.038, 0.06), "ear_in", rot=(0, 0, math.radians(24 * s)), lumps=0, seg=16)
     for n in ("eyes", "brows"):
         P.socket(n, h.c - NECK)
     A = lambda name, p: P.anchor("head", name, p, NECK)  # noqa: E731
@@ -408,8 +509,8 @@ EYE_X = 0.23
 
 def eyes(style, shape):
     h, P = get_head(shape), PART
-    big = 1.16 if style == "round" else 1.0
-    ex, ey, ez = 0.062 * big, 0.035, 0.075 * (1.08 if style == "round" else 1.0)
+    big = 1.34 if style == "round" else 1.0
+    ex, ey, ez = 0.062 * big, 0.035, 0.075 * (1.26 if style == "round" else 1.0)
     for s, S in SIDES:
         p = h.face(EYE_X * s, 0, 0.02)
         on(f"eye_{S}", p)
@@ -418,7 +519,7 @@ def eyes(style, shape):
         blob(p + Vector((0.022, -0.03, 0.03)), (0.02 * big, 0.012, 0.02 * big), "glint", lumps=0, seg=14)
         if style == "round":
             blob(p + Vector((-0.02, -0.032, -0.03)), (0.01, 0.007, 0.01), "glint", lumps=0, seg=10)
-        blob(h.face(EYE_X * s, 0, 0.004), (ex * 1.25, 0.024, ez * 1.25), "eye_ring", lumps=0, seg=24)
+        blob(h.face(EYE_X * s, 0, 0.004), (ex * 1.15, 0.022, ez * 1.14), "eye_ring", lumps=0, seg=24)
     if style != "glasses":
         return
     on("head", NECK)
@@ -435,8 +536,8 @@ BROWS = {  # height of the inner and outer end, for the left then the right brow
     "smile": ((0.265, 0.25), (0.265, 0.25)),
     "grin": ((0.29, 0.265), (0.29, 0.265)),
     "calm": ((0.24, 0.225), (0.24, 0.225)),
-    "focused": ((0.222, 0.242), (0.222, 0.242)),
-    "determined": ((0.212, 0.255), (0.212, 0.255)),
+    "focused": ((0.236, 0.238), (0.25, 0.252)),
+    "determined": ((0.232, 0.256), (0.232, 0.256)),
     "surprised": ((0.33, 0.31), (0.33, 0.31)),
 }
 
@@ -464,13 +565,13 @@ def expression(expr, shape):
     elif expr == "surprised":
         blob(m, (0.055, 0.02, 0.07), "mouth", lumps=0, seg=20)
     elif expr == "smile":
-        line(0.12, 0.055, 0.017)
+        line(0.13, 0.062, 0.019)
     elif expr == "calm":
         line(0.075, 0.025, 0.015)
     elif expr == "focused":
-        line(0.065, 0.006, 0.015)
+        line(0.07, 0.018, 0.017)
     elif expr == "determined":
-        line(0.085, -0.012, 0.018)
+        line(0.10, 0.026, 0.019)
     else:  # grin: an open half-moon with a row of teeth
         for color, zs, dy, cut in (("mouth", 1.0, 0.0, 0.0), ("white", 0.32, -0.006, 0.0)):
             bpy.ops.mesh.primitive_uv_sphere_add(segments=28, ring_count=14, radius=1, location=m + Vector((0, dy, 0.03)))
@@ -506,6 +607,9 @@ def cap_mass(h, node, grow, cut_z, slope, color="hair", lumps=1.0, dz=0.01):
     return finish(o, color, lumps, 0.6)
 
 
+CAP_LINE = 0.16  # curls above this would poke through a cap
+
+
 def hairline(h, cut_z, slope, count):
     """Points where the cut plane meets the head, all the way round."""
     for i in range(count):
@@ -524,69 +628,68 @@ def hair(style, shape):
         cap_mass(h, "hair_top", 1.075, 0.14, 0.62)
         on("head", NECK)
         for i, a, dz in hairline(h, 0.14, 0.62, 18):
+            on("hair_top" if dz > CAP_LINE else "head", NECK)
             r = 0.105 + 0.02 * math.sin(i * 2.4)
             blob(h.around(a, 1, dz, 0.015) + Vector((0, 0, 0.02)), (r, r, r * 0.78), "hair", seg=20)
         on("hair_top", NECK)
         for x, y, z, r in [(-0.2, -0.3, 0.52, 0.17), (0.08, -0.36, 0.53, 0.19), (0.3, -0.24, 0.47, 0.15)]:
             blob(h.c + Vector((x, y, z * h.hz / 0.59)), (r, r * 0.9, r * 0.6), "hair")
     elif style == "mohawk":
-        cap_mass(h, "head", 1.018, 0.2, 0.5, lumps=0.4)  # close-cropped sides
+        cap_mass(h, "head", 1.022, 0.10, 0.55, color="hair_fade", lumps=0.4)  # close-cropped sides
         on("hair_top", NECK)
-        for i in range(9):  # a crest from the forehead to the nape
-            t = i / 8
-            e = math.radians(48 + 147 * t)
-            n = Vector((0, -math.cos(e), math.sin(e)))
-            p = h.c + Vector((0, n.y * h.hy, n.z * h.hz))
-            r = 0.115 + 0.075 * math.sin(math.pi * min(1, t * 1.15 + 0.08))
-            blob(p + n * r * 0.35, (r * 0.72, r * 0.95, r * 1.12), "hair", normal=n)
+        for row, side in ((0, 0.0), (1, 1.0), (1, -1.0)):  # thick swept-back locks from forehead to nape
+            for i in range(9 - row):
+                t = (i + row * 0.5) / 8
+                e = math.radians(50 + 142 * t)
+                up = Vector((0, -math.cos(e), math.sin(e)))
+                back = Vector((0, math.sin(e), math.cos(e)))
+                p = h.c + Vector((side * 0.085, up.y * h.hy, up.z * h.hz))
+                tall = (0.15 + 0.17 * math.sin(math.pi * min(1, 0.22 + t * 0.85))) * (1 - 0.22 * row)
+                lean = Vector((side * 0.03, 0, 0))
+                tube([p - up * 0.05, p + up * tall * 0.45 + back * 0.02 + lean, p + up * tall * 0.85 + back * 0.09 + lean * 1.6,
+                      p + up * tall + back * 0.17 + lean * 1.4], [0.115, 0.125, 0.095, 0.045], "hair", lumps=0.6, sides=14, keep=0.6)
     elif style == "bob":
-        # One soft mass to the jaw with the face carved out of it, then a fringe.
+        # Thick locks from a side part to the jaw, over a solid mass.
+        cap_mass(h, "hair_top", 1.12, 0.07, 0.66, lumps=0.8)
+        cap_mass(h, "head", 1.07, -0.22, 1.5, lumps=0.6)
         on("head", NECK)
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=32, radius=1, location=h.c + Vector((0, 0.03, 0.0)))
-        o = bpy.context.object
-        for v in o.data.vertices:
-            low = max(0.0, -v.co.z)
-            v.co = Vector((v.co.x * h.hx * (1.2 + 0.14 * low), v.co.y * h.hy * (1.22 + 0.04 * low), v.co.z * h.hz * 1.17))
-        square_off(o, h, 0.06)
-        bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=1, depth=1.2, location=h.c + Vector((0, -h.hy - 0.12, -0.17)),
-                                            rotation=(math.radians(90), 0, 0))
-        cut = bpy.context.object
-        cut.data.transform(Matrix.Diagonal((h.hx * 0.80, h.hz * 0.72, 1, 1)))
-        bpy.ops.mesh.primitive_cube_add(size=3, location=h.c + Vector((0, 0, -h.hz * 0.72 - 1.5)))
-        floor = bpy.context.object
-        for tool in (cut, floor):
-            m = o.modifiers.new("cut", "BOOLEAN")
-            m.operation, m.object, m.solver = "DIFFERENCE", tool, "EXACT"
-        m = o.modifiers.new("remesh", "REMESH")
-        m.mode, m.voxel_size = "VOXEL", 0.03
-        m = o.modifiers.new("soften", "SMOOTH")
-        m.factor, m.iterations = 0.6, 8
-        me = evaluated(o)
-        for x in (o, cut, floor):
-            bpy.data.objects.remove(x)
-        o = bpy.data.objects.new("bob", me)
-        bpy.context.collection.objects.link(o)
-        finish(o, "hair", 0.9, 0.28)
-        for x, dz, r in [(-0.36, 0.27, 0.13), (-0.19, 0.33, 0.15), (0.0, 0.35, 0.155), (0.19, 0.33, 0.15), (0.36, 0.27, 0.13)]:
-            blob(h.face(x, dz * h.hz / 0.59, 0.09), (r, r * 0.62, r * 0.85), "hair", seg=20)
+        low = -h.hz * 0.60
+        for i in range(17):
+            deg = 62 + (360 - 124) * i / 16
+            c = lambda dz, out: h.around(deg, 1, dz, out)  # noqa: E731
+            mid = c(-0.02, 0.075)
+            end = Vector((mid.x, mid.y, 0)) * 0.93 + Vector((0, 0, h.c.z + low - 0.02 * (i % 2)))
+            tube([c(h.hz * 0.62, 0.0), c(h.hz * 0.34, 0.05), mid, mid.lerp(end, 0.62) + Vector((mid.x, mid.y, 0)) * 0.05, end],
+                 [0.05, 0.095, 0.115, 0.118, 0.075], "hair", lumps=0.5, sides=14, keep=0.6)
+        on("hair_top", NECK)
+        k = h.hz / 0.59
+        part = h.c + Vector((0.17, -h.hy * 0.62, h.hz * 0.93))
+        for x, dz, r in ((0.53, 0.10, 0.10), (0.40, 0.29, 0.115), (0.27, 0.38, 0.11),  # short side of the part
+                         (-0.54, 0.12, 0.11), (-0.44, 0.27, 0.12), (-0.31, 0.36, 0.125), (-0.15, 0.40, 0.125), (0.02, 0.42, 0.115)):
+            end = h.face(x, dz * k, 0.05)
+            mid = part.lerp(end, 0.55)
+            mid = h.drop(mid, (mid - h.c).normalized(), 0.055)
+            tube([part, mid, end], [r * 0.8, r, r * 0.72], "hair", lumps=0.5, sides=16, steps=7, keep=0.6)
     elif style == "puffs":
-        cap_mass(h, "head", 1.05, 0.16, 0.6, lumps=0.8)
+        cap_mass(h, "head", 1.055, 0.08, 0.60, lumps=0.7)
         for s, S in SIDES:
-            c = h.c + Vector((h.hx * 0.80 * s, 0.05, h.hz * 0.72))
-            n = Vector((0.8 * s, 0.05, 0.62)).normalized()
+            c = h.c + Vector((h.hx * 0.80 * s, 0.05, h.hz * 0.66))
+            n = Vector((0.82 * s, 0.05, 0.57)).normalized()
             on("head", NECK)
-            torus(c - n * 0.13, 0.12, 0.045, "accent", normal=n, seg=24)
-            blob(c + n * 0.10, (0.21, 0.21, 0.2), "hair", seg=32)
-            for i in range(11):  # clumps on the puff, evenly spread
-                y = 1 - 2 * (i + 0.5) / 11
+            torus(c - n * 0.10, 0.13, 0.05, "accent", normal=n, seg=24)
+            m = c + n * 0.15
+            blob(m, (0.235, 0.235, 0.225), "hair", seg=32)
+            for i in range(22):  # tight curls all over the puff
+                y = 1 - 2 * (i + 0.5) / 22
                 q = math.sqrt(1 - y * y)
                 d = Vector((math.cos(i * 2.4) * q, math.sin(i * 2.4) * q, y))
-                blob(c + n * 0.10 + d * 0.145, (0.098, 0.098, 0.093), "hair", seg=16)
+                blob(m + d * 0.20, (0.088, 0.088, 0.084), "hair", seg=16)
             P.anchor("head", f"puff_{S}", c + Vector((0.13 * s, -0.24, -0.13)), NECK)
         on("head", NECK)
-        for i, a, dz in hairline(h, 0.16, 0.6, 20):
-            r = 0.07 + 0.012 * math.sin(i * 2.4)
-            blob(h.around(a, 1, dz, 0.005) + Vector((0, 0, 0.02)), (r, r, r * 0.8), "hair", seg=16)
+        for i, a, dz in hairline(h, 0.08, 0.60, 22):
+            on("hair_top" if dz > CAP_LINE else "head", NECK)
+            r = 0.082 + 0.014 * math.sin(i * 2.4)
+            blob(h.around(a, 1, dz, 0.008) + Vector((0, 0, 0.02)), (r, r, r * 0.8), "hair", seg=16)
     # bald: an empty part, so "bald" is a built option and not a missing one
 
 
@@ -607,20 +710,60 @@ def headphones(_, shape):
 
 def cap(_, shape):
     h, P = get_head(shape), PART
-    cap_mass(h, "head", 1.075, 0.27, 0.3, color="secondary", lumps=0.7, dz=0.03)
+    cut, slope = 0.285, 0.20
+    cap_mass(h, "head", 1.10, cut, slope, color="secondary", lumps=0.6, dz=0.07)
     on("head", NECK)
-    blob(h.c + Vector((0, 0.02, h.hz * 1.1 + 0.03)), (0.055, 0.055, 0.035), "secondary", lumps=0.3, seg=16)
-    front = h.face(0, h.hz * 0.68, 0)
-    # the brim: a flat, slightly drooping lens pushed into the front of the cap
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=40, ring_count=16, radius=1, location=front + Vector((0, -0.05, 0.0)),
-                                         rotation=(math.radians(-4), 0, 0))
-    o = bpy.context.object
-    o.data.transform(Matrix.Diagonal((h.hx * 0.80, 0.36, 0.045, 1)))
-    for v in o.data.vertices:
-        v.co.z -= 0.35 * v.co.x ** 2
-    finish(o, "secondary", 0.4, 0.8)
-    P.anchor("head", "brim_R", front + Vector((-0.5, 0.02, -0.03)), NECK)
-    P.anchor("head", "brim_L", front + Vector((0.5, 0.02, -0.03)), NECK)
+    top = h.c + Vector((0, 0.02, 0.07))
+    blob(top + Vector((0, 0, h.hz * 1.11)), (0.06, 0.06, 0.035), "secondary", lumps=0.3, seg=16)
+    size = Vector((h.hx, h.hy, h.hz)) * 1.118
+    for deg in (0, 60, 120):  # the seams between the panels
+        a = math.radians(deg)
+        pts = []
+        for i in range(13):
+            e = math.radians(24 + 132 * i / 12)
+            d = Vector((math.cos(e) * math.sin(a), -math.cos(e) * math.cos(a), math.sin(e)))
+            pts.append(top + Vector((d.x * size.x, d.y * size.y, d.z * size.z)))
+        if shape != "square":
+            tube(pts, 0.011, "secondary85", sides=6, steps=2)
+    # the bill: a curved plate from the front of the band, wrapped round the forehead
+    front = top.y - h.hy * 1.05
+    zb = h.c.z + cut + slope * h.hy + 0.03
+    half, reach, rows, cols = h.hx * 0.86, 0.44, 9, 21
+    verts, faces = [], []
+    for k in (0.026, -0.026):
+        for i in range(rows):
+            t = i / (rows - 1)
+            for c in range(cols):
+                u = 2 * c / (cols - 1) - 1
+                x = half * u * (1 - 0.06 * t)
+                base = top.y - h.hy * 1.0 * math.sqrt(max(0.0, 1 - (x / (h.hx * 1.12)) ** 2)) + 0.03
+                y = base - reach * t * max(0.0, 1 - abs(u) ** 2.6) ** 0.6
+                thin = max(0.25, 1 - max(t ** 8, abs(u) ** 10))
+                verts.append(Vector((x, y, zb - 0.10 * x * x - 0.09 * t * t + k * thin)))
+    n = rows * cols
+    for i in range(rows - 1):
+        for c in range(cols - 1):
+            q = (i * cols + c, i * cols + c + 1, (i + 1) * cols + c + 1, (i + 1) * cols + c)
+            faces += [tuple(reversed(q)), tuple(v + n for v in q)]
+    rim = list(range(cols)) + [i * cols + cols - 1 for i in range(1, rows)]
+    rim += [(rows - 1) * cols + c for c in range(cols - 2, -1, -1)] + [i * cols for i in range(rows - 2, 0, -1)]
+    faces += [(rim[i], rim[(i + 1) % len(rim)], rim[(i + 1) % len(rim)] + n, rim[i] + n) for i in range(len(rim))]
+    me = bpy.data.meshes.new("bill")
+    me.from_pydata(verts, [], faces)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("bill", me)
+    bpy.context.collection.objects.link(o)
+    finish(o, "secondary85", 0.2, 1.0)
+    e = math.radians(43)
+    n = Vector((0, -math.cos(e), math.sin(e)))
+    blob(top + Vector((0, n.y * size.y, n.z * size.z)) + n * 0.028, (0.125, 0.125, 0.03), "white", lumps=0.2, normal=n, seg=24)
+    P.anchor("head", "brim_R", Vector((-0.47, front - 0.06, zb - 0.07)), NECK)
+    P.anchor("head", "brim_L", Vector((0.47, front - 0.06, zb - 0.07)), NECK)
 
 
 def lanyard(_, shape):
@@ -668,35 +811,40 @@ def laptop(_, __):
 
 def phone(_, __):
     on("hand_R", (0, 0, 0))
-    rot = (math.radians(-14), 0, math.radians(16))
+    rot = (math.radians(-20), 0, math.radians(4))
     M = Matrix.Rotation(rot[2], 3, "Z") @ Matrix.Rotation(rot[0], 3, "X")
-    c = Vector((0.03, -0.075, 0.13))
-    box(c, (0.19, 0.034, 0.34), "prop", rot=rot, bevel=0.03)
-    box(c + M @ Vector((0, 0.016, 0)), (0.16, 0.012, 0.30), "screen", rot=rot, bevel=0.02)
+    c = Vector((0.10, -0.085, 0.12))
+    box(c, (0.21, 0.036, 0.36), "prop", rot=rot, bevel=0.03)
+    box(c + M @ Vector((0, 0.016, 0)), (0.18, 0.012, 0.32), "screen", rot=rot, bevel=0.02)
     blob(c + M @ Vector((0.05, -0.018, 0.115)), (0.022, 0.022, 0.01), "dark", lumps=0, normal=M @ Vector((0, -1, 0)), seg=14)
     blob(c + M @ Vector((0, -0.018, -0.01)), (0.032, 0.032, 0.008), "secondary", lumps=0, normal=M @ Vector((0, -1, 0)), seg=18)
     # a thumb over the edge, so the phone is held and not stuck on
-    tube([c + M @ Vector((-0.07, -0.0, -0.14)), c + M @ Vector((-0.085, -0.045, -0.10)), c + M @ Vector((-0.045, -0.05, -0.075))],
-         0.032, "skin", sides=10)
+    for dz in (-0.10, -0.035):
+        tube([c + M @ Vector((-0.12, 0.0, dz)), c + M @ Vector((-0.11, -0.035, dz + 0.01)), c + M @ Vector((-0.055, -0.043, dz + 0.02))],
+             0.032, "skin", sides=10)
 
 
 def shopping_bag(_, __):
     on("dangle_hand_R", (0, 0, 0))  # swings from the hand
-    top = -0.17
-    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, top - 0.16))
+    top, w, d, tall = -0.2, 0.42, 0.22, 0.36
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, top - tall / 2))
     o = bpy.context.object
-    o.data.transform(Matrix.Diagonal((0.36, 0.18, 0.32, 1.0)))
+    o.data.transform(Matrix.Diagonal((w, d, tall, 1.0)))
     for v in o.data.vertices:
         if v.co.z < 0:
-            v.co.x *= 0.9
+            v.co.x *= 0.88
+            v.co.y *= 0.9
     b = o.modifiers.new("bevel", "BEVEL")
-    b.width, b.segments = 0.03, 4
+    b.width, b.segments = 0.035, 4
     finish(o, "prop", 0.0, 1.0)
-    box((0, 0, top + 0.0), (0.33, 0.16, 0.012), "dark", bevel=0.004)
-    for y in (-0.075, 0.075):
-        tube([(-0.09, y, top - 0.02), (-0.075, y * 0.8, top + 0.12), (0, y * 0.3, top + 0.2), (0.075, y * 0.8, top + 0.12),
-              (0.09, y, top - 0.02)], 0.014, "white", sides=8)
-    blob((0, -0.097, top - 0.16), (0.07, 0.012, 0.07), "white", lumps=0, seg=20)
+    box((0, 0, top - 0.025), (w + 0.018, d + 0.018, 0.06), "prop85", bevel=0.02)  # folded lip
+    for x, y, lean, r in ((-0.12, 0.01, -0.3, 0.085), (0.0, 0.03, 0.05, 0.1), (0.12, 0.0, 0.32, 0.085), (0.05, -0.035, 0.1, 0.075), (-0.06, -0.035, -0.12, 0.08)):
+        blob((x, y, top + 0.02), (r, 0.045, 0.1), "white", rot=(0, lean, x * 3), lumps=0.8, seg=16)  # tissue paper
+    for y in (-0.095, 0.095):
+        tube([(-0.11, y, top - 0.05), (-0.085, y * 0.8, top + 0.11), (0, y * 0.25, top + 0.21), (0.085, y * 0.8, top + 0.11),
+              (0.11, y, top - 0.05)], 0.017, "white", sides=8)
+    blob((0, -d / 2 - 0.0, top - 0.21), (0.075, 0.014, 0.075), "white", lumps=0, seg=20)
+    blob((0, -d / 2 - 0.012, top - 0.21), (0.036, 0.012, 0.036), "primary", lumps=0, seg=16)
 
 
 def thumb(_, __):

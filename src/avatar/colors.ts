@@ -71,20 +71,42 @@ export function faceColors(skin: string, hair: string, palette: { secondary: str
   };
 }
 
+const NAVY = "#39415c";
+const KHAKI = "#b59e7d";
+
+/** Blue, green, pink or purple hair. Its brows are drawn near-black, as dyed hair rarely has dyed brows. */
+function isDyed(hair: string): boolean {
+  const rgb = hexToRgb(hair);
+  const [r, g, b] = rgb as [number, number, number];
+  const spread = Math.max(...rgb) - Math.min(...rgb);
+  return spread > 60 && !(r >= g && g >= b);
+}
+
 /** Slot name -> colour. A slot mapped to null is not drawn. */
 export function slotColors(spec: AvatarSpec): Record<string, string | null> {
   const top = spec.outfit.color;
+  const skin = spec.skinTone;
+  const wears = (a: AvatarSpec["accessories"][number]) => spec.accessories.includes(a);
   return {
-    ...faceColors(spec.skinTone, spec.hair.color, spec.palette),
+    ...faceColors(skin, isDyed(spec.hair.color) ? shade(spec.hair.color, 0.35) : spec.hair.color, spec.palette),
+    ear: wears("headphones") ? null : skin,
+    ear_in: wears("headphones") ? null : mix(skin, luminance(skin) < 0.18 ? "#c9523f" : "#c8604f", 0.22),
     skin: spec.skinTone,
     hair: spec.hair.color,
+    hair_fade: mix(shade(spec.hair.color, 0.8), skin, 0.18),
+    // Drawstrings would tangle with a lanyard.
+    cord: wears("lanyard") ? null : "#f3efe8",
+    pants: contrast(top, NAVY) < 1.6 ? KHAKI : NAVY,
+    sole: "#f3efe8",
     top,
     top85: shade(top, 0.85),
     top45: shade(top, 0.45),
     primary: spec.palette.primary,
     secondary: spec.palette.secondary,
+    secondary85: shade(spec.palette.secondary, 0.85),
     accent: spec.palette.accent,
     prop: spec.prop.color,
+    prop85: shade(spec.prop.color, 0.85),
     dark: "#2d2d3a",
     white: "#ffffff",
     screen: "#dfe9f5",
@@ -97,4 +119,13 @@ const GLOSSY: Record<string, number> = { eye: 0.35, glint: 0.3, glasses: 0.4, mo
 
 export function roughness(slot: string, material: AvatarSpec["material"]): number {
   return Math.min(FINISH[material], GLOSSY[slot] ?? 1);
+}
+
+/**
+ * Under one key light, deep skin renders far darker than its swatch and loses its shape.
+ * Light a little of its own colour back, more the deeper it is; none from mid tones up.
+ */
+export function skinGlow(slot: string, color: string): number {
+  if (slot !== "skin" && slot !== "ear") return 0;
+  return 0.6 * Math.max(0, Math.min(1, (0.12 - luminance(color)) / 0.09));
 }

@@ -9,9 +9,11 @@
         "round",
         "square"
       ],
-      "triangles": 1664,
+      "triangles": 2854,
       "slots": [
-        "secondary"
+        "secondary",
+        "secondary85",
+        "white"
       ]
     },
     "accessory/headphones": {
@@ -222,7 +224,7 @@
         "round",
         "square"
       ],
-      "triangles": 6956,
+      "triangles": 12438,
       "slots": [
         "hair"
       ]
@@ -235,9 +237,10 @@
         "round",
         "square"
       ],
-      "triangles": 5804,
+      "triangles": 9826,
       "slots": [
-        "hair"
+        "hair",
+        "hair_fade"
       ]
     },
     "hair/puffs": {
@@ -248,7 +251,7 @@
         "round",
         "square"
       ],
-      "triangles": 8584,
+      "triangles": 11846,
       "slots": [
         "accent",
         "hair"
@@ -262,7 +265,7 @@
         "round",
         "square"
       ],
-      "triangles": 6284,
+      "triangles": 6276,
       "slots": [
         "hair"
       ]
@@ -275,9 +278,11 @@
         "round",
         "square"
       ],
-      "triangles": 1972,
+      "triangles": 2872,
       "slots": [
         "cheek",
+        "ear",
+        "ear_in",
         "nose",
         "skin"
       ]
@@ -293,8 +298,9 @@
         "stocky",
         "tall"
       ],
-      "triangles": 10450,
+      "triangles": 11650,
       "slots": [
+        "cord",
         "secondary",
         "skin",
         "top",
@@ -313,12 +319,13 @@
         "stocky",
         "tall"
       ],
-      "triangles": 10418,
+      "triangles": 16246,
       "slots": [
+        "pants",
         "secondary",
         "skin",
+        "sole",
         "top",
-        "top45",
         "top85"
       ]
     },
@@ -348,7 +355,7 @@
       "fits": [
         "any"
       ],
-      "triangles": 1208,
+      "triangles": 1544,
       "slots": [
         "dark",
         "prop",
@@ -362,10 +369,11 @@
       "fits": [
         "any"
       ],
-      "triangles": 1672,
+      "triangles": 2476,
       "slots": [
-        "dark",
+        "primary",
         "prop",
+        "prop85",
         "white"
       ]
     }
