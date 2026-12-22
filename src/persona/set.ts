@@ -81,6 +81,10 @@ export function checkSet(drafts: Draft[]): { perPersona: string[][]; set: string
       if (key(drafts[i]!) === key(drafts[j]!)) set.push(`set: personas ${i + 1} and ${j + 1} share adoption, price orientation and usage`);
     }
   }
+  const types = new Set(drafts.map((d) => d.persona.personality?.type));
+  if (drafts.length > 2 && types.size === 1 && !types.has(undefined)) {
+    set.push(`set: every persona came out ${[...types][0]}; the type may describe shoppers in general, not these personas`);
+  }
   if (drafts.length > 1 && !drafts.some((d) => axes(d).categoryUsage === "light")) {
     set.push("set: no light category buyer, though most buyers of any brand are light buyers");
   }
