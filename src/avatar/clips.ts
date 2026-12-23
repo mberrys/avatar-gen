@@ -88,7 +88,8 @@ export const CLIPS: Readonly<Record<string, Clip>> = {
   pat_hair: clip({ "hand_R.reach": REACH, "hand_R.py": taps(3, 0.06, 0.3, 0.7), "head.rz": "0:0 .3:6 .7:6 1:0" }),
   scratch_head: clip({ "hand_R.reach": REACH, "hand_R.px": "0:0 .3:0 .38:-.05 .46:.05 .54:-.05 .62:.05 .7:0 1:0", "head.rz": "0:0 .3:8 .7:8 1:0" }),
   adjust_headwear: clip({ "hand_R.reach": REACH, "head.rx": "0:0 .35:7 .55:-3 .72:0 1:0" }),
-  brim_tip: clip({ "hand_R.reach": REACH, "head.rx": "0:0 .4:11 .65:8 1:0" }),
+  // A short clip: the hand spends more of it on the way, or the arm snaps up.
+  brim_tip: clip({ "hand_R.reach": "0:0 .44:1 .6:1 1:0", "head.rx": "0:0 .4:11 .65:8 1:0" }),
   puff_adjust: clip({ "hand_L.reach": REACH, "hand_R.reach": REACH, "hand_L.px": "0:0 .3:0 .4:-.05 .5:0 .6:-.05 .7:0 1:0", "hand_R.px": "0:0 .3:0 .4:.05 .5:0 .6:.05 .7:0 1:0" }),
   textured_pat: clip({ "hand_R.reach": REACH, "hand_R.py": taps(2, 0.05, 0.34, 0.68), "head.rz": "0:0 .3:5 .7:5 1:0" }),
   push_glasses_up: clip({ "hand_R.reach": "0:0 .35:1 .6:1 1:0", "hand_R.py": "0:0 .35:-.03 .5:.03 .65:0 1:0", "head.rx": "0:0 .35:5 .52:-3 .7:0 1:0" }),

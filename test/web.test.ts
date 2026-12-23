@@ -155,11 +155,11 @@ describe("web server", () => {
     const w = await web();
     cpSync(EXAMPLE, join(w.root, "priya"), { recursive: true });
     const v = example(2);
-    v.persona.avatar.hair.style = "bun";
+    v.persona.avatar.outfit.top = "sweater";
     writeFileSync(join(w.root, "priya", "v003.json"), JSON.stringify({ ...v, version: 3 }));
     const glb = await fetch(`${w.app.url}/api/personas/priya/2.glb`);
     expect(Buffer.from(await glb.arrayBuffer()).subarray(0, 4).toString()).toBe("glTF");
-    expect(await w.get("/api/personas/priya/3.glb")).toMatchObject({ status: 422, body: { missing: ["hair/bun"] } });
+    expect(await w.get("/api/personas/priya/3.glb")).toMatchObject({ status: 422, body: { missing: ["outfit/sweater"] } });
   });
 
   it("reads web addresses the way people type them", () => {

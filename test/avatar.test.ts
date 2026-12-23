@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { NodeIO } from "@gltf-transform/core";
 import { KHRMeshQuantization } from "@gltf-transform/extensions";
 import { Vector3 } from "three";
-import { assembleAvatar, reachable, type AssembledAvatar } from "../src/avatar/assemble.js";
+import { assembleAvatar, kippahLift, reachable, type AssembledAvatar } from "../src/avatar/assemble.js";
 import { CLIPS } from "../src/avatar/clips.js";
 import { claySkin, faceColors, luminance, skinGlow, slotColors } from "../src/avatar/colors.js";
 import { MissingPartsError, loadManifest, missingParts, type KitManifest } from "../src/avatar/kit.js";
@@ -43,8 +43,8 @@ function buildable(n: number): AvatarSpec[] {
     accessories: built("accessory", S.ACCESSORIES).filter(() => r() < 0.4).slice(0, 3),
     prop: { kind: pick(["none" as const, ...built("prop", S.PROPS)]), color: "#2d2d3a" },
     pose: pick(S.POSES),
-    headCovering: r() < 0.2 ? ("headwrap" as const) : ("none" as const),
-    facialHair: r() < 0.25 ? ("beard" as const) : ("none" as const),
+    headCovering: r() < 0.3 ? pick(built("covering", S.HEAD_COVERINGS)) : ("none" as const),
+    facialHair: r() < 0.4 ? pick(built("facial-hair", S.FACIAL_HAIR)) : ("none" as const),
     mobility: r() < 0.3 ? ("wheelchair" as const) : ("standing" as const),
     assistive: S.ASSISTIVE.filter(() => r() < 0.3).slice(0, 2),
   }));
@@ -144,11 +144,50 @@ describe("assembly", () => {
   });
 
   it("names every part it lacks instead of drawing something else", async () => {
-    const spec: AvatarSpec = { ...SPEC, hair: { style: "box-braids", color: "#1c1714" }, facialHair: "stubble", prop: { kind: "rocket", color: "#e4572e" } };
-    expect(missingParts(spec, kit)).toEqual(["hair/box-braids", "facial-hair/stubble", "prop/rocket"]);
+    const spec: AvatarSpec = { ...SPEC, eyes: "sleepy", outfit: { ...SPEC.outfit, top: "sweater" }, prop: { kind: "rocket", color: "#e4572e" } };
+    expect(missingParts(spec, kit)).toEqual(["outfit/sweater", "eyes/sleepy", "prop/rocket"]);
     await expect(assembleAvatar(spec, { personaId: "x" })).rejects.toThrow(MissingPartsError);
     // A covering hides the hair, so its absence from the kit no longer matters.
-    expect(missingParts({ ...spec, facialHair: "none", prop: SPEC.prop, headCovering: "hijab" }, kit)).toEqual(["covering/hijab"]);
+    const { "hair/bun": _bun, ...parts } = kit.parts;
+    const bun: AvatarSpec = { ...SPEC, hair: { style: "bun", color: "#1c1714" } };
+    expect(missingParts(bun, { ...kit, parts })).toEqual(["hair/bun"]);
+    expect(missingParts({ ...bun, headCovering: "hijab" }, { ...kit, parts })).toEqual([]);
+  });
+
+  it("has a model, on every head shape, for every look a persona can be drawn with", () => {
+    const looks = [
+      ...S.HAIR_STYLES.map((x) => `hair/${x}`),
+      ...S.HEAD_COVERINGS.filter((x) => x !== "none").map((x) => `covering/${x}`),
+      ...S.FACIAL_HAIR.filter((x) => x !== "none").map((x) => `facial-hair/${x}`),
+    ];
+    for (const id of looks) expect(kit.parts[id]?.fits.slice().sort(), id).toEqual([...S.HEAD_SHAPES].sort());
+  });
+
+  it("fits head coverings and hair to what else is worn", async () => {
+    const plain: AvatarSpec = { ...SPEC, accessories: [], hair: { style: "bun", color: "#1c1714" } };
+    const worn = async (over: Partial<AvatarSpec>) => {
+      const { glb } = await assembleAvatar({ ...plain, ...over }, { personaId: "x" });
+      return (await io.readBinary(glb)).getRoot().listNodes().filter((n) => n.getMesh()).map((n) => ({ part: n.getName(), on: n.getParentNode()!.getName(), y: n.getTranslation()[1] }));
+    };
+    const parts = async (over: Partial<AvatarSpec>) => new Set((await worn(over)).map((n) => n.part));
+    // A turban is never hidden under a cap; a hijab and a kippah are worn with one.
+    expect(await parts({ headCovering: "turban", accessories: ["cap"] })).not.toContain("accessory/cap");
+    expect(await parts({ headCovering: "hijab", accessories: ["cap"] })).toContain("accessory/cap");
+    // Ears, and hearing aids on them, are under a hijab.
+    const hijab = await worn({ headCovering: "hijab", assistive: ["hearing-aids"] });
+    expect(hijab.some((n) => /^ear_/.test(n.on))).toBe(false);
+    // The kippah stays in view, and rises with the hair under it.
+    const lift = async (style: AvatarSpec["hair"]["style"]) => (await worn({ headCovering: "kippah", hair: { style, color: "#1c1714" } })).find((n) => n.part === "covering/kippah")!.y;
+    const [bald, buzz, coily] = [await lift("bald"), await lift("buzz"), await lift("coily")];
+    expect(buzz).toBeGreaterThan(bald);
+    expect(coily).toBeGreaterThan(buzz + 0.1);
+  });
+
+  it("lifts a kippah clear of the highest hair under it only", () => {
+    const disc = [0, 0.05, 0.1, 0.2].map((x): [number, number, number] => [x, 1, 0]);
+    expect(kippahLift(disc, [])).toBe(0);
+    expect(kippahLift(disc, [[0.08, 1.3, 0]])).toBeGreaterThan(0.2);
+    expect(kippahLift(disc, [[0.9, 1.3, 0]])).toBe(0);
   });
 
   it("seats a wheelchair user in the chair, which rolls but never tilts", async () => {

@@ -43,7 +43,7 @@
         "round",
         "square"
       ],
-      "triangles": 5376,
+      "triangles": 6144,
       "slots": [
         "dark",
         "secondary"
@@ -133,6 +133,48 @@
         "square"
       ],
       "triangles": 11536,
+      "slots": [
+        "covering",
+        "covering85"
+      ]
+    },
+    "covering/hijab": {
+      "file": "covering-hijab.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 33764,
+      "slots": [
+        "covering",
+        "covering85"
+      ]
+    },
+    "covering/kippah": {
+      "file": "covering-kippah.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 4332,
+      "slots": [
+        "covering",
+        "covering85"
+      ]
+    },
+    "covering/turban": {
+      "file": "covering-turban.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 14508,
       "slots": [
         "covering",
         "covering85"
@@ -283,6 +325,21 @@
         "glint"
       ]
     },
+    "eyes/sparkle": {
+      "file": "eyes-sparkle.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 1584,
+      "slots": [
+        "eye",
+        "eye_ring",
+        "glint"
+      ]
+    },
     "facial-hair/beard": {
       "file": "facial-hair-beard.glb",
       "fits": [
@@ -296,6 +353,33 @@
         "beard"
       ]
     },
+    "facial-hair/moustache": {
+      "file": "facial-hair-moustache.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 2192,
+      "slots": [
+        "beard"
+      ]
+    },
+    "facial-hair/stubble": {
+      "file": "facial-hair-stubble.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 4924,
+      "slots": [
+        "beard",
+        "stubble"
+      ]
+    },
     "hair/bald": {
       "file": "hair-bald.glb",
       "fits": [
@@ -307,6 +391,21 @@
       "triangles": 0,
       "slots": []
     },
+    "hair/beanie": {
+      "file": "hair-beanie.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 27258,
+      "slots": [
+        "hair",
+        "secondary",
+        "secondary85"
+      ]
+    },
     "hair/bob": {
       "file": "hair-bob.glb",
       "fits": [
@@ -316,6 +415,62 @@
         "square"
       ],
       "triangles": 20056,
+      "slots": [
+        "hair"
+      ]
+    },
+    "hair/box-braids": {
+      "file": "hair-box-braids.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 51148,
+      "slots": [
+        "accent",
+        "hair",
+        "hair_fade"
+      ]
+    },
+    "hair/bun": {
+      "file": "hair-bun.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 32328,
+      "slots": [
+        "accent",
+        "hair"
+      ]
+    },
+    "hair/buzz": {
+      "file": "hair-buzz.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 11160,
+      "slots": [
+        "hair",
+        "hair_buzz"
+      ]
+    },
+    "hair/coily": {
+      "file": "hair-coily.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 28508,
       "slots": [
         "hair"
       ]
@@ -332,6 +487,19 @@
       "slots": [
         "hair",
         "hair_fade"
+      ]
+    },
+    "hair/curly": {
+      "file": "hair-curly.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 34894,
+      "slots": [
+        "hair"
       ]
     },
     "hair/high-top-fade": {
@@ -388,6 +556,20 @@
         "hair_fade"
       ]
     },
+    "hair/ponytail": {
+      "file": "hair-ponytail.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 37820,
+      "slots": [
+        "accent",
+        "hair"
+      ]
+    },
     "hair/puffs": {
       "file": "hair-puffs.glb",
       "fits": [
@@ -411,6 +593,19 @@
         "square"
       ],
       "triangles": 8656,
+      "slots": [
+        "hair"
+      ]
+    },
+    "hair/twists": {
+      "file": "hair-twists.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 42648,
       "slots": [
         "hair"
       ]

@@ -104,6 +104,7 @@ export function slotColors(spec: AvatarSpec): Record<string, string | null> {
     limb_dark: "#3b404d",
     aid: [spec.palette.accent, spec.palette.secondary, "#f3efe8", "#2d2d3a"].find((c) => contrast(c, skin) >= 1.8)!,
     beard: isDyed(spec.hair.color) ? shade(spec.hair.color, 0.35) : spec.hair.color,
+    stubble: push(mix(skin, isDyed(spec.hair.color) ? shade(spec.hair.color, 0.35) : spec.hair.color, 0.16), skin, 1.12, DARK),
     covering: spec.palette.secondary,
     covering85: shade(spec.palette.secondary, 0.85),
     ear: wears("headphones") ? null : skin,
@@ -111,6 +112,7 @@ export function slotColors(spec: AvatarSpec): Record<string, string | null> {
     skin,
     hair: spec.hair.color,
     hair_fade: mix(shade(spec.hair.color, 0.8), skin, 0.18),
+    hair_buzz: mix(spec.hair.color, skin, 0.3),
     // Drawstrings would tangle with a lanyard.
     cord: wears("lanyard") ? null : "#f3efe8",
     pants: contrast(top, NAVY) < 1.6 ? KHAKI : NAVY,

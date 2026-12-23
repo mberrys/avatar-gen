@@ -188,7 +188,7 @@ How it fits together:
 1. **Bake, offline** (`kit/bake.py`, then `kit/pack.ts`): Blender models each part
    once per body or head shape and exports it with anchors (where hands can reach)
    and sockets (where the next part goes). Materials are named colour *slots*
-   (`skin`, `top`, `accent`), not colours. The result, `assets/kit/` (16 MB), is committed.
+   (`skin`, `top`, `accent`), not colours. The result, `assets/kit/` (30 MB), is committed.
 2. **Assemble, on the server** (`src/avatar/assemble.ts`): picks the parts a persona's
    spec names, hangs them on the rig, fills the slots, and embeds the idle program.
    Takes well under a second.
@@ -196,16 +196,18 @@ How it fits together:
    the scheduler from `src/motion/` picks clips, and arms reach by inverse kinematics.
 
 **Parts built so far:** all body shapes, head shapes, expressions and poses; hoodie, tee
-and jacket; bald, short, mohawk, bob, puffs, long, locs, cornrows and high-top fade; beard;
-headwrap; dots, round eyes and glasses; headphones, cap, lanyard, watch and backpack; laptop,
+and jacket; every hairstyle, head covering and kind of facial hair in the schema, so every
+identity the program draws has a model; dots, round, sparkle eyes and glasses; headphones, cap, lanyard, watch and backpack; laptop,
 phone, shopping bag, notebook and chart board; wheelchair, cane, hearing aids and prosthetic arm.
 
-**No model yet:** buzz, curly, bun, ponytail, beanie, coily, box-braids and twists; hijab,
-turban and kippah; stubble and moustache; sleepy and sparkle eyes; sweater, shirt, blazer,
-apron, lab coat and overalls; scarf, earrings and tote bag; the other 13 props; and stripes,
+**No model yet:** sleepy eyes; sweater, shirt, blazer, apron, lab coat and overalls; scarf, earrings and tote bag; the other 13 props; and stripes,
 dots and logo patterns. If a persona needs one of these, `avatar` stops with exit code 2 and
 lists it. It never draws a different part instead, because a wrong hairstyle or a missing
 head covering would misrepresent the persona.
+
+**What is worn together** is made to fit: a bun or ponytail sits low under a cap or kippah,
+a kippah rises to lie on the hair, headphones press an afro down along the band, and a hijab
+covers the ears and any hearing aids on them. A cap is left off over a turban or headwrap.
 
 **Light skin** is drawn a little warmer than its swatch (`claySkin` in `src/avatar/colors.ts`):
 the palest Monk tones look white on a whole clay head. The persona keeps the original tone.
