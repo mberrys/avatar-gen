@@ -32,21 +32,23 @@ export async function intakeUrl(url: string, opts: UrlIntakeOptions = {}): Promi
   const docs: SourceDoc[] = [first];
   const max = opts.maxExtraPages ?? 4;
   if (max > 0 && first.html) {
-    const links = discoverSubpages(first.html, first.origin).slice(0, max);
-    const extra = await Promise.all(
-      links.map((l) =>
-        fetchPage(l, { ...opts, sameHostAs: new URL(first.origin).host }).catch(
-          (e: unknown): SourceDoc => ({
-            id: `url:${l}`,
-            kind: "url",
-            origin: l,
-            text: "",
-            warnings: [`could not fetch ${l}: ${errMsg(e)}`],
-          }),
-        ),
-      ),
-    );
-    docs.push(...extra);
+    const read = (l: string) =>
+      fetchPage(l, { ...opts, sameHostAs: new URL(first.origin).host }).catch(
+        (e: unknown): SourceDoc => ({
+          id: `url:${l}`,
+          kind: "url",
+          origin: l,
+          text: "",
+          warnings: [`could not fetch ${l}: ${errMsg(e)}`],
+        }),
+      );
+    const shelfUrl = shopShelf(first.html, first.origin);
+    const shelf = shelfUrl ? await read(shelfUrl) : undefined;
+    const range = shelf?.html ? productPages(shelf.html, shelf.origin) : [];
+    const links = range.length >= 2 ? range : discoverSubpages(first.html, first.origin).filter((l) => l !== shelfUrl);
+    docs.push(...(await Promise.all(links.slice(0, shelf ? max - 1 : max).map(read))));
+    // Last, so that the shelf's menus never crowd out what the product pages say.
+    if (shelf) docs.push(shelf);
   }
   return docs;
 }
@@ -92,9 +94,9 @@ export async function fetchPage(url: string, opts: UrlIntakeOptions = {}): Promi
   return { id: `url:${finalUrl}`, kind: "url", origin: finalUrl, html, text, warnings };
 }
 
-export function discoverSubpages(html: string, base: string): string[] {
-  const baseUrl = new URL(base);
-  const scored = new Map<string, number>();
+/** Same-site links in page order, without the page itself, the home page and files. */
+function siteLinks(html: string, baseUrl: URL): { url: URL; label: string }[] {
+  const out: { url: URL; label: string }[] = [];
   for (const el of all("a[href]", parseHtml(html))) {
     const href = attr(el, "href") ?? "";
     let u: URL;
@@ -107,13 +109,55 @@ export function discoverSubpages(html: string, base: string): string[] {
     u.hash = "";
     u.search = "";
     if (u.pathname === baseUrl.pathname || u.pathname === "/") continue;
+    if (/\.(png|jpe?g|gif|svg|pdf|zip|mp4|webp)$/i.test(u.pathname)) continue;
+    out.push({ url: u, label: textOf(el) });
+  }
+  return out;
+}
+
+const LISTING = /^(?:\/[a-z]{2}(?:[-_][a-z]{2})?)?\/(?:shop|collections?|categor(?:y|ies)|catalog(?:ue)?)(?:\/|$)/i;
+const PRODUCT = /\/products?\/([^/]+)/i;
+const productName = (u: URL) => (/gift/i.test(u.pathname) ? undefined : PRODUCT.exec(u.pathname)?.[1]);
+const depth = (u: URL) => u.pathname.split("/").filter(Boolean).length;
+
+/**
+ * The page listing a shop's range, when `html` is a shop's front page: its best sellers, or
+ * else its broadest shelf. A front page features other products on every visit, so reading
+ * those gives the same shop different facts each time.
+ */
+export function shopShelf(html: string, base: string): string | undefined {
+  const baseUrl = new URL(base);
+  if (depth(baseUrl) > 1) return undefined;
+  const links = siteLinks(html, baseUrl).map((l) => l.url);
+  const shelves = links.filter((u) => LISTING.test(u.pathname) && !PRODUCT.test(u.pathname)).sort((a, b) => depth(a) - depth(b));
+  const products = new Set(links.map(productName).filter(Boolean));
+  if (new Set(shelves.map(String)).size < 2 || products.size < 3) return undefined;
+  const plain = shelves.filter((u) => !/classics|last-season|sale|outlet|clearance|gift|accessor|limited|\bnew\b|kids/i.test(u.pathname));
+  return (shelves.find((u) => /best-?sell/i.test(u.pathname)) ?? plain[0] ?? shelves[0])!.toString();
+}
+
+/** One page per product on a shelf, in its order; colours and men's or women's cuts count once. */
+export function productPages(html: string, base: string): string[] {
+  const pages = new Map<string, string>();
+  for (const { url } of siteLinks(html, new URL(base))) {
+    const name = productName(url)
+      ?.replace(/-(?=[a-z]*\d)[a-z\d]{5,}$/i, "") // a stock code
+      .replace(/-(?:w|m|u|womens?|mens?|unisex)(?:-.*)?$|^(?:womens?|mens?)-/gi, "");
+    if (name && !pages.has(name)) pages.set(name, url.toString());
+  }
+  return [...pages.values()];
+}
+
+export function discoverSubpages(html: string, base: string): string[] {
+  const baseUrl = new URL(base);
+  const scored = new Map<string, number>();
+  for (const { url: u, label } of siteLinks(html, baseUrl)) {
     // On a deep product page (e.g. /features/copilot), stay under that path so we
     // don't read sibling products; site-wide pricing/about pages are still allowed.
     const scope = baseUrl.pathname.replace(/\/+$/, "");
     const siteWide = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:pricing|plans|about)(?:\/|$)/i.test(u.pathname);
     if (scope.split("/").length > 2 && !u.pathname.startsWith(scope + "/") && !siteWide) continue;
-    if (/\.(png|jpe?g|gif|svg|pdf|zip|mp4|webp)$/i.test(u.pathname)) continue;
-    const hay = `${u.pathname} ${textOf(el)}`;
+    const hay = `${u.pathname} ${label}`;
     let score = 0;
     for (const [re, s] of SUBPAGE_PATTERNS) if (re.test(hay)) score = Math.max(score, s);
     if (score > 0) {

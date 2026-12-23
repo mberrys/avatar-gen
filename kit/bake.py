@@ -1822,6 +1822,25 @@ def chart_board(_, __):
         tube([(-0.06, -0.02, q), (-0.045, -0.10, q + 0.005), (0.035, -0.115, q + 0.01)], 0.031, "grip", sides=10)
 
 
+def magnifier(_, __):
+    """Held up by the handle, lens to the viewer and leaning away from the face."""
+    on("hand_R", (0, 0, 0))
+    d = Vector((-0.30, -0.16, 1.0)).normalized()  # along the handle, out past the shoulder
+    out = (Vector((0, -1, 0)) - d * d.dot(Vector((0, -1, 0)))).normalized()  # through the glass, at the viewer
+    side = d.cross(out)
+    o = Vector((0, -0.10, 0))
+    at = lambda along, across=0.0, front=0.0: o + d * along + side * across + out * front  # noqa: E731
+    R, mid = 0.135, 0.355
+    tube([at(-0.20), at(-0.17), at(0.0), at(0.15)], [0.030, 0.036, 0.032, 0.026], "prop85", sides=14)
+    tube([at(0.14), at(0.205)], 0.031, "white", sides=14, steps=2)  # collar
+    blob(at(mid), (R, R, 0.022), "screen", lumps=0, normal=out, seg=32, keep=1.0)
+    torus(at(mid), R, 0.027, "prop", normal=out, seg=40)
+    arc = [math.radians(a) for a in (25, 45, 65)]
+    tube([at(mid + 0.088 * math.sin(a), 0.088 * math.cos(a), 0.018) for a in arc], 0.010, "white", sides=8)  # a glint
+    for q in (-0.055, 0.0, 0.055):  # fingers round the handle
+        tube([at(q, -0.085, -0.03), at(q, -0.045, 0.032), at(q, 0.03, 0.036), at(q, 0.07, 0.0)], 0.030, "grip", sides=10)
+
+
 def thumb(_, __):
     on("hand_R", (0, 0, 0))
     # Short, wide and off to the side, over curled fingers: it must never read as another gesture.
@@ -1849,7 +1868,8 @@ JOBS = (
     + [("assistive", "cane", cane, ANY), ("assistive", "hearing-aids", hearing_aids, HEADS),
        ("assistive", "prosthetic-arm", prosthetic_arm, BODIES), ("mobility", "wheelchair", wheelchair, BODIES)]
     + [("prop", "laptop", laptop, ANY), ("prop", "phone", phone, ANY), ("prop", "shopping-bag", shopping_bag, ANY),
-       ("prop", "notebook", notebook, ANY), ("prop", "chart-board", chart_board, ANY)]
+       ("prop", "notebook", notebook, ANY), ("prop", "chart-board", chart_board, ANY),
+       ("prop", "magnifier", magnifier, ANY)]
     + [("pose", "thumbs-up", thumb, ANY)]
 )
 

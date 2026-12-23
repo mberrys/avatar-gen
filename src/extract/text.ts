@@ -48,7 +48,7 @@ function trimPhrase(p: string): string {
 // ---------- problems, benefits, use cases ----------
 
 const PROBLEM_RE =
-  /\b(tired of|sick of|struggl\w*|frustrat\w*|hard to|difficult to|waste[sd]? |wasting|no more|stop (?:wasting|losing|guessing|juggling)|without the (?:hassle|headache|pain)|pain(?:ful)?\b|hassle|headache|overwhelm\w*|messy|chaos|juggl\w*|losing track|falls? through the cracks|expensive|time-consuming|tedious)\b/i;
+  /\b(tired of|sick of|struggl\w*|frustrat\w*|hard to|difficult to|waste[sd]? (?!cooking|oil|water|materials?|plastics?|products?)|wasting|no more|stop (?:wasting|losing|guessing|juggling)|without the (?:hassle|headache|pain)|pain(?:ful)?\b|hassle|headache|overwhelm\w*|messy|chaos|juggl\w*|losing track|falls? through the cracks|expensive|time-consuming|tedious)\b/i;
 const BENEFIT_RE =
   /\b(save[sd]?|faster|easier|effortless\w*|boost\w*|grow\w*|increase[sd]?|reduce[sd]?|cut\b|in (?:minutes|seconds)|instantly|automatically|peace of mind|never (?:miss|lose|forget)|stay (?:on top|organi[sz]ed|in sync)|so you can|more time|less time|10x|2x)\b/i;
 const USE_CASE_RE = /\b(?:use (?:it|\w+) (?:to|for)|perfect for|great for|ideal for|works for)\s+([^.!?\n]{4,80})/gi;

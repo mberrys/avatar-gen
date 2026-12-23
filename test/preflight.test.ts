@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { extractFacts } from "../src/extract/facts.js";
 import { extractHtmlSignals, htmlToText } from "../src/extract/html.js";
-import { findCatalogUses, findSocialProof } from "../src/extract/text.js";
+import { findCatalogUses, findProblems, findSocialProof } from "../src/extract/text.js";
 import { findPriceTiers } from "../src/extract/text.js";
 import { discoverSubpages, fetchPage, intakeUrl } from "../src/intake/url.js";
+import { intake } from "../src/intake/index.js";
 import { intakeMetadata } from "../src/intake/files.js";
 import { REQUIREMENTS, factsForPrompt, preflight } from "../src/preflight/index.js";
 import { GuardedLlm, PreflightBlockedError, OpencodeClient, loadLlmConfig, ConfigError } from "../src/llm/opencode.js";
@@ -329,6 +330,49 @@ describe("review fixes", () => {
     const docs = await intakeUrl("https://site.test/", { fetchImpl });
     expect(calls).not.toContain("https://evil.test/bounce");
     expect(docs[1]!.warnings[0]).toMatch(/redirected off-site to https:\/\/evil\.test\/bounce/);
+  });
+
+  const linkPage = (paths: string[]) => paths.map((p) => `<a href="${p}">${p}</a>`).join("");
+  const readSite = async (home: string, pages: Record<string, string[]>) => {
+    const fetchImpl = async (url: string) => {
+      const path = new URL(url).pathname;
+      const res = !(path in pages) && path.startsWith("/shop") ? new Response("", { status: 500 }) : new Response(linkPage(pages[path] ?? []), { status: 200, headers: { "content-type": "text/html" } });
+      Object.defineProperty(res, "url", { value: url });
+      return res;
+    };
+    return (await intakeUrl(`https://site.test${home}`, { fetchImpl })).slice(1).map((d) => new URL(d.origin).pathname);
+  };
+
+  it("reads the same pages of a shop whichever products its front page features", async () => {
+    const shelves = ["/shop/classics", "/en-us/shop", "/en-us/shop/womens", "/en-us/shop/best-sellers/womens", "/en-us/shop/best-sellers", "/en-us/explore/about"];
+    const best = ["/en-us/products/gift-card-9", "/en-us/products/cloud-6-m-3mf1/mens/black", "/en-us/products/cloud-6-w-3wf1/womens/white", "/en-us/products/cloud-6-3wf1006/womens/pearl", "/en-us/products/tilt-w-1/womens/red", "/en-us/products/cap-u-2/unisex/black", "/en-us/products/sock/unisex/black"];
+    const visit = (featured: string[]) =>
+      readSite("/en-us/", { "/en-us/": [...shelves, ...featured.map((p) => `/en-us/products/${p}/womens/x`)], "/en-us/shop/best-sellers": best });
+    const pages = [best[1], best[4], best[5], "/en-us/shop/best-sellers"];
+    expect(await visit(["a", "b", "c"])).toEqual(pages);
+    expect(await visit(["d", "e", "f"])).toEqual(pages);
+  });
+
+  it("keeps the order pages were chosen in, so a shelf's menus come after the products", async () => {
+    const pages: Record<string, string[]> = { "/": ["/collections/all", "/collections/best-sellers", "/products/x", "/products/y", "/products/z"], "/collections/best-sellers": ["/products/b", "/products/a"] };
+    const fetchImpl = async (url: string) => new Response(linkPage(pages[new URL(url).pathname] ?? []), { status: 200, headers: { "content-type": "text/html" } });
+    const { sources } = await intake({ urls: ["https://site.test/"] }, { fetchImpl });
+    expect(sources.map((s) => new URL(s.origin).pathname)).toEqual(["/", "/products/b", "/products/a", "/collections/best-sellers"]);
+  });
+
+  it("does not take recycled waste for a customer's problem", () => {
+    expect(findProblems("The foam is made with feedstock such as waste cooking oil.")).toEqual([]);
+    expect(findProblems("Teams waste hours on status updates.")).toHaveLength(1);
+  });
+
+  it("falls back to the featured products when a shop's shelf cannot be read", async () => {
+    const home = ["/shop/a", "/shop/b", "/products/p", "/products/q", "/products/r", "/products/s"];
+    expect(await readSite("/", { "/": home })).toEqual(["/products/p", "/products/q", "/products/r", "/shop/a"]);
+  });
+
+  it("leaves a software site's product pages as they were", async () => {
+    const home = ["/products/a", "/products/b", "/products/c", "/shop", "/pricing"];
+    expect(await readSite("/", { "/": home })).toEqual(["/pricing", "/products/a", "/products/b", "/products/c"]);
   });
 
   it("follows same-site redirects for subpages", async () => {

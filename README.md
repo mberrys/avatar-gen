@@ -37,7 +37,9 @@ to add.
 - **`--url`**: a landing page. It also reads up to 4 same-site pages that look
   like pricing, features, about or customer pages (`--pages N`). On a deep
   product page such as `/features/x` it stays under that path, apart from
-  site-wide pricing/about pages. Pages that only render with JavaScript are
+  site-wide pricing/about pages. On a shop's
+  front page, which features other products on every visit, it reads the best-seller
+  page and the first three products there instead. Pages that only render with JavaScript are
   flagged; `--render` loads them in headless Chromium (Playwright, a dev
   dependency: run `npx playwright install chromium` once).
 - **`--meta`**: a JSON object. Keys are forgiving (`targetAudience`, `icp`,
@@ -198,9 +200,9 @@ How it fits together:
 **Parts built so far:** all body shapes, head shapes, expressions and poses; hoodie, tee
 and jacket; every hairstyle, head covering and kind of facial hair in the schema, so every
 identity the program draws has a model; dots, round, sparkle eyes and glasses; headphones, cap, lanyard, watch and backpack; laptop,
-phone, shopping bag, notebook and chart board; wheelchair, cane, hearing aids and prosthetic arm.
+phone, shopping bag, notebook, chart board and magnifier; wheelchair, cane, hearing aids and prosthetic arm.
 
-**No model yet:** sleepy eyes; sweater, shirt, blazer, apron, lab coat and overalls; scarf, earrings and tote bag; the other 13 props; and stripes,
+**No model yet:** sleepy eyes; sweater, shirt, blazer, apron, lab coat and overalls; scarf, earrings and tote bag; the other 12 props; and stripes,
 dots and logo patterns. If a persona needs one of these, `avatar` stops with exit code 2 and
 lists it. It never draws a different part instead, because a wrong hairstyle or a missing
 head covering would misrepresent the persona.
