@@ -140,7 +140,9 @@ export function shopShelf(html: string, base: string): string | undefined {
 export function productPages(html: string, base: string): string[] {
   const pages = new Map<string, string>();
   for (const { url } of siteLinks(html, new URL(base))) {
-    const name = productName(url)?.replace(/-(?:w|m|u|womens?|mens?|unisex)(?:-.*)?$/i, "");
+    const name = productName(url)
+      ?.replace(/-(?=[a-z]*\d)[a-z\d]{5,}$/i, "") // a stock code
+      .replace(/-(?:w|m|u|womens?|mens?|unisex)(?:-.*)?$|^(?:womens?|mens?)-/gi, "");
     if (name && !pages.has(name)) pages.set(name, url.toString());
   }
   return [...pages.values()];

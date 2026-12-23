@@ -17,37 +17,24 @@ export interface IntakeResult {
 }
 
 export async function intake(input: IntakeInput, urlOpts: UrlIntakeOptions = {}): Promise<IntakeResult> {
-  const sources: SourceDoc[] = [];
   const errors: IntakeResult["errors"] = [];
-  const tasks: Promise<void>[] = [];
-
-  for (const url of input.urls ?? []) {
-    tasks.push(
-      intakeUrl(url, urlOpts).then(
-        (docs) => void sources.push(...docs),
-        (e) => void errors.push({ input: url, error: msg(e) }),
-      ),
-    );
-  }
-  for (const [i, m] of (input.metadata ?? []).entries()) {
+  const attempt = async (name: string, load: () => SourceDoc[] | Promise<SourceDoc[]>): Promise<SourceDoc[]> => {
     try {
-      sources.push(intakeMetadata(m, `inline#${i}`));
+      return await load();
     } catch (e) {
-      errors.push({ input: `metadata #${i}`, error: msg(e) });
+      errors.push({ input: name, error: msg(e) });
+      return [];
     }
-  }
-  for (const path of input.documents ?? []) {
-    tasks.push(
-      intakeDocument(path).then(
-        (d) => void sources.push(d),
-        (e) => void errors.push({ input: path, error: msg(e) }),
-      ),
-    );
-  }
-  await Promise.all(tasks);
-  // Deterministic order: metadata first (most trusted), then urls, then documents.
-  const rank = { metadata: 0, url: 1, document: 2 } as const;
-  sources.sort((a, b) => rank[a.kind] - rank[b.kind] || a.id.localeCompare(b.id));
+  };
+  // Order: metadata first (most trusted), then urls, then documents, each as given. A site's
+  // pages keep the order they were chosen in, since lists of facts fill up from the first.
+  const sources = (
+    await Promise.all([
+      ...(input.metadata ?? []).map((m, i) => attempt(`metadata #${i}`, () => [intakeMetadata(m, `inline#${i}`)])),
+      ...(input.urls ?? []).map((url) => attempt(url, () => intakeUrl(url, urlOpts))),
+      ...(input.documents ?? []).map((path) => attempt(path, async () => [await intakeDocument(path)])),
+    ])
+  ).flat();
   return { sources, errors };
 }
 
