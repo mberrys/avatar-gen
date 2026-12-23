@@ -331,20 +331,35 @@ describe("review fixes", () => {
     expect(docs[1]!.warnings[0]).toMatch(/redirected off-site to https:\/\/evil\.test\/bounce/);
   });
 
-  it("reads a shop's lasting shelves before whichever products it features today", () => {
-    const shelves = ["/shop/classics", "/en-us/shop", "/en-us/shop/classics", "/en-us/collection/gift-ideas", "/en-us/shop/womens", "/en-us/shop/womens/shoes", "/en-us/shop/best-sellers", "/en-us/collection/running"];
-    const page = (featured: string[]) =>
-      [...shelves, ...featured.map((p) => `/en-us/products/${p}/womens/black-shoes-1`), "/en-us/products/digital-gift-card-9", "/en-us/explore/about-on"]
-        .map((p) => `<a href="${p}">${p}</a>`).join("");
-    const read = (featured: string[]) => discoverSubpages(page(featured), "https://www.on.test/en-us/").slice(0, 4).map((u) => new URL(u).pathname);
-    const monday = read(["cloud-6", "cap", "hoodie"]);
-    expect(monday).toEqual(["/en-us/shop/best-sellers", "/en-us/shop", "/en-us/explore/about-on", "/en-us/products/cloud-6/womens/black-shoes-1"]);
-    expect(read(["sock", "cloud-x", "bag"]).slice(0, 3)).toEqual(monday.slice(0, 3));
+  const linkPage = (paths: string[]) => paths.map((p) => `<a href="${p}">${p}</a>`).join("");
+  const readSite = async (home: string, pages: Record<string, string[]>) => {
+    const fetchImpl = async (url: string) => {
+      const path = new URL(url).pathname;
+      const res = !(path in pages) && path.startsWith("/shop") ? new Response("", { status: 500 }) : new Response(linkPage(pages[path] ?? []), { status: 200, headers: { "content-type": "text/html" } });
+      Object.defineProperty(res, "url", { value: url });
+      return res;
+    };
+    return (await intakeUrl(`https://site.test${home}`, { fetchImpl })).slice(1).map((d) => new URL(d.origin).pathname);
+  };
+
+  it("reads the same pages of a shop whichever products its front page features", async () => {
+    const shelves = ["/shop/classics", "/en-us/shop", "/en-us/shop/womens", "/en-us/shop/best-sellers/womens", "/en-us/shop/best-sellers", "/en-us/explore/about"];
+    const best = ["/en-us/products/gift-card-9", "/en-us/products/cloud-6-m-3mf1/mens/black", "/en-us/products/cloud-6-w-3wf1/womens/white", "/en-us/products/tilt-w-1/womens/red", "/en-us/products/cap-u-2/unisex/black", "/en-us/products/sock/unisex/black"];
+    const visit = (featured: string[]) =>
+      readSite("/en-us/", { "/en-us/": [...shelves, ...featured.map((p) => `/en-us/products/${p}/womens/x`)], "/en-us/shop/best-sellers": best });
+    const pages = [best[1], best[3], best[4], "/en-us/shop/best-sellers"];
+    expect(await visit(["a", "b", "c"])).toEqual(pages);
+    expect(await visit(["d", "e", "f"])).toEqual(pages);
   });
 
-  it("leaves a software site's product pages in place", () => {
-    const page = ["/products/a", "/products/b", "/products/c", "/shop", "/pricing"].map((p) => `<a href="${p}">x</a>`).join("");
-    expect(discoverSubpages(page, "https://a.test/").map((u) => new URL(u).pathname)).toEqual(["/pricing", "/products/a", "/products/b", "/products/c"]);
+  it("falls back to the featured products when a shop's shelf cannot be read", async () => {
+    const home = ["/shop/a", "/shop/b", "/products/p", "/products/q", "/products/r", "/products/s"];
+    expect(await readSite("/", { "/": home })).toEqual(["/products/p", "/products/q", "/products/r", "/shop/a"]);
+  });
+
+  it("leaves a software site's product pages as they were", async () => {
+    const home = ["/products/a", "/products/b", "/products/c", "/shop", "/pricing"];
+    expect(await readSite("/", { "/": home })).toEqual(["/pricing", "/products/a", "/products/b", "/products/c"]);
   });
 
   it("follows same-site redirects for subpages", async () => {
