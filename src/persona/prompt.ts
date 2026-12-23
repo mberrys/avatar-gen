@@ -19,7 +19,7 @@ import { FrameOutput, IDENTITY_PARTS, PersonaOutput, PersonalityReading, type Co
  */
 
 /** Bump when the rules change, so saved versions say which rules made them. */
-export const PROMPT_VERSION = "persona-2.8";
+export const PROMPT_VERSION = "persona-2.10";
 
 /** JSON Schema of the model's persona output, shown so its answer parses first time. */
 export const PERSONA_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(PersonaOutput));
@@ -61,6 +61,7 @@ ${IDENTITY_RULES}
 - Styling (eyes, expression, outfit, accessories, prop, pose, palette, material) follows the situation and the brand: a toy-like claymation figure, playful and friendly. Pick only the allowed options. Use the brand colours where given. Colours are #rrggbb. styling.rationale explains the styling and brand fit only.
 - claimedAudience is the seller's stated target audience in a few words, or null.
 - Write in plain, specific language. No marketing fluff.
+- Write every text field about the person and their situation, for a reader who has seen neither these rules nor the product facts. Outside "evidence", never mention the cell, set or plan, the product facts or what they do or do not support, how a claim is labelled, or how you built the persona, even if a version you are revising does. State a trait directly ("They wait until a shoe is proven"), not as a label ("the late-majority label fits"). The appearance sentence above is the one exception.
 - Reply with one json object that matches this JSON Schema exactly, with no extra keys:
 ${PERSONA_JSON_SCHEMA}`;
 
@@ -106,7 +107,7 @@ export function framePrompt(count: number, request?: string): PromptSpec {
  */
 export function generatePrompt(request?: string, cell?: ContrastCell): PromptSpec {
   const target = cell && describeCell(cell)
-    ? `Create the persona for this contrast cell: ${describeCell(cell)}. Keep segmentation and spending consistent with the cell; if the facts make part of it implausible, say why in "summary" and label the affected fields "hypothesis". The cell is a planning choice, not a product fact or a team request: where a value rests on the cell, cite it as "cell: <value>" (never "request:"). Only the buying situation and the adoption, price orientation, category usage and spending style values taken from the cell are "hypothesis" because of the cell. Label every other claim (job, outcomes, forces, interests, beliefs) by the product facts it cites, as usual: a claim a cited product fact says is "stated", one that follows from cited facts is "inferred", even when it also fits the cell. Do not label a claim "hypothesis" just to be safe.`
+    ? `Create the persona for this contrast cell: ${describeCell(cell)}. Keep segmentation and spending consistent with the cell; if the facts make part of it implausible, say why in a top-level "planningNote" string, the one key allowed beyond the JSON Schema and left out otherwise, never in "summary", and label the affected fields "hypothesis". The cell is a planning choice, not a product fact or a team request: where a value rests on the cell, cite it as "cell: <value>" (never "request:"). Only the buying situation and the adoption, price orientation, category usage and spending style values taken from the cell are "hypothesis" because of the cell. Label every other claim (job, outcomes, forces, interests, beliefs) by the product facts it cites, as usual: a claim a cited product fact says is "stated", one that follows from cited facts is "inferred", even when it also fits the cell. Do not label a claim "hypothesis" just to be safe.`
     : `Create the persona for the best-supported buying situation of the product described below.`;
   return { system: SYSTEM, task: `${target}${asRequest(request)}\n\nReply with the json object only.` };
 }

@@ -230,6 +230,9 @@ export async function generatePersona(
   const seed = opts.identitySeed ?? randomSeed();
   // Drawn after the call, from the seed alone; only mobility checks the job (identity.ts).
   const draw = drawIdentity(seed, { onFoot: situationOnFoot(out.value.segmentation) });
+  // Where the plan and the facts disagree is for the team, so it sits with the checks, not in the summary.
+  const planningNote = out.extra.planningNote;
+  if (typeof planningNote === "string" && planningNote.trim()) out.warnings.push(`set plan: ${planningNote.trim()}`);
   return {
     schemaVersion: SCHEMA_VERSION,
     version: 1,
