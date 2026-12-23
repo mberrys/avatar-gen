@@ -233,7 +233,7 @@ function pricingFromMetadata(p: unknown): PriceTier[] {
 }
 
 const FEATURE_HEADING = /feature|what you get|everything you need|capabilit|how it works|why |tools|what (?:it|we) do|benefits|toolkit|includes/i;
-const USECASE_HEADING = /use cases?|solutions|perfect for|great for|for (?:teams|you)\b|ways to use|what (?:people|teams) use it for/i;
+const USECASE_HEADING = /use cases?|solutions|perfect for|great for|(?<!\b(?:right|best) )for (?:teams|you)\b|ways to use|what (?:people|teams) use it for/i;
 const AUDIENCE_HEADING = /who (?:it'?s|this is|we'?re) for|built for|made for|designed for/i;
 const PAGE_CHROME =
   /^(?:table of contents|reading time|read more|learn more|sign (?:in|up)|log ?in|get started|contact(?: us)?|privacy|terms|cookies?|blog|careers|resources|documentation|related|share this|on this page|skip to|open in |copy |shop (?:all|now|by|men|women|kids|the)|you may also like|recently viewed|most relevant|filter|sort|quick (?:view|add|shop)|add to |size guide|(?:customer|community|success) stories)/i;

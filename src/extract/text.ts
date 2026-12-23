@@ -32,7 +32,8 @@ const CUSTOMERS =
   "parents|families|students|teachers|nurses|gamers|bakers|gardeners|photographers|musicians|artists|(?:pet|dog|cat|home) ?owners|" +
   "[a-z]+ (?:enthusiasts|lovers)";
 const CUSTOMER_PATTERNS = [
-  new RegExp(`\\b(?:for|community of)\\s+((?:(?!(?:the|our|your|my|their|all|most|many|some|and|or|with|to)\\b)[a-z-]+\\s+){0,2}(?:${CUSTOMERS}))\\b`, "gi"),
+  // "Gifts for hikers" says who the gift is for, not who shops here.
+  new RegExp(`(?<!\\bgifts?(?: [a-z]+)? )\\b(?:for|community of)\\s+((?:(?!(?:the|our|your|my|their|all|most|many|some|and|or|with|to)\\b)[a-z-]+\\s+){0,2}(?:${CUSTOMERS}))\\b`, "gi"),
   new RegExp(`\\b(${CUSTOMERS})\\s+(?:love|trust|choose|rely on|swear by)\\b`, "gi"),
 ];
 /** Says nothing about who the customer is. */
@@ -42,12 +43,22 @@ export function findAudience(text: string): string[] {
   const out: string[] = [];
   for (const re of AUDIENCE_PATTERNS) {
     for (const m of text.matchAll(re)) {
-      const phrase = trimPhrase(m[1] ?? "");
+      let phrase = trimPhrase(whole(text, m)).replace(/^(?:demands|needs|likes) of\s+/i, "");
+      // "chef, every day": the person comes before the comma.
+      const first = phrase.split(",")[0]!;
+      if (ROLE_WORDS.test(first) && !/,\s*(?:and|or)\b/i.test(phrase)) phrase = first;
       if (phrase && ROLE_WORDS.test(phrase) && wordCount(phrase) <= 10 && !ANYONE.test(phrase)) out.push(phrase);
     }
   }
   for (const re of CUSTOMER_PATTERNS) for (const m of text.matchAll(re)) out.push(clean(m[1]!).toLowerCase());
   return out;
+}
+
+/** The captured phrase, without its last word when the length limit cut that word in two. */
+function whole(text: string, m: RegExpMatchArray): string {
+  const end = m.index! + m[0].length;
+  const cut = /\w/.test(text[end - 1] ?? "") && /\w/.test(text[end] ?? "");
+  return cut ? m[1]!.replace(/\s*\S+$/, "") : m[1]!;
 }
 
 function trimPhrase(p: string): string {
@@ -78,7 +89,7 @@ export function findBenefits(text: string): string[] {
 export function findUseCases(text: string): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(USE_CASE_RE)) {
-    const p = trimPhrase(m[1] ?? "");
+    const p = trimPhrase(whole(text, m));
     // "for our trip" and "for the person on the list" are pieces of a sentence.
     if (/^(?:of|my|our|me|us|this|that|it|its|person|someone|anyone|those)\b/i.test(p)) continue;
     if (p && asActivities(p).length) continue; // findActivities lists these one by one
@@ -112,7 +123,7 @@ function asActivities(phrase: string): string[] {
   });
 }
 
-const USE_LABEL = /^(?:(?:best|great|perfect|ideal|good|made|designed|recommended) for|activit(?:y|ies)|occasions?)\s*:?$/i;
+const USE_LABEL = /^(?:(?:best|great|perfect|ideal|good|made|designed|recommended) for|(?:shop by )?(?:activit(?:y|ies)|occasions?|sports?))\s*:?$/i;
 
 /** What a product is for, where the page says so outright: "for work and travel", or a "Best for" label over a list. */
 export function findActivities(text: string): string[] {

@@ -403,6 +403,14 @@ describe("review fixes", () => {
     expect(findAudience("Big enough for most bakers. A community of athletes.")).toEqual(["athletes"]);
   });
 
+  it("keeps people whole and leaves out gift guides and model pickers", () => {
+    expect(findAudience("Built for the demands of chefs. Made for the professional chef, every day. Gifts for hikers. Gift ideas for students.")).toEqual(["chefs", "professional chef"]);
+    expect(findAudience("Great for serious baking, coffee, portioning, sausage making, and precision cooking at home")).toEqual([]);
+    expect(findActivities("Shop by Activity\nTravel\nHiking\nTrail Running\nCamping\nAll")).toEqual(["Travel", "Hiking", "Trail running", "Camping"]);
+    const page = (h: string) => extractFacts([{ id: "file:p", kind: "html", origin: "p", text: "", warnings: [], html: `<h2>${h}</h2><ul><li>Classic model</li><li>Nano model</li></ul>` }]);
+    expect(page("Which one is right for you?").useCases).toEqual([]);
+  });
+
   it("names a shop after itself, not after a product on its shelf", () => {
     const doc = (origin: string, html: string, primary?: boolean) => ({ id: `url:${origin}`, kind: "url" as const, origin, text: "", warnings: [], html, ...(primary ? { primary } : {}) });
     const shoe = '<script type="application/ld+json">{"@type":"Product","name":"Cloud 6","description":"One shoe","category":"Gift Cards"}</script>';
