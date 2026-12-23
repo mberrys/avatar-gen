@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { extractFacts } from "../src/extract/facts.js";
-import { htmlToText } from "../src/extract/html.js";
+import { extractHtmlSignals, htmlToText } from "../src/extract/html.js";
 import { findCatalogUses, findSocialProof } from "../src/extract/text.js";
 import { findPriceTiers } from "../src/extract/text.js";
-import { fetchPage, intakeUrl } from "../src/intake/url.js";
+import { discoverSubpages, fetchPage, intakeUrl } from "../src/intake/url.js";
 import { intakeMetadata } from "../src/intake/files.js";
 import { REQUIREMENTS, factsForPrompt, preflight } from "../src/preflight/index.js";
 import { GuardedLlm, PreflightBlockedError, OpencodeClient, loadLlmConfig, ConfigError } from "../src/llm/opencode.js";
@@ -357,5 +357,20 @@ describe("review fixes", () => {
       return new Response(stream, { status: 200, headers: { "content-type": "text/html" } });
     };
     await expect(fetchPage("https://slow.test/", { fetchImpl, timeoutMs: 50 })).rejects.toThrow();
+  });
+});
+
+describe("hostile and odd pages", () => {
+  it("reads a page nested thousands of tags deep", () => {
+    const deep = "<div>".repeat(5000) + '<h1>Deep</h1><a href="/pricing">Pricing</a>';
+    expect(htmlToText(deep)).toBe("Deep\nPricing");
+    expect(extractHtmlSignals(deep).h1).toBe("Deep");
+    expect(discoverSubpages(deep, "https://a.test/")).toEqual(["https://a.test/pricing"]);
+  });
+
+  it("finds links inside a template but leaves its text out", () => {
+    const page = '<p>Shown</p><template shadowrootmode="open"><a href="/pricing">Pricing</a></template>';
+    expect(discoverSubpages(page, "https://a.test/")).toEqual(["https://a.test/pricing"]);
+    expect(htmlToText(page)).toBe("Shown");
   });
 });

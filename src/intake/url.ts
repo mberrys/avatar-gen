@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
-import * as cheerio from "cheerio";
 import type { SourceDoc } from "../types.js";
+import { all, attr, parseHtml, textOf } from "../extract/dom.js";
 import { htmlToText } from "../extract/html.js";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -93,35 +93,34 @@ export async function fetchPage(url: string, opts: UrlIntakeOptions = {}): Promi
 }
 
 export function discoverSubpages(html: string, base: string): string[] {
-  const $ = cheerio.load(html);
   const baseUrl = new URL(base);
   const scored = new Map<string, number>();
-  $("a[href]").each((_, el) => {
-    const href = $(el).attr("href") ?? "";
+  for (const el of all("a[href]", parseHtml(html))) {
+    const href = attr(el, "href") ?? "";
     let u: URL;
     try {
       u = new URL(href, baseUrl);
     } catch {
-      return;
+      continue;
     }
-    if (u.host !== baseUrl.host || !/^https?:$/.test(u.protocol)) return;
+    if (u.host !== baseUrl.host || !/^https?:$/.test(u.protocol)) continue;
     u.hash = "";
     u.search = "";
-    if (u.pathname === baseUrl.pathname || u.pathname === "/") return;
+    if (u.pathname === baseUrl.pathname || u.pathname === "/") continue;
     // On a deep product page (e.g. /features/copilot), stay under that path so we
     // don't read sibling products; site-wide pricing/about pages are still allowed.
     const scope = baseUrl.pathname.replace(/\/+$/, "");
     const siteWide = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:pricing|plans|about)(?:\/|$)/i.test(u.pathname);
-    if (scope.split("/").length > 2 && !u.pathname.startsWith(scope + "/") && !siteWide) return;
-    if (/\.(png|jpe?g|gif|svg|pdf|zip|mp4|webp)$/i.test(u.pathname)) return;
-    const hay = `${u.pathname} ${$(el).text()}`;
+    if (scope.split("/").length > 2 && !u.pathname.startsWith(scope + "/") && !siteWide) continue;
+    if (/\.(png|jpe?g|gif|svg|pdf|zip|mp4|webp)$/i.test(u.pathname)) continue;
+    const hay = `${u.pathname} ${textOf(el)}`;
     let score = 0;
     for (const [re, s] of SUBPAGE_PATTERNS) if (re.test(hay)) score = Math.max(score, s);
     if (score > 0) {
       const key = u.toString();
       scored.set(key, Math.max(scored.get(key) ?? 0, score));
     }
-  });
+  }
   return [...scored.entries()].sort((a, b) => b[1] - a[1]).map(([u]) => u);
 }
 
