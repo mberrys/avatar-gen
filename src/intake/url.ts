@@ -27,6 +27,33 @@ const SUBPAGE_PATTERNS: [RegExp, number][] = [
   [/customer|case-stud|testimonial|use-case|solution|who-it|for-/i, 3],
 ];
 
+/**
+ * A shop's home page features a few products and changes them on every visit, so product
+ * pages alone give different facts each time. Its listings stay put, and their cards say
+ * what each product is for.
+ */
+const LOCALE = "(?:/[a-z]{2}(?:[-_][a-z]{2})?)?";
+const LISTING = new RegExp(`^${LOCALE}/(?:shop|collections?|categor(?:y|ies)|catalog(?:ue)?)(?:/|$)`, "i");
+const PRODUCT = /\/products?\/[^/]+/i;
+/** Shelves that say little about who the range is for. */
+const SIDE_SHELF = /classics|last-season|sale|outlet|clearance|gift|accessor|limited|new-arrivals|\bnew\b|kids|index|guide|finder|-x-/i;
+const BEST_SELLERS = /best-?sell/i;
+const ABOUT = /\/(?:about|our-story|mission)[^/]*\/?$/i;
+
+/** What to read first on a shop: its broadest shelves, who it is, then one product. */
+function shopPages(paths: string[]): string[] {
+  const listings = paths.filter((p) => LISTING.test(p));
+  const products = paths.filter((p) => PRODUCT.test(p) && !LISTING.test(p) && !/gift/i.test(p));
+  if (listings.length < 2 || products.length < 3) return [];
+  const depth = (p: string) => p.split("/").filter(Boolean).length;
+  const broadest = (ps: string[]) => ps.sort((a, b) => depth(a) - depth(b));
+  const best = broadest(listings.filter((p) => BEST_SELLERS.test(p))).slice(0, 1);
+  const rest = broadest(listings.filter((p) => !BEST_SELLERS.test(p) && !SIDE_SHELF.test(p)));
+  const shelves = [...best, ...rest].slice(0, 2);
+  return [...paths.filter((p) => PLANS.test(p)).slice(0, 1), ...shelves, ...paths.filter((p) => ABOUT.test(p)).slice(0, 1), products[0]!];
+}
+const PLANS = new RegExp(`^${LOCALE}/(?:pricing|plans)/?$`, "i");
+
 export async function intakeUrl(url: string, opts: UrlIntakeOptions = {}): Promise<SourceDoc[]> {
   const first = { ...(await fetchPage(url, opts)), primary: true };
   const docs: SourceDoc[] = [first];
@@ -95,6 +122,7 @@ export async function fetchPage(url: string, opts: UrlIntakeOptions = {}): Promi
 export function discoverSubpages(html: string, base: string): string[] {
   const baseUrl = new URL(base);
   const scored = new Map<string, number>();
+  const paths = new Set<string>();
   for (const el of all("a[href]", parseHtml(html))) {
     const href = attr(el, "href") ?? "";
     let u: URL;
@@ -113,6 +141,7 @@ export function discoverSubpages(html: string, base: string): string[] {
     const siteWide = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:pricing|plans|about)(?:\/|$)/i.test(u.pathname);
     if (scope.split("/").length > 2 && !u.pathname.startsWith(scope + "/") && !siteWide) continue;
     if (/\.(png|jpe?g|gif|svg|pdf|zip|mp4|webp)$/i.test(u.pathname)) continue;
+    paths.add(u.pathname);
     const hay = `${u.pathname} ${textOf(el)}`;
     let score = 0;
     for (const [re, s] of SUBPAGE_PATTERNS) if (re.test(hay)) score = Math.max(score, s);
@@ -121,7 +150,8 @@ export function discoverSubpages(html: string, base: string): string[] {
       scored.set(key, Math.max(scored.get(key) ?? 0, score));
     }
   }
-  return [...scored.entries()].sort((a, b) => b[1] - a[1]).map(([u]) => u);
+  const first = shopPages([...paths]).map((p) => new URL(p, baseUrl.origin).toString());
+  return [...new Set([...first, ...[...scored.entries()].sort((a, b) => b[1] - a[1]).map(([u]) => u)])];
 }
 
 function looksClientRendered(html: string): boolean {
