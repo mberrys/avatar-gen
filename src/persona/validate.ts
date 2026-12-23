@@ -173,10 +173,17 @@ export function citesAny(evidence: string[], keys: string[], facts: ProductFacts
 }
 
 /** A four-letter type code. Case matters: these are never ordinary words in capitals. */
-const TYPE_CODE = /(?<![\p{L}\p{N}])[IE][NS][TF][JP](?![\p{L}\p{N}])/u;
+const TYPE_CODE = /(?<![\p{L}\p{N}])[IE][NS][TF][JP](?![\p{L}\p{N}])/gu;
 const TYPE_WORD = /(?<![\p{L}])(?:introvert|extrovert|extravert)(?:s|ed)?(?![\p{L}])/iu;
-const PRICE = /[$€£¥]\s?\d[\d,]*(?:\.\d+)?/g;
-const amount = (p: string) => p.replace(/[^\d.]/g, "").replace(/\.0+$/, "");
+/** The same two shapes extraction reads as a price: "$49.50" and "49.50 USD". */
+const PRICE = /[$€£¥]\s?\d[\d,]*(?:\.\d+)?|(?<![\d.,$€£¥])\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP)\b/g;
+const CURRENCY: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
+const amount = (p: string) => p.replace(/[^\d.]/g, "").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+/** Currency and amount in one form, so "$49", "$49.00" and "49 USD" match and "€49" does not. */
+const priceKey = (p: string) => `${/[$€£¥]/.exec(p)?.[0] ?? CURRENCY[/[A-Z]{3}/.exec(p)?.[0] ?? ""] ?? ""}${amount(p)}`;
+
+/** A tier can exist without an amount ("Contact sales"). */
+export const statesAmount = (facts: ProductFacts) => facts.priceTiers.some((t) => /\d/.test(t.value.price));
 
 /** Evidence lines grouped, so one systematic mistake is one repair instruction, not 25. */
 function evidenceKeyErrors(bad: { path: string; e: string }[], keys: string[]): string[] {
@@ -257,21 +264,23 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
   // The personality type is read off the persona; nothing may rest on it in return.
   for (const { path, text } of strings(o)) {
     if (path.startsWith("personality.")) continue;
-    const code = TYPE_CODE.exec(text);
-    if (code && !corpus.includes(code[0])) errors.push(`${path}: mentions the personality type "${code[0]}"; no other field may use or cite it`);
+    const code = (text.match(TYPE_CODE) ?? []).find((c) => !corpus.includes(c));
+    if (code) errors.push(`${path}: mentions the personality type "${code}"; no other field may use or cite it`);
     const word = TYPE_WORD.exec(text);
     if (word && !TYPE_WORD.test(corpus)) warnings.push(`${path}: "${word[0]}" is personality wording outside the personality field`);
   }
-  const known = new Set((`${corpus} ${requestText}`.match(PRICE) ?? []).map(amount));
+  const known = new Set((`${corpus} ${requestText}`.match(PRICE) ?? []).map(priceKey));
+  // Metadata may give a bare number, which then supports that amount in any currency.
+  const bare = new Set(facts.priceTiers.map((t) => t.value.price.trim()).filter((p) => /^[\d.,]+$/.test(p)).map(amount));
   const { purchaseHistory, budget } = o.spending;
   // With no price to go on, any amount in the preferences is made up too.
   const { pricing, willingnessToPay } = o.consumption.preferences;
-  const unpriced = facts.priceTiers.length
+  const unpriced = statesAmount(facts)
     ? []
     : ([["consumption.preferences.pricing", pricing], ["consumption.preferences.willingnessToPay", willingnessToPay]] as const);
   for (const [path, text] of [["spending.purchaseHistory.usualPrice", purchaseHistory.usualPrice ?? ""], ["spending.budget.note", budget.note], ...unpriced] as const) {
     for (const p of text.match(PRICE) ?? []) {
-      if (!known.has(amount(p))) warnings.push(`${path}: "${p}" is not a price in the facts`);
+      if (!known.has(priceKey(p)) && !bare.has(amount(p))) warnings.push(`${path}: "${p}" is not a price in the facts`);
     }
   }
   if (o.segmentation.b2b && !B2B_SIGNAL.test(corpus)) {

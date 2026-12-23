@@ -10,7 +10,7 @@ import {
   type ContrastCell, type PersonaVersion,
 } from "./schema.js";
 import type { ProductFacts } from "../types.js";
-import { checkFrame, checkPersona, citesAny, type CheckOptions } from "./validate.js";
+import { checkFrame, checkPersona, citesAny, statesAmount, type CheckOptions } from "./validate.js";
 
 /** The guarded path to the model; nothing here can reach the chat endpoint another way. */
 type Llm = Pick<GuardedLlm, "run">;
@@ -184,7 +184,8 @@ export function settleSpending(out: PersonaOutput, facts: ProductFacts, hasReque
     (spending as Record<string, unknown>)[field] = { ...got, provenance: "hypothesis" };
     warnings.push(`spending.${field}: ${planned ? "assigned by the set plan" : "no real evidence behind it"}, relabelled "hypothesis" (the model said "${got.provenance}")`);
   }
-  const priced = facts.priceTiers.length > 0 || facts.pricingModel?.value === "free";
+  const free = facts.pricingModel?.value === "free" || facts.priceTiers.some((t) => /\bfree\b/i.test(t.value.price));
+  const priced = statesAmount(facts) || free;
   if (!priced && spending.budget.level !== "unknown") {
     warnings.push(`spending.budget: the facts state no price, so "${spending.budget.level}" was set to "unknown"`);
     spending.budget = { ...spending.budget, level: "unknown" };

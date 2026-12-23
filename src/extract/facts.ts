@@ -186,7 +186,7 @@ function fromMetadata(b: FactBuilder, m: ProductMetadata, id: string) {
     // One note per line or array item; commas stay, unlike other lists.
     const notes = (Array.isArray(m.customerEvidence) ? m.customerEvidence : m.customerEvidence.split(/\r?\n/)).map(clean).filter(Boolean);
     const long = notes.filter((n) => n.length > NOTE_MAX).length;
-    if (long || notes.length > NOTES_CAP) {
+    if (long || (b.facts.customerEvidence?.length ?? 0) + notes.length > NOTES_CAP) {
       b.facts.warnings.push(`${id}: customerEvidence keeps ${NOTES_CAP} notes of up to ${NOTE_MAX} characters; the rest was cut`);
     }
     b.facts.customerEvidence = [

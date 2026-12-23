@@ -419,6 +419,11 @@ describe("spending profile", () => {
     expect(settleSpending(styled, run.facts, false, cell).value.spending.style.provenance).toBe("hypothesis");
     const leaky = PersonaOutput.parse({ ...o, summary: `${PERSONA.summary} She decides yearly.` });
     expect(checkPersona(leaky, run.facts).errors.join()).toMatch(/"She" \(pronoun\)/);
+    // The cap is on the merged list, and the cut is reported.
+    const six = (s: string) => ({ ...meta, customerEvidence: Array.from({ length: 6 }, (_, i) => `${s} note ${i}`) });
+    const many = await prepareRun({ metadata: [six("a"), six("b")] });
+    expect(many.facts.customerEvidence).toHaveLength(10);
+    expect(many.facts.warnings.join()).toMatch(/customerEvidence keeps 10 notes/);
     // Without the notes, the key is not citable and the hash is what it was before the field existed.
     const plain = await prepareRun({ metadata: [meta] });
     expect("customerEvidence" in plain.facts).toBe(false);
@@ -434,6 +439,23 @@ describe("spending profile", () => {
     const paid = structuredClone(PERSONA);
     paid.consumption.preferences.willingnessToPay = "Would pay $37 a month";
     expect(checkPersona(paid, unpriced).warnings.join("\n")).toMatch(/willingnessToPay: "\$37" is not a price in the facts/);
+    // A tier without an amount is not a stated price either.
+    const quote = { ...unpriced, priceTiers: [{ value: { name: "Enterprise", price: "Contact sales" }, sources: ["x"], confidence: 1 }] };
+    expect(settleSpending(PERSONA, quote, false).value.spending.budget.level).toBe("unknown");
+    paid.consumption.preferences.willingnessToPay = "Would pay 37 USD monthly";
+    expect(checkPersona(paid, quote).warnings.join("\n")).toMatch(/willingnessToPay: "37 USD" is not a price/);
+  });
+
+  it("compares prices by currency and amount, whatever their format", async () => {
+    const run = await ready();
+    const at = (price: string) => ({ ...run.facts, priceTiers: [{ value: { price }, sources: ["x"], confidence: 1 }] });
+    const flagged = (said: string, stated: string) =>
+      /is not a price in the facts/.test(checkPersona(withSpending({ purchaseHistory: { ...PERSONA.spending.purchaseHistory, usualPrice: said } }), at(stated)).warnings.join());
+    expect(flagged("About $61.5", "$61.50")).toBe(false);
+    expect(flagged("About $61", "61 USD")).toBe(false);
+    expect(flagged("About $61", "61")).toBe(false);
+    expect(flagged("About €61", "$61")).toBe(true);
+    expect(flagged("About $610", "$61")).toBe(true);
     const o = withSpending({ purchaseHistory: { ...PERSONA.spending.purchaseHistory, usualPrice: "About $310 a month, against $49 here" } });
     const w = checkPersona(o, run.facts).warnings.join("\n");
     expect(w).toMatch(/"\$310" is not a price in the facts/);
@@ -444,6 +466,10 @@ describe("spending profile", () => {
     const run = await ready();
     const o = withSpending({ budget: { ...PERSONA.spending.budget, note: "As an INTJ, they prefer annual plans" } });
     expect(checkPersona(o, run.facts).errors.join()).toMatch(/spending\.budget\.note: mentions the personality type "INTJ"/);
+    // A code the facts use does not cover for a second one.
+    const named = { ...run.facts, name: { value: "INTP", sources: ["x"], confidence: 1 } };
+    const both = withSpending({ budget: { ...PERSONA.spending.budget, note: "INTP users buy yearly because they are INTJ" } });
+    expect(checkPersona(both, named).errors.join()).toMatch(/personality type "INTJ"/);
     // Even when the team asked for the type.
     expect(checkPersona(o, run.facts, { request: "make them an INTJ" }).errors.join()).toMatch(/INTJ/);
     const soft = checkPersona(PersonaOutput.parse({ ...PERSONA, summary: `${PERSONA.summary} An introvert.` }), run.facts);
