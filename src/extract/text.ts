@@ -15,7 +15,7 @@ export function sentences(text: string): string[] {
 
 // ---------- audience ----------
 
-const ROLE_WORDS =
+export const ROLE_WORDS =
   /\b(teams?|developers?|engineers?|designers?|marketers?|founders?|startups?|businesses|smbs?|enterprises?|agencies|freelancers?|creators?|students?|teachers?|educators?|parents?|families|kids|children|gamers?|players?|writers?|artists?|musicians?|researchers?|analysts?|managers?|leaders|executives|sales(?:people| teams)?|recruiters?|nurses?|doctors?|clinicians?|patients?|athletes?|runners?|travell?ers?|shoppers?|homeowners?|landlords?|investors?|traders?|owners?|professionals?|beginners?|everyone|people|users|humans|individuals|companies|organi[sz]ations|nonprofits|retailers?|restaurants?|chefs?|cooks?|pet owners?|seniors?|millennials|gen z)\b/i;
 
 const AUDIENCE_PATTERNS = [
@@ -26,21 +26,47 @@ const AUDIENCE_PATTERNS = [
   /\bwho (?:it'?s|this is) for:?\s*([^.!?\n]{3,80})/gi,
 ];
 
+/** Customers named by what they do. A brand that says "for travelers" has said who it is for. */
+const CUSTOMERS =
+  "travell?ers|commuters|runners|joggers|walkers|hikers|campers|climbers|cyclists|golfers|swimmers|surfers|skiers|athletes|adventurers|" +
+  "parents|families|students|teachers|nurses|gamers|bakers|gardeners|photographers|musicians|artists|(?:pet|dog|cat|home) ?owners|" +
+  "[a-z]+ (?:enthusiasts|lovers)";
+const CUSTOMER_PATTERNS = [
+  // "Gifts for hikers" says who the gift is for, not who shops here.
+  new RegExp(`(?<!\\bgifts?(?: [a-z]+)? )\\b(?:for|community of)\\s+((?:(?!(?:the|our|your|my|their|all|most|many|some|and|or|with|to)\\b)[a-z-]+\\s+){0,2}(?:${CUSTOMERS}))\\b`, "gi"),
+  new RegExp(`\\b(${CUSTOMERS})\\s+(?:love|trust|choose|rely on|swear by)\\b`, "gi"),
+];
+/** Says nothing about who the customer is. */
+const ANYONE = /^(?:people|everyone|users|humans|individuals|companies|organi[sz]ations)$/i;
+
 export function findAudience(text: string): string[] {
   const out: string[] = [];
   for (const re of AUDIENCE_PATTERNS) {
     for (const m of text.matchAll(re)) {
-      const phrase = trimPhrase(m[1] ?? "");
-      if (phrase && ROLE_WORDS.test(phrase) && wordCount(phrase) <= 10) out.push(phrase);
+      let phrase = trimPhrase(whole(text, m)).replace(/^(?:demands|needs|likes) of\s+/i, "");
+      // "chef, every day": the person comes before the comma.
+      const first = phrase.split(",")[0]!;
+      const rest = phrase.slice(first.length);
+      if (ROLE_WORDS.test(first) && !ROLE_WORDS.test(rest) && !/,\s*(?:and|or)\b/i.test(rest)) phrase = first;
+      if (phrase && ROLE_WORDS.test(phrase) && wordCount(phrase) <= 10 && !ANYONE.test(phrase)) out.push(phrase);
     }
   }
+  for (const re of CUSTOMER_PATTERNS) for (const m of text.matchAll(re)) out.push(clean(m[1]!).toLowerCase());
   return out;
+}
+
+/** The captured phrase, without its last word when the length limit cut that word in two. */
+function whole(text: string, m: RegExpMatchArray): string {
+  const end = m.index! + m[0].length;
+  const cut = /\w/.test(text[end - 1] ?? "") && /\w/.test(text[end] ?? "");
+  return cut ? m[1]!.replace(/\s*\S+$/, "") : m[1]!;
 }
 
 function trimPhrase(p: string): string {
   return clean(p)
     .replace(/\s+(?:to|who|that|and get|with|by|in|at)\s.*$/i, "")
-    .replace(/^(?:the|all|every|any)\s+/i, "")
+    .replace(/^(?:the|all|every|any|most|many|some)\s+/i, "")
+    .replace(/(?:,\s*(?:where|which|who|when|so)\b|\s+(?:where|which|when|and those|or those)\b).*$/i, "")
     .replace(/[,;:\-–—]+$/, "")
     .trim();
 }
@@ -64,10 +90,57 @@ export function findBenefits(text: string): string[] {
 export function findUseCases(text: string): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(USE_CASE_RE)) {
-    const p = trimPhrase(m[1] ?? "");
+    const p = trimPhrase(whole(text, m));
+    // "for our trip" and "for the person on the list" are pieces of a sentence.
+    if (/^(?:of|my|our|me|us|this|that|it|its|person|someone|anyone|those)\b/i.test(p)) continue;
+    if (p && asActivities(p).length) continue; // findActivities lists these one by one
+    // "The counter" is a place or a part, while "meditation" is a use. "It" means advice about the product.
+    if ((wordCount(p) < 2 && /^(?:the|an?|your)\s/i.test(m[1]!)) || /\bit\b/i.test(p)) continue;
     if (p && wordCount(p) <= 12 && !ROLE_WORDS.test(p.split(" ")[0] ?? "")) out.push(p);
   }
   return out;
+}
+
+const DOING =
+  "(?:trail |road |hybrid |strength |long |easy |light |winter |indoor |outdoor |open water |nordic |daily |everyday )?" +
+  "(?:walk(?:s|ing)|jogg?(?:s|ing)|runs?|running|hik(?:es?|ing)|commut(?:es?|ing)|cycling|biking|climbing|camping|backpacking|swimming|surfing|skiing|snowboarding|" +
+  "fishing|golf(?:ing)?|tennis|yoga|pilates|(?:weight ?)?lifting|training|workouts?|everyday carry|gardening|cooking|baking|gaming|travel(?:l?ing)?|(?:business |road |day |weekend |work |short |long |extended )trips?|" +
+  "work|(?:the )?office|school|(?:the )?gym|(?:the )?beach|festivals|weekends|vacations?|errands|picnics)";
+const ACTIVITY_ONLY = new RegExp(`^(?:the |a |an |your |any |every )?${DOING}$`, "i");
+
+/** One name per activity, so saying it two ways is not two uses. */
+const SAME: [RegExp, string][] = [
+  [/\btravell?ing$/, "travel"], [/\bwalks$/, "walking"], [/\bjogs$/, "jogging"], [/^(trail |road )?runs?$/, "$1running"], [/\bhikes?$/, "hiking"],
+  [/\bcommutes?$/, "commuting"], [/\bworkout$/, "workouts"], [/\btrip$/, "trips"], [/\bvacation$/, "vacations"],
+];
+
+const oneName = (activity: string) => SAME.reduce((s, [re, one]) => s.replace(re, one), activity.toLowerCase());
+
+/** `phrase` as a list of plain activities ("work and travel"), or nothing if any part is something else. */
+function asActivities(phrase: string): string[] {
+  const parts = phrase.split(/\s*(?:,|&|\band\b|\bor\b)\s*/i).map(clean).filter(Boolean);
+  if (!parts.length || !parts.every((p) => ACTIVITY_ONLY.test(p))) return [];
+  return parts.map((p) => {
+    const plain = oneName(p.toLowerCase().replace(/^(?:the|an?|your|any|every)\s+/, ""));
+    return plain.charAt(0).toUpperCase() + plain.slice(1);
+  });
+}
+
+const USE_LABEL = /^(?:(?:best|great|perfect|ideal|good|made|designed|recommended) for|(?:shop by )?(?:activit(?:y|ies)|occasions?|sports?))\s*:?$/i;
+
+/** What a product is for, where the page says so outright: "for work and travel", or a "Best for" label over a list. */
+export function findActivities(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/\b(?:for:?|use \w+ to)\s+([^.!?;:\n]{3,80})/gi)) out.push(...asActivities(trimPhrase(m[1]!)));
+  const lines = text.split("\n");
+  lines.forEach((line, i) => {
+    if (!USE_LABEL.test(line.trim())) return;
+    for (const item of lines.slice(i + 1, i + 9)) {
+      if (wordCount(item) > 3) break;
+      out.push(...asActivities(item));
+    }
+  });
+  return [...new Set(out)];
 }
 
 // ---------- pricing ----------
@@ -148,8 +221,8 @@ export function findCatalogUses(text: string): string[] {
     if (parts.length < 1 || parts.some((p) => wordCount(p) > 4)) continue;
     for (const part of parts) {
       if (!ACTIVITY.test(part) || NOT_AN_ACTIVITY.test(part)) continue;
-      const key = part.toLowerCase();
-      const label = part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+      const key = oneName(part);
+      const label = key.charAt(0).toUpperCase() + key.slice(1);
       const c = counts.get(key) ?? { label, n: 0 };
       c.n += 1;
       counts.set(key, c);
@@ -172,6 +245,7 @@ const PLATFORMS: [RegExp, string][] = [
   [/\bSlack\b/, "Slack"],
   [/\bShopify\b/, "Shopify"],
   [/\bApple Watch\b|\bWear OS\b/, "Wearable"],
+  [/\badd to (?:cart|bag|basket)\b/i, "Online store"],
   [/\bin[- ]store\b|\bretail locations?\b/i, "Physical retail"],
 ];
 

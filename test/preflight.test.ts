@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { extractFacts } from "../src/extract/facts.js";
 import { extractHtmlSignals, htmlToText } from "../src/extract/html.js";
-import { findCatalogUses, findProblems, findSocialProof } from "../src/extract/text.js";
+import { findActivities, findAudience, findCatalogUses, findPlatforms, findProblems, findUseCases, findSocialProof } from "../src/extract/text.js";
 import { findPriceTiers } from "../src/extract/text.js";
 import { discoverSubpages, fetchPage, intakeUrl } from "../src/intake/url.js";
 import { intake } from "../src/intake/index.js";
@@ -363,6 +363,89 @@ describe("review fixes", () => {
   it("does not take recycled waste for a customer's problem", () => {
     expect(findProblems("The foam is made with feedstock such as waste cooking oil.")).toEqual([]);
     expect(findProblems("Teams waste hours on status updates.")).toHaveLength(1);
+  });
+
+  it("reads chips under a Best for label as separate uses", () => {
+    const page = "<h3>Best for</h3><div><span>Walking</span><span>Jogging</span><span>Commuting</span><span>Light Workouts</span><span>Everyday-ing</span></div><p>Grips on paved surfaces and wet pavement alike.</p><b>You</b><b>Tube</b>";
+    const text = htmlToText(page);
+    expect(text).toContain("YouTube");
+    expect(findActivities(text)).toEqual(["Walking", "Jogging", "Commuting", "Light workouts"]);
+  });
+
+  it("reads what a product is for only where the page says so", () => {
+    expect(findActivities("A backpack for work and travel. Built for the office or a business trip.")).toEqual(["Work", "Travel", "Office", "Business trips"]);
+    expect(findActivities("Tools for running your business. Pay for training new models. Best for\nFree shipping on every order")).toEqual([]);
+    expect(findUseCases("Perfect for our trip. Great for work and travel. Perfect for busy nights.")).toEqual(["busy nights"]);
+  });
+
+  it("names customers, not anyone at all", () => {
+    expect(findAudience("Made by travelers, for travelers. See what new parents love.")).toEqual(["travelers", "parents"]);
+    expect(findAudience("Designed for people. Trusted by 25,000 companies.")).toEqual([]);
+  });
+
+  it("does not list features under a slogan as customers", () => {
+    const facts = (heading: string) => extractFacts([{ id: "url:x", kind: "url", origin: "x", text: "", warnings: [], html: `<h2>${heading}</h2><ul><li>RFID blocking plates</li><li>Small teams</li></ul>` }]).audience.map((f) => f.value);
+    expect(facts("Built For Life")).toEqual(["Small teams"]);
+    expect(facts("Who it's for")).toEqual(["RFID blocking plates", "Small teams"]);
+  });
+
+  it("keeps a page whose body carries the consent banner's class", () => {
+    expect(htmlToText('<body class="cookie-consent-active"><p>Bottles</p><div class="cookie-consent">We use cookies</div></body>')).toBe("Bottles");
+  });
+
+  it("knows a page that sells online", () => {
+    expect(findPlatforms("$98\nAdd to cart")).toEqual(["Online store"]);
+  });
+
+  it("counts an activity once however it is put, and skips advice and scraps", () => {
+    expect(findActivities("Bags for commuting. Ready for your commute. Built for everyday carry.")).toEqual(["Commuting", "Everyday carry"]);
+    expect(findUseCases("Use a cover to protect it from rain. Great for the counter. Perfect for urban environments and those who fly.")).toEqual(["urban environments"]);
+    expect(findAudience("Big enough for most bakers. A community of athletes.")).toEqual(["athletes"]);
+  });
+
+  it("keeps people whole and leaves out gift guides and model pickers", () => {
+    expect(findAudience("Built for the demands of chefs. Made for the professional chef, every day. Gifts for hikers. Gift ideas for students.")).toEqual(["chefs", "professional chef"]);
+    expect(findAudience("Great for serious baking, coffee, portioning, sausage making, and precision cooking at home")).toEqual([]);
+    expect(findActivities("Shop by Activity\nTravel\nHiking\nTrail Running\nCamping\nAll")).toEqual(["Travel", "Hiking", "Trail running", "Camping"]);
+    const page = (h: string) => extractFacts([{ id: "file:p", kind: "html", origin: "p", text: "", warnings: [], html: `<h2>${h}</h2><ul><li>Classic model</li><li>Nano model</li></ul>` }]);
+    expect(page("Which one is right for you?").useCases).toEqual([]);
+  });
+
+  it("keeps stated customers, uses and names that look like page furniture", () => {
+    const page = (html: string, origin = "p") => extractFacts([{ id: "url:p", kind: "url", origin, text: "", warnings: [], html, primary: true }]);
+    const values = (l?: { value: string }[]) => l?.map((v) => v.value);
+    expect(values(page("<h2>Built for</h2><ul><li>Independent consultants</li><li>Financial advisers</li></ul>").audience)).toEqual(["Independent consultants", "Financial advisers"]);
+    expect(values(page("<h2>Built for life</h2><ul><li>RFID blocking</li><li>Lifetime warranty</li></ul>").audience)).toEqual([]);
+    expect(values(page("<h2>Use cases</h2><ul><li>Copy editing</li><li>Filter coffee</li><li>Copy link</li><li>Filter by size</li></ul>").useCases)).toEqual(["Copy editing", "Filter coffee"]);
+    expect(page('<title>GitHub Copilot · GitHub</title><meta property="og:site_name" content="GitHub">', "https://github.com/copilot").name?.value).toBe("GitHub Copilot");
+    expect(findAudience("Designed for designers, developers and marketers.")).toEqual(["designers, developers and marketers"]);
+    expect(findUseCases("Ideal for meditation. Great for the counter.")).toEqual(["meditation"]);
+    expect(findActivities("Use it to commute and travel.")).toEqual(["Commuting", "Travel"]);
+  });
+
+  it("does not let one activity in two forms carry a thin page", () => {
+    const text = "Made for athletes. Bags for commuting.\nMen – Commute, padded straps\nWomen – Commute, lightweight shell";
+    const facts = extractFacts([{ id: "file:p", kind: "text", origin: "p", text, warnings: [] }]);
+    expect(facts.useCases.map((u) => u.value)).toEqual(["Commuting"]);
+  });
+
+  it("names a shop after itself, not after a product on its shelf", () => {
+    const doc = (origin: string, html: string, primary?: boolean) => ({ id: `url:${origin}`, kind: "url" as const, origin, text: "", warnings: [], html, ...(primary ? { primary } : {}) });
+    const shoe = '<script type="application/ld+json">{"@type":"Product","name":"Cloud 6","description":"One shoe","category":"Gift Cards"}</script>';
+    const home = '<title>On | Swiss Running Shoes</title><meta property="og:site_name" content="On Shop"><meta name="description" content="Shoes for all">';
+    const facts = extractFacts([doc("https://www.on.test/en-us/", home, true), doc("https://www.on.test/en-us/products/cloud-6", shoe)]);
+    expect([facts.name?.value, facts.description?.value]).toEqual(["On", "Shoes for all"]);
+  });
+
+  it("asks once more when a shelf comes back without its products", async () => {
+    let asked = 0;
+    const fetchImpl = async (url: string) => {
+      const path = new URL(url).pathname;
+      const links = path === "/" ? ["/shop/all", "/shop/best-sellers", "/products/x", "/products/y", "/products/z"] : path === "/shop/best-sellers" && ++asked > 1 ? ["/products/b", "/products/a"] : [];
+      return new Response(linkPage(links), { status: 200, headers: { "content-type": "text/html" } });
+    };
+    const docs = await intakeUrl("https://site.test/", { fetchImpl });
+    expect(docs.map((d) => new URL(d.origin).pathname)).toEqual(["/", "/products/b", "/products/a", "/shop/best-sellers"]);
   });
 
   it("falls back to the featured products when a shop's shelf cannot be read", async () => {

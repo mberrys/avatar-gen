@@ -2,6 +2,8 @@ import type { Fact, PriceTier, PricingModel, ProductFacts, ProductMetadata, Sour
 import { PricingModel as PricingModelSchema } from "../types.js";
 import { extractHtmlSignals, clean, wordCount, type Section } from "./html.js";
 import {
+  ROLE_WORDS,
+  findActivities,
   findAudience,
   findCatalogUses,
   findBenefits,
@@ -151,7 +153,7 @@ export function extractFacts(sources: SourceDoc[]): ProductFacts {
     b.facts.corpus.push({ sourceId: src.id, words: wordCount(src.text) });
     if (src.kind === "metadata" && src.data) fromMetadata(b, src.data as ProductMetadata, src.id);
     // Crawled subpages describe the product less directly than the page given to us.
-    if (src.html) fromHtml(b, src.html, src.id, src.kind === "url" && !src.primary ? 0.85 : 1);
+    if (src.html) fromHtml(b, src.html, src, src.kind === "url" && !src.primary ? 0.85 : 1);
     else if (src.kind === "document") fromSections(b, markdownSections(src.text), src.id);
     fromText(b, src.text, src.id, src.kind === "metadata");
   }
@@ -231,22 +233,25 @@ function pricingFromMetadata(p: unknown): PriceTier[] {
 }
 
 const FEATURE_HEADING = /feature|what you get|everything you need|capabilit|how it works|why |tools|what (?:it|we) do|benefits|toolkit|includes/i;
-const USECASE_HEADING = /use cases?|solutions|perfect for|great for|for (?:teams|you)|ways to use|what (?:people|teams) use it for/i;
+const USECASE_HEADING = /use cases?|solutions|perfect for|great for|(?<!\b(?:right|best) )for (?:teams|you)\b|ways to use|what (?:people|teams) use it for/i;
 const AUDIENCE_HEADING = /who (?:it'?s|this is|we'?re) for|built for|made for|designed for/i;
 const PAGE_CHROME =
-  /^(?:table of contents|reading time|read more|learn more|sign (?:in|up)|log ?in|get started|contact(?: us)?|privacy|terms|cookies?|blog|careers|resources|documentation|related|share this|on this page|skip to|(?:customer|community|success) stories)/i;
+  /^(?:table of contents|reading time|read more|learn more|sign (?:in|up)|log ?in|get started|contact(?: us)?|privacy|terms|cookies?|blog|careers|resources|documentation|related|share this|on this page|skip to|open in |copy (?:link|url|code|page|text|markdown|svg|logo|to|as)\b|shop (?:all|now|by|men|women|kids|the)|you may also like|recently viewed|most relevant|filters?(?:$|:| by| and sort| & sort)|sort(?:$|:| by)|quick (?:view|add|shop)|add to |size guide|(?:customer|community|success) stories)/i;
 const PROBLEM_HEADING = /problem|struggle|pain|sound familiar|the old way|tired of/i;
 
-function fromHtml(b: FactBuilder, html: string, id: string, scale = 1) {
+function fromHtml(b: FactBuilder, html: string, src: SourceDoc, scale = 1) {
+  const id = src.id;
   const s = extractHtmlSignals(html);
   const [S, P, W] = [CONFIDENCE.structured, CONFIDENCE.prominent, CONFIDENCE.weak].map((c) => c * scale) as [number, number, number];
 
   for (const ld of s.jsonLd) {
     const type = String(ld["@type"] ?? "");
     if (/Product|SoftwareApplication|WebApplication|MobileApplication|Organization|Brand|Service/i.test(type)) {
-      b.scalar("name", str(ld.name), id, S);
-      b.scalar("description", str(ld.description), id, S);
-      b.scalar("category", str(ld.applicationCategory) ?? str(ld.category), id, S);
+      // One product on a shop's shelf must not name or describe the whole shop.
+      const own = scale < 1 && /Product/i.test(type) ? W : S;
+      b.scalar("name", str(ld.name), id, own);
+      b.scalar("description", str(ld.description), id, own);
+      b.scalar("category", str(ld.applicationCategory) ?? str(ld.category), id, own);
       b.list("platforms", strList(ld.operatingSystem), id, S);
       const offers = arrObj(ld.offers);
       b.tiers(
@@ -271,6 +276,8 @@ function fromHtml(b: FactBuilder, html: string, id: string, scale = 1) {
   const titleHead = s.title?.split(/\s[|–—\-:·]\s/)[0]?.trim();
   if (titleHead && s.ogSiteName && titleHead !== s.ogSiteName && titleHead.includes(s.ogSiteName) && wordCount(titleHead) <= 5)
     b.scalar("name", titleHead, id, S + 0.01);
+  // A front page's title usually holds the brand as its address spells it ("On | Swiss Performance…" at on.com).
+  if (scale === 1 && src.kind === "url") b.scalar("name", brandInTitle(s.title, src.origin), id, S + 0.02);
   b.scalar("name", s.ogSiteName, id, S);
   b.scalar("name", titleHead, id, W);
   b.scalar("tagline", s.h1, id, P);
@@ -286,6 +293,15 @@ function fromHtml(b: FactBuilder, html: string, id: string, scale = 1) {
   fromSections(b, s.sections, id);
 }
 
+function brandInTitle(title: string | undefined, origin: string): string | undefined {
+  if (!URL.canParse(origin)) return undefined;
+  const { host, pathname } = new URL(origin);
+  if (!/^\/(?:[a-z]{2}(?:[-_][a-z]{2})?\/?)?$/i.test(pathname)) return undefined;
+  const plain = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const labels = host.split(".").slice(0, -1).map(plain);
+  return title?.split(/\s*[|–—:·]\s*|\s-\s/).map((t) => t.trim()).find((t) => plain(t).length > 1 && labels.includes(plain(t)));
+}
+
 function fromSections(b: FactBuilder, sections: Section[], id: string) {
   const { prominent: P, weak: W } = CONFIDENCE;
   let sawFeatureSection = false;
@@ -295,8 +311,12 @@ function fromSections(b: FactBuilder, sections: Section[], id: string) {
       sawFeatureSection = true;
       b.list("features", items, id, P);
     }
-    if (USECASE_HEADING.test(sec.heading)) b.list("useCases", items, id, P);
-    if (AUDIENCE_HEADING.test(sec.heading)) b.list("audience", items.filter((i) => wordCount(i) <= 8), id, P);
+    if (USECASE_HEADING.test(sec.heading)) b.list("useCases", items.filter((i) => !PAGE_CHROME.test(i)), id, P);
+    if (AUDIENCE_HEADING.test(sec.heading)) {
+      // Under "Built for life" the items are features; only a list under "Who it's for" or a bare "Built for" is taken at its word.
+      const stated = /^who |\bfor\s*(?::|…|\.{3})?$/i.test(sec.heading.trim());
+      b.list("audience", items.filter((i) => wordCount(i) <= 8 && (stated || ROLE_WORDS.test(i))), id, P);
+    }
     if (PROBLEM_HEADING.test(sec.heading)) b.list("problems", [...items, ...sec.paragraphs.filter((p) => wordCount(p) <= 30)], id, P);
   }
   if (!sawFeatureSection) {
@@ -317,6 +337,7 @@ function fromText(b: FactBuilder, text: string, id: string, isMetadata: boolean)
     b.list("problems", findProblems(text), id, H);
     b.list("benefits", findBenefits(text), id, H);
     b.list("useCases", findUseCases(text), id, H);
+    b.list("useCases", findActivities(text), id, H);
     b.list("useCases", findCatalogUses(text), id, H);
     b.list("socialProof", findSocialProof(text), id, H);
     b.list("competitors", findCompetitors(text), id, H);
