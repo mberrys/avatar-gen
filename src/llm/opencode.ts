@@ -85,6 +85,14 @@ export interface ChatResult {
   finishReason?: string;
 }
 
+/** The model was paid but wrote no answer; the usage says what that cost. */
+export class EmptyAnswerError extends Error {
+  constructor(public finishReason: string | undefined, public usage: ChatUsage | undefined, public model: string) {
+    // DeepSeek reasons first; a tight max_tokens can be spent before any answer is written.
+    super(`opencode API returned no message content${finishReason === "length" ? " (hit max_tokens: raise the limit)" : ""}`);
+  }
+}
+
 export type ChatOpts = { json?: boolean; temperature?: number; maxTokens?: number };
 
 /** Free endpoints only. Paid chat calls are reachable solely through GuardedLlm. */
@@ -178,9 +186,7 @@ async function chatRequest(
   const choice = data.choices?.[0];
   const content = choice?.message?.content;
   if (typeof content !== "string" || !content.trim()) {
-    // DeepSeek reasons first; a tight max_tokens can be spent before any answer is written.
-    const why = choice?.finish_reason === "length" ? " (hit max_tokens: raise the limit)" : "";
-    throw new Error(`opencode API returned no message content${why}`);
+    throw new EmptyAnswerError(choice?.finish_reason, data.usage, data.model ?? cfg.model);
   }
   const out: ChatResult = { content, model: data.model ?? cfg.model };
   if (data.usage) out.usage = data.usage;

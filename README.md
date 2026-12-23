@@ -254,8 +254,10 @@ npm run web -- --root personas-on --port 5000
 1. **Check a product page.** Free. It says what it found and what is missing, and has a field for
    each missing fact. If a plain read says too little, it reads the page again in headless Chromium
    (Playwright), and remembers that for later revisions. Documents and customer notes can be added.
-2. **Make a set.** The only buttons that spend money are "Make 3 personas" and "Make version 2".
-   Both say how many model calls they take, with a cost estimate from your saved runs. A run can
+2. **Make a set.** The only buttons that spend money are "Make 3 personas", "Make the missing
+   personas" and "Make version 2". They say how many model calls they take, with a cost estimate from your saved runs. If the
+   model fails on one persona the others are still made, and a button makes only what is missing
+   (until the server is restarted). A run can
    only start from a check that passed, and a double click joins the run under way.
 3. **See them side by side**, with avatars idling, then open one for every field. Each claim shows
    its label (stated, inferred, category norm, hypothesis) and opens to its evidence.

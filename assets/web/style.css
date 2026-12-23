@@ -129,7 +129,7 @@ summary { cursor: pointer; font-weight: 600; }
 
 /* A set side by side */
 .scroller { overflow-x: auto; margin-top: 28px; }
-.set table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; min-width: calc(var(--n, 3) * 250px); }
+.set table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; min-width: calc(var(--n) * 250px); }
 .set th, .set td { text-align: left; vertical-align: top; font-weight: 400; padding: 0; }
 .set thead th { padding-bottom: 8px; }
 .set thead th > *:not(.stage) { display: block; padding-right: 20px; }
@@ -137,7 +137,7 @@ summary { cursor: pointer; font-weight: 600; }
 .set thead span { line-height: 1.35; }
 .set thead th:first-child .stage { border-radius: 22px 0 0 22px; }
 .set thead th:last-child .stage { border-radius: 0 22px 22px 0; }
-.set thead th:only-child .stage { border-radius: 22px; }
+.set thead th:only-child .stage { border-radius: 22px; max-width: 460px; }
 .set .label th { border-top: 1px solid var(--line); padding-top: 14px; font: 600 18px var(--clay); }
 .set .label span { position: sticky; left: 0; display: inline-block; max-width: min(100%, 80vw); }
 .set .label small { font: 15px Atkinson, sans-serif; margin-left: 12px; }

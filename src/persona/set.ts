@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { PersonaVersion } from "./schema.js";
 import {
-  PersonaOutputError, emptyUsage, frameSituations, generatePersona, mergeUsage,
+  ApiFailedError, PersonaOutputError, emptyUsage, frameSituations, generatePersona, mergeUsage,
   type PersonaRunOptions,
 } from "./generate.js";
 import type { GuardedLlm } from "../llm/opencode.js";
@@ -36,6 +36,8 @@ export interface SetOptions extends Omit<PersonaRunOptions, "cell" | "set" | "id
   count?: number;
   /** Fixes the set id (and so every identity draw); random when absent. */
   setId?: string;
+  /** Makes only what is missing from an earlier set, with that set's own plan. */
+  finish?: SetPlan;
   /** Told as each step starts and each persona is done, for a progress display. */
   onProgress?: (step: SetStep) => void;
 }
@@ -45,12 +47,25 @@ export type SetStep =
   | { step: "persona"; index: number; of: number }
   | { step: "done"; index: number; of: number; name: string; archetype: string };
 
+/** What is needed to make the rest of a set later without paying for its frame call again. */
+export interface SetPlan {
+  setId: string;
+  count: number;
+  cells: ContrastCell[];
+  made: Draft[];
+  /** Places in the set still to be made. */
+  missing: number[];
+  /** Findings about the plan and spending outside any persona, held until a draft can carry them. */
+  notes: string[];
+  spent: PersonaVersion["usage"];
+}
+
 /**
- * A set that failed part-way. The drafts finished before the failure are kept (their calls are
- * paid for), with the usage of everything spent, including the failed call.
+ * A set that is not complete. The finished drafts are kept (their calls are paid for), with the
+ * usage of everything this run spent, failed calls included, and the plan to make the rest.
  */
 export class PersonaSetError extends Error {
-  constructor(message: string, public drafts: Draft[], public usage: PersonaVersion["usage"], public cause?: unknown) {
+  constructor(message: string, public drafts: Draft[], public usage: PersonaVersion["usage"], public plan: SetPlan, public cause?: unknown) {
     super(message);
   }
 }
@@ -103,17 +118,14 @@ export function checkSet(drafts: Draft[]): { perPersona: string[][]; set: string
 
 /**
  * Makes a set of `count` contrasting personas: 1 frame call + `count` persona calls
- * (plus at most one repair each). A count of 1 is a single persona with no frame call.
+ * (plus at most one more each). A count of 1 is a single persona with no frame call.
+ * One persona the model cannot get right does not stop the others; a failure of the API does.
  */
 export async function generatePersonaSet(llm: Llm, run: Run, opts: SetOptions = {}): Promise<Draft[]> {
-  const asked = Math.floor(opts.count ?? DEFAULT_SET_SIZE);
-  const count = Number.isFinite(asked) ? Math.max(1, Math.min(MAX_SET_SIZE, asked)) : DEFAULT_SET_SIZE;
-  const setId = opts.setId ?? `set_${randomBytes(4).toString("hex")}`;
-  const base: PersonaRunOptions = { ...opts };
-  delete (base as SetOptions).count;
-  delete (base as SetOptions).setId;
-  delete (base as SetOptions).onProgress;
-  const tell = opts.onProgress ?? (() => {});
+  const { count: wanted, setId: givenId, finish, onProgress: tell = () => {}, ...base } = opts;
+  const asked = Math.floor(wanted ?? DEFAULT_SET_SIZE);
+  const count = finish?.count ?? (Number.isFinite(asked) ? Math.max(1, Math.min(MAX_SET_SIZE, asked)) : DEFAULT_SET_SIZE);
+  const setId = finish?.setId ?? givenId ?? `set_${randomBytes(4).toString("hex")}`;
   const done = (d: Draft, index: number) => tell({ step: "done", index, of: count, name: d.persona.name, archetype: d.persona.archetype });
 
   if (count === 1) {
@@ -123,40 +135,55 @@ export async function generatePersonaSet(llm: Llm, run: Run, opts: SetOptions = 
     return [only];
   }
 
-  tell({ step: "situations" });
-  const frame = await frameSituations(llm, run, count, base);
-  const cells = contrastCells(frame.value, count);
+  let used = emptyUsage();
+  let plan = finish;
+  if (!plan) {
+    tell({ step: "situations" });
+    const frame = await frameSituations(llm, run, count, base);
+    used = frame.usage;
+    const notes = [...frame.warnings];
+    const found = frame.value.situations.length;
+    if (found < count) notes.push(`set: only ${found} distinct situations for ${count} personas`);
+    plan = { setId, count, cells: contrastCells(frame.value, count), made: [], missing: Array.from({ length: count }, (_, i) => i), notes, spent: frame.usage };
+  }
+  const { cells } = plan;
   const seeds = uniqueNameSeeds(setId, count);
+  plan.made.forEach((d) => done(d, d.set!.index));
 
   const drafts: Draft[] = [];
-  for (const [index, cell] of cells.entries()) {
+  const failed: { index: number; error: unknown }[] = [];
+  let spent = plan.spent;
+  for (const index of plan.missing) {
     tell({ step: "persona", index, of: count });
     try {
-      drafts.push(
-        await generatePersona(llm, run, { ...base, cell, identitySeed: seeds[index]!, set: { setId, index, of: count } }),
-      );
-      done(drafts.at(-1)!, index);
-    } catch (e) {
-      const spent = [frame.usage, ...drafts.map((d) => d.usage), e instanceof PersonaOutputError ? e.usage : emptyUsage()]
-        .reduce((a, b) => mergeUsage(a, b), emptyUsage());
-      if (drafts[0]) drafts[0].usage = mergeUsage(drafts[0].usage, frame.usage);
-      const why = e instanceof Error ? e.message : String(e);
-      throw new PersonaSetError(`Persona ${index + 1} of ${count} failed; ${drafts.length} finished draft(s) kept.\n${why}`, drafts, spent, e);
+      const d = await generatePersona(llm, run, { ...base, cell: cells[index]!, identitySeed: seeds[index]!, set: { setId, index, of: count } });
+      used = mergeUsage(used, d.usage);
+      drafts.push(d);
+      done(d, index);
+    } catch (error) {
+      failed.push({ index, error });
+      if (error instanceof PersonaOutputError || error instanceof ApiFailedError) {
+        used = mergeUsage(used, error.usage);
+        spent = mergeUsage(spent, error.usage);
+      }
+      if (!(error instanceof PersonaOutputError)) break;
     }
   }
 
-  const first = drafts[0]!;
-  first.usage = mergeUsage(first.usage, frame.usage);
-  first.changeNote = `First version, persona 1 of a set of ${count} (usage includes the set's frame call).`;
-  for (const d of drafts.slice(1)) d.changeNote = `First version, persona ${d.set!.index + 1} of a set of ${count}.`;
-
-  const notes = checkSet(drafts);
-  if (frame.value.situations.length < count) notes.set.push(`set: only ${frame.value.situations.length} distinct situations for ${count} personas`);
+  const all = [...plan.made, ...drafts].sort((a, b) => a.set!.index - b.set!.index);
+  const missing = plan.missing.filter((i) => !drafts.some((d) => d.set!.index === i));
+  const own = checkSet(drafts).perPersona;
   drafts.forEach((d, i) => {
-    const w = [...(d.warnings ?? []), ...notes.perPersona[i]!, ...(i === 0 ? [...frame.warnings, ...notes.set] : [])];
+    d.changeNote = `First version, persona ${d.set!.index + 1} of a set of ${count}${i === 0 && spent.calls ? " (usage includes the set's calls that made no persona)" : ""}.`;
+    const w = [...(d.warnings ?? []), ...own[i]!, ...(i === 0 ? plan.notes : []), ...(i === 0 && !missing.length ? checkSet(all).set : [])];
     if (w.length) d.warnings = w;
   });
-  return drafts;
+  if (drafts[0]) drafts[0].usage = mergeUsage(drafts[0].usage, spent);
+  if (!failed.length) return drafts;
+
+  const carried = drafts.length ? { notes: [], spent: emptyUsage() } : { notes: plan.notes, spent };
+  const why = failed.map(({ index, error }) => `Persona ${index + 1} of ${count} failed: ${error instanceof Error ? error.message : String(error)}`).join("\n");
+  throw new PersonaSetError(why, drafts, used, { setId, count, cells, made: all, missing, ...carried }, failed.at(-1)!.error);
 }
 
 /** Identity seeds for a set whose drawn names all differ. */
