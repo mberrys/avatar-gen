@@ -286,6 +286,9 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
   // Metadata may give a bare number, which then supports that amount in any currency.
   const bare = new Set(facts.priceTiers.map((t) => t.value.price.trim()).filter((p) => /^[\d.,]+$/.test(p)).map(amount));
   const { purchaseHistory, budget } = o.spending;
+  if (budget.level !== "unknown" && budget.evidence.some((e) => /^\s*(?:cell|request)\s*:.*\b(?:tightwad|spendthrift|unconflicted)\b/i.test(e))) {
+    warnings.push(`spending.budget: "${budget.level}" is read off the spending style, which says how paying feels, not what they can spend`);
+  }
   // With no price to go on, any amount in the preferences is made up too.
   const { pricing, willingnessToPay } = o.consumption.preferences;
   const unpriced = statesAmount(facts)

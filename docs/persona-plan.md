@@ -40,7 +40,7 @@ Metadata can carry `customerEvidence`: short notes such as typical order value, 
 
 ## Order of work
 
-1. **This change:** the fields, rules and optional customer evidence above (schema 4, prompt `persona-2.10`). Tested with saved answers only.
-2. **One live set** to see how the model fills the new fields, and tune the prompt. It costs money, so it needs Michael's go-ahead.
+1. **Done:** the fields, rules and optional customer evidence above (schema 4).
+2. **Done: one live set** of three On personas (prompt `persona-2.10`, $0.04, no repairs). No price was invented and every guess was labelled as one. Two of three budgets were read off the spending style, and one spendthrift was written as a careful planner, so prompt `persona-2.11` separates budget from style and asks for the style to show. That fix has not been run live. Purchase history mostly repeated the current alternative, because the page says nothing about past buying; customer evidence is what would fill it.
 3. **Input check:** a product with no listed price can now run (Michael, December 2026). The check still asks for a price, and the budget stays `unknown` without one. The research also suggests requiring a product category; that is not done.
 4. **Check against real customers:** compare a few personas with what the team knows, and record how often each label turns out right.
