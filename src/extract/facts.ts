@@ -2,6 +2,8 @@ import type { Fact, PriceTier, PricingModel, ProductFacts, ProductMetadata, Sour
 import { PricingModel as PricingModelSchema } from "../types.js";
 import { extractHtmlSignals, clean, wordCount, type Section } from "./html.js";
 import {
+  ROLE_WORDS,
+  findActivities,
   findAudience,
   findCatalogUses,
   findBenefits,
@@ -231,10 +233,10 @@ function pricingFromMetadata(p: unknown): PriceTier[] {
 }
 
 const FEATURE_HEADING = /feature|what you get|everything you need|capabilit|how it works|why |tools|what (?:it|we) do|benefits|toolkit|includes/i;
-const USECASE_HEADING = /use cases?|solutions|perfect for|great for|for (?:teams|you)|ways to use|what (?:people|teams) use it for/i;
+const USECASE_HEADING = /use cases?|solutions|perfect for|great for|for (?:teams|you)\b|ways to use|what (?:people|teams) use it for/i;
 const AUDIENCE_HEADING = /who (?:it'?s|this is|we'?re) for|built for|made for|designed for/i;
 const PAGE_CHROME =
-  /^(?:table of contents|reading time|read more|learn more|sign (?:in|up)|log ?in|get started|contact(?: us)?|privacy|terms|cookies?|blog|careers|resources|documentation|related|share this|on this page|skip to|(?:customer|community|success) stories)/i;
+  /^(?:table of contents|reading time|read more|learn more|sign (?:in|up)|log ?in|get started|contact(?: us)?|privacy|terms|cookies?|blog|careers|resources|documentation|related|share this|on this page|skip to|open in |copy |shop (?:all|now|by|men|women|kids|the)|you may also like|recently viewed|most relevant|filter|sort|quick (?:view|add|shop)|add to |size guide|(?:customer|community|success) stories)/i;
 const PROBLEM_HEADING = /problem|struggle|pain|sound familiar|the old way|tired of/i;
 
 function fromHtml(b: FactBuilder, html: string, id: string, scale = 1) {
@@ -295,8 +297,12 @@ function fromSections(b: FactBuilder, sections: Section[], id: string) {
       sawFeatureSection = true;
       b.list("features", items, id, P);
     }
-    if (USECASE_HEADING.test(sec.heading)) b.list("useCases", items, id, P);
-    if (AUDIENCE_HEADING.test(sec.heading)) b.list("audience", items.filter((i) => wordCount(i) <= 8), id, P);
+    if (USECASE_HEADING.test(sec.heading)) b.list("useCases", items.filter((i) => !PAGE_CHROME.test(i)), id, P);
+    if (AUDIENCE_HEADING.test(sec.heading)) {
+      // Under "Built for life" the items are features; only a "Who it's for" list is taken at its word.
+      const stated = /^who /i.test(sec.heading);
+      b.list("audience", items.filter((i) => wordCount(i) <= 8 && (stated || ROLE_WORDS.test(i))), id, P);
+    }
     if (PROBLEM_HEADING.test(sec.heading)) b.list("problems", [...items, ...sec.paragraphs.filter((p) => wordCount(p) <= 30)], id, P);
   }
   if (!sawFeatureSection) {
@@ -317,6 +323,7 @@ function fromText(b: FactBuilder, text: string, id: string, isMetadata: boolean)
     b.list("problems", findProblems(text), id, H);
     b.list("benefits", findBenefits(text), id, H);
     b.list("useCases", findUseCases(text), id, H);
+    b.list("useCases", findActivities(text), id, H);
     b.list("useCases", findCatalogUses(text), id, H);
     b.list("socialProof", findSocialProof(text), id, H);
     b.list("competitors", findCompetitors(text), id, H);

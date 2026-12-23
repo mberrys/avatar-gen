@@ -10,7 +10,8 @@ const CONSENT =
   "#onetrust-consent-sdk,#onetrust-banner-sdk,#CybotCookiebotDialog,#truste-consent-track,#didomi-host,#usercentrics-root," +
   "[id*=cookie-banner i],[class*=cookie-banner i],[id*=cookie-consent i],[class*=cookie-consent i],[class*=cookieconsent i]," +
   "[id*=consent-banner i],[class*=consent-banner i],[role=dialog][aria-label*=cookie i],[role=dialog][aria-label*=consent i]";
-const CHROME = `nav,footer,header nav,[role=navigation],[aria-hidden=true],${CONSENT}`;
+// A page that marks its own <body> while the banner shows ("cookie-consent-active") is not a banner.
+const CHROME = `nav,footer,header nav,[role=navigation],[aria-hidden=true],${CONSENT.split(",").map((s) => `${s}:not(html):not(body)`).join()}`;
 
 const BLOCKS =
   "address,article,aside,blockquote,br,dd,div,dl,dt,figcaption,figure,footer,form,h1,h2,h3,h4,h5,h6,header,hr,li,main,ol,p,pre,section,summary,table,td,th,tr,ul";
@@ -25,8 +26,23 @@ export function htmlToText(html: string): string {
   removeAll(NOISE, doc);
   removeAll(CHROME, doc);
   for (const el of all(BLOCKS, doc)) pad(el, "\n");
+  splitChips(doc);
   const raw = textOf(first("body", doc) ?? doc);
   return dedupeLines(raw.split(/\n+/).map(clean).filter(Boolean)).join("\n");
+}
+
+/**
+ * Tags drawn as separate chips but written with nothing between them
+ * (`<span>Walking</span><span>Commuting</span>`) each get their own line. It takes three
+ * in a row that read as separate labels, so a word styled in two halves stays whole.
+ */
+function splitChips(doc: Document) {
+  for (const el of all("span+span+span,a+a+a,button+button+button,label+label+label", doc)) {
+    const row = [el];
+    for (let p = el.prev; p && "name" in p && p.name === el.name && row.length < 3; p = p.prev) row.unshift(p as Element);
+    if (row.length < 3) continue;
+    if (row.every((chip) => /^[A-Z0-9][^]{2,}$/.test(clean(textOf(chip))))) for (const chip of row) pad(chip, "\n");
+  }
 }
 
 export interface Section {

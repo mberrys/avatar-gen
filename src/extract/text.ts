@@ -15,7 +15,7 @@ export function sentences(text: string): string[] {
 
 // ---------- audience ----------
 
-const ROLE_WORDS =
+export const ROLE_WORDS =
   /\b(teams?|developers?|engineers?|designers?|marketers?|founders?|startups?|businesses|smbs?|enterprises?|agencies|freelancers?|creators?|students?|teachers?|educators?|parents?|families|kids|children|gamers?|players?|writers?|artists?|musicians?|researchers?|analysts?|managers?|leaders|executives|sales(?:people| teams)?|recruiters?|nurses?|doctors?|clinicians?|patients?|athletes?|runners?|travell?ers?|shoppers?|homeowners?|landlords?|investors?|traders?|owners?|professionals?|beginners?|everyone|people|users|humans|individuals|companies|organi[sz]ations|nonprofits|retailers?|restaurants?|chefs?|cooks?|pet owners?|seniors?|millennials|gen z)\b/i;
 
 const AUDIENCE_PATTERNS = [
@@ -26,14 +26,27 @@ const AUDIENCE_PATTERNS = [
   /\bwho (?:it'?s|this is) for:?\s*([^.!?\n]{3,80})/gi,
 ];
 
+/** Customers named by what they do. A brand that says "for travelers" has said who it is for. */
+const CUSTOMERS =
+  "travell?ers|commuters|runners|joggers|walkers|hikers|campers|climbers|cyclists|golfers|swimmers|surfers|skiers|athletes|adventurers|" +
+  "parents|families|students|teachers|nurses|gamers|bakers|gardeners|photographers|musicians|artists|(?:pet|dog|cat|home) ?owners|" +
+  "[a-z]+ (?:enthusiasts|lovers)";
+const CUSTOMER_PATTERNS = [
+  new RegExp(`\\bfor\\s+((?:(?!(?:the|our|your|my|their|all|and|or|with|to)\\b)[a-z-]+\\s+){0,2}(?:${CUSTOMERS}))\\b`, "gi"),
+  new RegExp(`\\b(${CUSTOMERS})\\s+(?:love|trust|choose|rely on|swear by)\\b`, "gi"),
+];
+/** Says nothing about who the customer is. */
+const ANYONE = /^(?:people|everyone|users|humans|individuals|companies|organi[sz]ations)$/i;
+
 export function findAudience(text: string): string[] {
   const out: string[] = [];
   for (const re of AUDIENCE_PATTERNS) {
     for (const m of text.matchAll(re)) {
       const phrase = trimPhrase(m[1] ?? "");
-      if (phrase && ROLE_WORDS.test(phrase) && wordCount(phrase) <= 10) out.push(phrase);
+      if (phrase && ROLE_WORDS.test(phrase) && wordCount(phrase) <= 10 && !ANYONE.test(phrase)) out.push(phrase);
     }
   }
+  for (const re of CUSTOMER_PATTERNS) for (const m of text.matchAll(re)) out.push(clean(m[1]!).toLowerCase());
   return out;
 }
 
@@ -65,9 +78,46 @@ export function findUseCases(text: string): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(USE_CASE_RE)) {
     const p = trimPhrase(m[1] ?? "");
+    // "for our trip" and "for the person on the list" are pieces of a sentence.
+    if (/^(?:of|my|our|me|us|this|that|it|its|person|someone|anyone|those)\b/i.test(p)) continue;
+    if (p && asActivities(p).length) continue; // findActivities lists these one by one
     if (p && wordCount(p) <= 12 && !ROLE_WORDS.test(p.split(" ")[0] ?? "")) out.push(p);
   }
   return out;
+}
+
+const DOING =
+  "(?:trail |road |long |easy |light |winter |indoor |outdoor |open water |nordic |daily |everyday )?" +
+  "(?:walk(?:s|ing)|jogg?(?:s|ing)|runs?|running|hik(?:es?|ing)|commut(?:es?|ing)|cycling|biking|climbing|camping|backpacking|swimming|surfing|skiing|snowboarding|" +
+  "fishing|golf(?:ing)?|tennis|yoga|pilates|training|workouts?|gardening|cooking|baking|gaming|travel(?:l?ing)?|(?:business |road |day |weekend |work |short |long |extended )trips?|" +
+  "work|(?:the )?office|school|(?:the )?gym|(?:the )?beach|festivals|weekends|vacations?|errands|picnics)";
+const ACTIVITY_ONLY = new RegExp(`^(?:the |a |an |your |any |every )?${DOING}$`, "i");
+
+/** `phrase` as a list of plain activities ("work and travel"), or nothing if any part is something else. */
+function asActivities(phrase: string): string[] {
+  const parts = phrase.split(/\s*(?:,|&|\band\b|\bor\b)\s*/i).map(clean).filter(Boolean);
+  if (!parts.length || !parts.every((p) => ACTIVITY_ONLY.test(p))) return [];
+  return parts.map((p) => {
+    const plain = p.toLowerCase().replace(/^(?:the|an?|your|any|every)\s+/, "").replace(/^travell?ing$/, "travel");
+    return plain.charAt(0).toUpperCase() + plain.slice(1);
+  });
+}
+
+const USE_LABEL = /^(?:(?:best|great|perfect|ideal|good|made|designed|recommended) for|activit(?:y|ies)|occasions?)\s*:?$/i;
+
+/** What a product is for, where the page says so outright: "for work and travel", or a "Best for" label over a list. */
+export function findActivities(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/\bfor:?\s+([^.!?;:\n]{3,80})/gi)) out.push(...asActivities(trimPhrase(m[1]!)));
+  const lines = text.split("\n");
+  lines.forEach((line, i) => {
+    if (!USE_LABEL.test(line.trim())) return;
+    for (const item of lines.slice(i + 1, i + 9)) {
+      if (wordCount(item) > 3) break;
+      out.push(...asActivities(item));
+    }
+  });
+  return [...new Set(out)];
 }
 
 // ---------- pricing ----------
@@ -172,6 +222,7 @@ const PLATFORMS: [RegExp, string][] = [
   [/\bSlack\b/, "Slack"],
   [/\bShopify\b/, "Shopify"],
   [/\bApple Watch\b|\bWear OS\b/, "Wearable"],
+  [/\badd to (?:cart|bag|basket)\b/i, "Online store"],
   [/\bin[- ]store\b|\bretail locations?\b/i, "Physical retail"],
 ];
 

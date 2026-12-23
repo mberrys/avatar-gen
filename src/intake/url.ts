@@ -116,8 +116,8 @@ function siteLinks(html: string, baseUrl: URL): { url: URL; label: string }[] {
 }
 
 const LISTING = /^(?:\/[a-z]{2}(?:[-_][a-z]{2})?)?\/(?:shop|collections?|categor(?:y|ies)|catalog(?:ue)?)(?:\/|$)/i;
-const PRODUCT = /\/products?\/([^/]+)/i;
-const productName = (u: URL) => (/gift/i.test(u.pathname) ? undefined : PRODUCT.exec(u.pathname)?.[1]);
+const PRODUCT = /\/products?\/(?!categor(?:y|ies)\b|collections?\b)([^/]+)/i;
+const productName = (u: URL) => (/gift|donat/i.test(u.pathname) ? undefined : PRODUCT.exec(u.pathname)?.[1]);
 const depth = (u: URL) => u.pathname.split("/").filter(Boolean).length;
 
 /**
