@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import { all, attr, first, nextOf, pad, parseHtml, removeAll, textOf, type Document, type Element } from "./dom.js";
 
 const NOISE = "script,style,noscript,template,svg,iframe,canvas";
 /**
@@ -21,13 +21,11 @@ const BLOCKS =
  * block elements only decide where the line breaks go.
  */
 export function htmlToText(html: string): string {
-  const $ = cheerio.load(html);
-  $(NOISE).remove();
-  $(CHROME).remove();
-  $(BLOCKS).each((_, el) => {
-    $(el).prepend("\n").append("\n");
-  });
-  const raw = $("body").length ? $("body").text() : $.root().text();
+  const doc = parseHtml(html);
+  removeAll(NOISE, doc);
+  removeAll(CHROME, doc);
+  for (const el of all(BLOCKS, doc)) pad(el, "\n");
+  const raw = textOf(first("body", doc) ?? doc);
   return dedupeLines(raw.split(/\n+/).map(clean).filter(Boolean)).join("\n");
 }
 
@@ -56,41 +54,41 @@ export interface HtmlSignals {
 }
 
 export function extractHtmlSignals(html: string): HtmlSignals {
-  const $ = cheerio.load(html);
-  const meta = (sel: string) => clean($(sel).attr("content") ?? "") || undefined;
+  const doc = parseHtml(html);
+  const meta = (sel: string) => clean(attr(first(sel, doc), "content") ?? "") || undefined;
 
   const jsonLd: Record<string, unknown>[] = [];
-  $('script[type="application/ld+json"]').each((_, el) => {
+  for (const el of all('script[type="application/ld+json"]', doc)) {
     try {
-      const parsed = JSON.parse($(el).text());
+      const parsed = JSON.parse(textOf(el));
       const items = Array.isArray(parsed) ? parsed : parsed["@graph"] ? parsed["@graph"] : [parsed];
       for (const it of items) if (it && typeof it === "object") jsonLd.push(it);
     } catch {
       /* ignore malformed JSON-LD */
     }
-  });
+  }
 
-  const cssColors = collectCssColors($);
+  const cssColors = collectCssColors(doc);
   const themeColor = meta('meta[name="theme-color"]');
 
-  $(NOISE).remove();
-  $(CHROME).remove();
+  removeAll(NOISE, doc);
+  removeAll(CHROME, doc);
 
-  const h1 = clean($("h1").first().text()) || undefined;
+  const h1El = first("h1", doc);
+  const h1 = clean(textOf(h1El)) || undefined;
   let heroText: string | undefined;
-  const h1El = $("h1").first();
-  if (h1El.length) {
-    const near = h1El.nextAll("p").first().text() || h1El.parent().find("p").first().text();
+  if (h1El) {
+    const near = textOf(nextOf(h1El, "p")) || textOf(first("p", h1El.parent as Element));
     heroText = clean(near) || undefined;
   }
 
   // Walk headings in document order and attach following content to each.
   const sections: Section[] = [];
   let current: Section | undefined;
-  $("h1,h2,h3,h4,p,li,dt").each((_, el) => {
-    const tag = el.tagName.toLowerCase();
-    const t = clean($(el).text());
-    if (!t) return;
+  for (const el of all("h1,h2,h3,h4,p,li,dt", doc)) {
+    const tag = el.name;
+    const t = clean(textOf(el));
+    if (!t) continue;
     if (/^h[1-4]$/.test(tag)) {
       const level = Number(tag[1]);
       if (level <= 2 || !current) {
@@ -103,16 +101,16 @@ export function extractHtmlSignals(html: string): HtmlSignals {
       if ((tag === "li" || tag === "dt") && wordCount(t) <= 30) current.items.push(t);
       else if (tag === "p") current.paragraphs.push(t);
     }
-  });
+  }
 
   const quotes: string[] = [];
-  $('blockquote, [class*="testimonial"] p, [class*="review"] p, [class*="quote"] p').each((_, el) => {
-    const t = clean($(el).text());
+  for (const el of all('blockquote, [class*="testimonial"] p, [class*="review"] p, [class*="quote"] p', doc)) {
+    const t = clean(textOf(el));
     if (t && wordCount(t) >= 5 && wordCount(t) <= 80) quotes.push(t);
-  });
+  }
 
   return {
-    title: clean($("title").first().text()) || undefined,
+    title: clean(textOf(first("title", doc))) || undefined,
     metaDescription: meta('meta[name="description"]'),
     ogTitle: meta('meta[property="og:title"]'),
     ogDescription: meta('meta[property="og:description"]'),
@@ -131,9 +129,9 @@ const HEX = /#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi;
 const NEUTRAL = /^#(?:fff(?:fff)?|000(?:000)?|([0-9a-f])\1\1|([0-9a-f]{2})\2\2)$/i;
 
 /** Most-used non-grey hex colours in inline <style> and style="" attributes. */
-function collectCssColors($: cheerio.CheerioAPI): string[] {
+function collectCssColors(doc: Document): string[] {
   const counts = new Map<string, number>();
-  const css = [$("style").text(), ...$("[style]").map((_, el) => $(el).attr("style") ?? "").get()].join("\n");
+  const css = [all("style", doc).map(textOf).join(""), ...all("[style]", doc).map((el) => attr(el, "style") ?? "")].join("\n");
   for (const m of css.matchAll(HEX)) {
     let c = m[0].toLowerCase();
     if (c.length === 4) c = `#${c[1]}${c[1]}${c[2]}${c[2]}${c[3]}${c[3]}`;
