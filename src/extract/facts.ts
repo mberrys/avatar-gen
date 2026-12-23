@@ -236,7 +236,7 @@ const FEATURE_HEADING = /feature|what you get|everything you need|capabilit|how 
 const USECASE_HEADING = /use cases?|solutions|perfect for|great for|(?<!\b(?:right|best) )for (?:teams|you)\b|ways to use|what (?:people|teams) use it for/i;
 const AUDIENCE_HEADING = /who (?:it'?s|this is|we'?re) for|built for|made for|designed for/i;
 const PAGE_CHROME =
-  /^(?:table of contents|reading time|read more|learn more|sign (?:in|up)|log ?in|get started|contact(?: us)?|privacy|terms|cookies?|blog|careers|resources|documentation|related|share this|on this page|skip to|open in |copy |shop (?:all|now|by|men|women|kids|the)|you may also like|recently viewed|most relevant|filter|sort|quick (?:view|add|shop)|add to |size guide|(?:customer|community|success) stories)/i;
+  /^(?:table of contents|reading time|read more|learn more|sign (?:in|up)|log ?in|get started|contact(?: us)?|privacy|terms|cookies?|blog|careers|resources|documentation|related|share this|on this page|skip to|open in |copy (?:link|url|code|page|text|markdown|svg|logo|to|as)\b|shop (?:all|now|by|men|women|kids|the)|you may also like|recently viewed|most relevant|filters?(?:$|:| by| and sort| & sort)|sort(?:$|:| by)|quick (?:view|add|shop)|add to |size guide|(?:customer|community|success) stories)/i;
 const PROBLEM_HEADING = /problem|struggle|pain|sound familiar|the old way|tired of/i;
 
 function fromHtml(b: FactBuilder, html: string, src: SourceDoc, scale = 1) {
@@ -296,7 +296,7 @@ function fromHtml(b: FactBuilder, html: string, src: SourceDoc, scale = 1) {
 function brandInTitle(title: string | undefined, origin: string): string | undefined {
   if (!URL.canParse(origin)) return undefined;
   const { host, pathname } = new URL(origin);
-  if (pathname.split("/").filter(Boolean).length > 1) return undefined;
+  if (!/^\/(?:[a-z]{2}(?:[-_][a-z]{2})?\/?)?$/i.test(pathname)) return undefined;
   const plain = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
   const labels = host.split(".").slice(0, -1).map(plain);
   return title?.split(/\s*[|–—:·]\s*|\s-\s/).map((t) => t.trim()).find((t) => plain(t).length > 1 && labels.includes(plain(t)));
@@ -313,8 +313,8 @@ function fromSections(b: FactBuilder, sections: Section[], id: string) {
     }
     if (USECASE_HEADING.test(sec.heading)) b.list("useCases", items.filter((i) => !PAGE_CHROME.test(i)), id, P);
     if (AUDIENCE_HEADING.test(sec.heading)) {
-      // Under "Built for life" the items are features; only a "Who it's for" list is taken at its word.
-      const stated = /^who /i.test(sec.heading);
+      // Under "Built for life" the items are features; only a list under "Who it's for" or a bare "Built for" is taken at its word.
+      const stated = /^who |\bfor\s*(?::|…|\.{3})?$/i.test(sec.heading.trim());
       b.list("audience", items.filter((i) => wordCount(i) <= 8 && (stated || ROLE_WORDS.test(i))), id, P);
     }
     if (PROBLEM_HEADING.test(sec.heading)) b.list("problems", [...items, ...sec.paragraphs.filter((p) => wordCount(p) <= 30)], id, P);

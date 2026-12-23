@@ -46,7 +46,8 @@ export function findAudience(text: string): string[] {
       let phrase = trimPhrase(whole(text, m)).replace(/^(?:demands|needs|likes) of\s+/i, "");
       // "chef, every day": the person comes before the comma.
       const first = phrase.split(",")[0]!;
-      if (ROLE_WORDS.test(first) && !/,\s*(?:and|or)\b/i.test(phrase)) phrase = first;
+      const rest = phrase.slice(first.length);
+      if (ROLE_WORDS.test(first) && !ROLE_WORDS.test(rest) && !/,\s*(?:and|or)\b/i.test(rest)) phrase = first;
       if (phrase && ROLE_WORDS.test(phrase) && wordCount(phrase) <= 10 && !ANYONE.test(phrase)) out.push(phrase);
     }
   }
@@ -93,8 +94,8 @@ export function findUseCases(text: string): string[] {
     // "for our trip" and "for the person on the list" are pieces of a sentence.
     if (/^(?:of|my|our|me|us|this|that|it|its|person|someone|anyone|those)\b/i.test(p)) continue;
     if (p && asActivities(p).length) continue; // findActivities lists these one by one
-    // One bare word is a place or a part ("great for the counter"), and "it" means advice about the product.
-    if (wordCount(p) < 2 || /\bit\b/i.test(p)) continue;
+    // "The counter" is a place or a part, while "meditation" is a use. "It" means advice about the product.
+    if ((wordCount(p) < 2 && /^(?:the|an?|your)\s/i.test(m[1]!)) || /\bit\b/i.test(p)) continue;
     if (p && wordCount(p) <= 12 && !ROLE_WORDS.test(p.split(" ")[0] ?? "")) out.push(p);
   }
   return out;
@@ -109,16 +110,18 @@ const ACTIVITY_ONLY = new RegExp(`^(?:the |a |an |your |any |every )?${DOING}$`,
 
 /** One name per activity, so saying it two ways is not two uses. */
 const SAME: [RegExp, string][] = [
-  [/\btravell?ing$/, "travel"], [/\bwalks$/, "walking"], [/\bjogs$/, "jogging"], [/\bruns?$/, "running"], [/\bhikes?$/, "hiking"],
+  [/\btravell?ing$/, "travel"], [/\bwalks$/, "walking"], [/\bjogs$/, "jogging"], [/^(trail |road )?runs?$/, "$1running"], [/\bhikes?$/, "hiking"],
   [/\bcommutes?$/, "commuting"], [/\bworkout$/, "workouts"], [/\btrip$/, "trips"], [/\bvacation$/, "vacations"],
 ];
+
+const oneName = (activity: string) => SAME.reduce((s, [re, one]) => s.replace(re, one), activity.toLowerCase());
 
 /** `phrase` as a list of plain activities ("work and travel"), or nothing if any part is something else. */
 function asActivities(phrase: string): string[] {
   const parts = phrase.split(/\s*(?:,|&|\band\b|\bor\b)\s*/i).map(clean).filter(Boolean);
   if (!parts.length || !parts.every((p) => ACTIVITY_ONLY.test(p))) return [];
   return parts.map((p) => {
-    const plain = SAME.reduce((s, [re, one]) => s.replace(re, one), p.toLowerCase().replace(/^(?:the|an?|your|any|every)\s+/, ""));
+    const plain = oneName(p.toLowerCase().replace(/^(?:the|an?|your|any|every)\s+/, ""));
     return plain.charAt(0).toUpperCase() + plain.slice(1);
   });
 }
@@ -128,7 +131,7 @@ const USE_LABEL = /^(?:(?:best|great|perfect|ideal|good|made|designed|recommende
 /** What a product is for, where the page says so outright: "for work and travel", or a "Best for" label over a list. */
 export function findActivities(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/\bfor:?\s+([^.!?;:\n]{3,80})/gi)) out.push(...asActivities(trimPhrase(m[1]!)));
+  for (const m of text.matchAll(/\b(?:for:?|use \w+ to)\s+([^.!?;:\n]{3,80})/gi)) out.push(...asActivities(trimPhrase(m[1]!)));
   const lines = text.split("\n");
   lines.forEach((line, i) => {
     if (!USE_LABEL.test(line.trim())) return;
@@ -218,8 +221,8 @@ export function findCatalogUses(text: string): string[] {
     if (parts.length < 1 || parts.some((p) => wordCount(p) > 4)) continue;
     for (const part of parts) {
       if (!ACTIVITY.test(part) || NOT_AN_ACTIVITY.test(part)) continue;
-      const key = part.toLowerCase();
-      const label = part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+      const key = oneName(part);
+      const label = key.charAt(0).toUpperCase() + key.slice(1);
       const c = counts.get(key) ?? { label, n: 0 };
       c.n += 1;
       counts.set(key, c);

@@ -411,6 +411,24 @@ describe("review fixes", () => {
     expect(page("Which one is right for you?").useCases).toEqual([]);
   });
 
+  it("keeps stated customers, uses and names that look like page furniture", () => {
+    const page = (html: string, origin = "p") => extractFacts([{ id: "url:p", kind: "url", origin, text: "", warnings: [], html, primary: true }]);
+    const values = (l?: { value: string }[]) => l?.map((v) => v.value);
+    expect(values(page("<h2>Built for</h2><ul><li>Independent consultants</li><li>Financial advisers</li></ul>").audience)).toEqual(["Independent consultants", "Financial advisers"]);
+    expect(values(page("<h2>Built for life</h2><ul><li>RFID blocking</li><li>Lifetime warranty</li></ul>").audience)).toEqual([]);
+    expect(values(page("<h2>Use cases</h2><ul><li>Copy editing</li><li>Filter coffee</li><li>Copy link</li><li>Filter by size</li></ul>").useCases)).toEqual(["Copy editing", "Filter coffee"]);
+    expect(page('<title>GitHub Copilot · GitHub</title><meta property="og:site_name" content="GitHub">', "https://github.com/copilot").name?.value).toBe("GitHub Copilot");
+    expect(findAudience("Designed for designers, developers and marketers.")).toEqual(["designers, developers and marketers"]);
+    expect(findUseCases("Ideal for meditation. Great for the counter.")).toEqual(["meditation"]);
+    expect(findActivities("Use it to commute and travel.")).toEqual(["Commuting", "Travel"]);
+  });
+
+  it("does not let one activity in two forms carry a thin page", () => {
+    const text = "Made for athletes. Bags for commuting.\nMen – Commute, padded straps\nWomen – Commute, lightweight shell";
+    const facts = extractFacts([{ id: "file:p", kind: "text", origin: "p", text, warnings: [] }]);
+    expect(facts.useCases.map((u) => u.value)).toEqual(["Commuting"]);
+  });
+
   it("names a shop after itself, not after a product on its shelf", () => {
     const doc = (origin: string, html: string, primary?: boolean) => ({ id: `url:${origin}`, kind: "url" as const, origin, text: "", warnings: [], html, ...(primary ? { primary } : {}) });
     const shoe = '<script type="application/ld+json">{"@type":"Product","name":"Cloud 6","description":"One shoe","category":"Gift Cards"}</script>';
