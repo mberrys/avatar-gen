@@ -310,6 +310,45 @@ describe("persona content checks", () => {
   });
 });
 
+describe("planning notes stay out of the persona", () => {
+  it("warns on planning talk in the text, using sentences from live runs", async () => {
+    const run = await ready();
+    const warned = (summary: string) => checkPersona(PersonaOutput.parse({ ...PERSONA, summary }), run.facts).warnings.filter((w) => w.startsWith("planning notes"));
+    for (const s of [
+      "The cell's cushioned long-run trainer around $150 fits the running use cases.",
+      "The early-adopter label fits the new foam, but it is a planning choice rather than a product fact.",
+      "This is a planning cell, not a stated audience; no audience facts were provided.",
+      "The stability story holds up. But the facts' 'families' audience does not fit an everyday running shoe.",
+      "Demographics are left null and the situation is labelled hypothesis for this buyer.",
+    ]) expect(warned(s), s).toEqual([expect.stringContaining('summary ("')]);
+    for (const s of [
+      "They replace flat road shoes with one supported pair and count the cost per mile.",
+      "They keep the cell phone in a pocket and plan each week of training around work.",
+      "They check whether a fuel cell pack or a battery cell lasts before they buy one.",
+    ]) expect(warned(s), s).toEqual([]);
+  });
+
+  it("allows it in evidence, and does not pay for a repair over it", async () => {
+    const run = await ready();
+    const seg = PERSONA.segmentation;
+    const cited = PersonaOutput.parse({ ...PERSONA, segmentation: { ...seg, adoption: { ...seg.adoption, provenance: "hypothesis", evidence: ["cell: the cell sets early-adopter"] } } });
+    expect(checkPersona(cited, run.facts, { cell: true }).warnings.some((w) => w.startsWith("planning notes"))).toBe(false);
+    const v = await generatePersona(fakeChat(JSON.stringify({ ...PERSONA, summary: "The cell's trainer fits the use cases well enough." })).llm, run);
+    expect(v.usage.calls).toBe(1);
+    expect(v.warnings?.join("\n")).toMatch(/planning notes in the persona text: summary/);
+  });
+
+  it("keeps the model's planning note with the checks, not in the persona", async () => {
+    const run = await ready();
+    const cell = { situation: "x", adoption: "early-adopter" as const, priceOrientation: "value-conscious" as const, categoryUsage: "heavy" as const };
+    const client = fakeChat(JSON.stringify({ ...PERSONA, planningNote: "Heavy use sits oddly with a free tier." }));
+    const v = await generatePersona(client.llm, run, { cell });
+    expect(client.calls[0]![1]!.content).toContain('"planningNote"');
+    expect(v.warnings).toContain("set plan: Heavy use sits oddly with a free tier.");
+    expect(JSON.stringify(v.persona)).not.toContain("sits oddly");
+  });
+});
+
 describe("personality type", () => {
   it("derives the type and name in code and always labels it a hypothesis", async () => {
     // A type, name or label the model adds is ignored, without paying for a repair.
