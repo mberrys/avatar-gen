@@ -526,6 +526,15 @@ describe("spending profile", () => {
     expect(drafts[1]!.warnings?.join("\n")).toMatch(/built for spendingStyle "tightwad" but came out "unconflicted"/);
   });
 
+  it("warns when the budget is read off the spending style", async () => {
+    const run = await ready();
+    const budget = (level: "tight" | "unknown", cite: string) =>
+      checkPersona(withSpending({ budget: { ...PERSONA.spending.budget, level, evidence: ["priceTiers: Team $49/month", cite] } }), run.facts, { cell: true }).warnings.join();
+    expect(budget("tight", "cell: tightwad")).toMatch(/read off the spending style/);
+    expect(budget("tight", "cell: light")).not.toMatch(/read off the spending style/);
+    expect(budget("unknown", "cell: tightwad")).not.toMatch(/read off the spending style/);
+  });
+
   it("loads a schema-3 version with no spending, b2b additions or cell style, and shows it", async () => {
     const v = { personaId: "x", ...(await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, await ready(), { identitySeed: 1 })) };
     const old = JSON.parse(JSON.stringify(v));

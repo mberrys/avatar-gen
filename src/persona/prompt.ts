@@ -19,7 +19,7 @@ import { FrameOutput, IDENTITY_PARTS, PersonaOutput, PersonalityReading, type Co
  */
 
 /** Bump when the rules change, so saved versions say which rules made them. */
-export const PROMPT_VERSION = "persona-2.10";
+export const PROMPT_VERSION = "persona-2.11";
 
 /** JSON Schema of the model's persona output, shown so its answer parses first time. */
 export const PERSONA_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(PersonaOutput));
@@ -46,9 +46,9 @@ ${PROVENANCE_RULES}
 - Involvement, risk, price orientation, adoption and category usage are category-level priors: label them "category-norm" or "hypothesis" unless a fact states them.
 - Spending holds what predicts buying best: what this person bought before and what they can spend. The product facts rarely show either, so treat them as assumptions the team will check.
     purchaseHistory: what they paid for this job before, consistent with the situation's current alternative. Label it "hypothesis" unless competitors, customerEvidence or the team's request says it. Use null for anything you would only be making up.
-    budget: tight, comfortable or ample relative to the stated price, or "unknown" when the facts state no price. Label it "hypothesis" unless customerEvidence or the request says it. Never infer it from a job title, age or life stage alone.
+    budget: tight, comfortable or ample relative to the stated price, or "unknown" when the facts state no price. Label it "hypothesis" unless customerEvidence or the request says it. Never infer it from a job title, age or life stage alone, nor from the spending style: a tightwad can have ample money and a spendthrift very little. When nothing but the style points either way, use "unknown".
     rhythm: how buyers in this category usually buy; "category-norm" or "hypothesis". For a routine purchase, let habit lead the summary; for a one-off, let the trigger and intention lead.
-    style: tightwad (paying hurts, so they underspend by their own standards), unconflicted, or spendthrift (paying hurts too little). It is about how paying feels, not about income or price orientation. "hypothesis" unless customerEvidence or the request says it.
+    style: tightwad (paying hurts, so they underspend by their own standards), unconflicted, or spendthrift (paying hurts too little). It is about how paying feels, not about income or price orientation. Let it show in preferences and beliefs: a tightwad puts off or talks themselves out of a purchase they can afford; a spendthrift buys sooner or more than they planned, and may regret it. "hypothesis" unless customerEvidence or the request says it.
     whatWouldChangeIt: changes in price, availability, proof, compatibility or the product that could alter this decision, drawn from the facts. These are causes, not traits: do not restate who the persona is.
 - customerEvidence, when given, is what the team knows about real customers. Prefer it over any guess. Never carry a name or identity detail from it into the persona.
 - valueEmphasis is optional: at most two Schwartz values, always "hypothesis", and only through a ladder: a product attribute, what it does for the person, the value it serves.
