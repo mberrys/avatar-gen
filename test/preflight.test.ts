@@ -373,7 +373,7 @@ describe("review fixes", () => {
   });
 
   it("reads what a product is for only where the page says so", () => {
-    expect(findActivities("A backpack for work and travel. Built for the office or a business trip.")).toEqual(["Work", "Travel", "Office", "Business trip"]);
+    expect(findActivities("A backpack for work and travel. Built for the office or a business trip.")).toEqual(["Work", "Travel", "Office", "Business trips"]);
     expect(findActivities("Tools for running your business. Pay for training new models. Best for\nFree shipping on every order")).toEqual([]);
     expect(findUseCases("Perfect for our trip. Great for work and travel. Perfect for busy nights.")).toEqual(["busy nights"]);
   });
@@ -395,6 +395,31 @@ describe("review fixes", () => {
 
   it("knows a page that sells online", () => {
     expect(findPlatforms("$98\nAdd to cart")).toEqual(["Online store"]);
+  });
+
+  it("counts an activity once however it is put, and skips advice and scraps", () => {
+    expect(findActivities("Bags for commuting. Ready for your commute. Built for everyday carry.")).toEqual(["Commuting", "Everyday carry"]);
+    expect(findUseCases("Use a cover to protect it from rain. Great for the counter. Perfect for urban environments and those who fly.")).toEqual(["urban environments"]);
+    expect(findAudience("Big enough for most bakers. A community of athletes.")).toEqual(["athletes"]);
+  });
+
+  it("names a shop after itself, not after a product on its shelf", () => {
+    const doc = (origin: string, html: string, primary?: boolean) => ({ id: `url:${origin}`, kind: "url" as const, origin, text: "", warnings: [], html, ...(primary ? { primary } : {}) });
+    const shoe = '<script type="application/ld+json">{"@type":"Product","name":"Cloud 6","description":"One shoe","category":"Gift Cards"}</script>';
+    const home = '<title>On | Swiss Running Shoes</title><meta property="og:site_name" content="On Shop"><meta name="description" content="Shoes for all">';
+    const facts = extractFacts([doc("https://www.on.test/en-us/", home, true), doc("https://www.on.test/en-us/products/cloud-6", shoe)]);
+    expect([facts.name?.value, facts.description?.value]).toEqual(["On", "Shoes for all"]);
+  });
+
+  it("asks once more when a shelf comes back without its products", async () => {
+    let asked = 0;
+    const fetchImpl = async (url: string) => {
+      const path = new URL(url).pathname;
+      const links = path === "/" ? ["/shop/all", "/shop/best-sellers", "/products/x", "/products/y", "/products/z"] : path === "/shop/best-sellers" && ++asked > 1 ? ["/products/b", "/products/a"] : [];
+      return new Response(linkPage(links), { status: 200, headers: { "content-type": "text/html" } });
+    };
+    const docs = await intakeUrl("https://site.test/", { fetchImpl });
+    expect(docs.map((d) => new URL(d.origin).pathname)).toEqual(["/", "/products/b", "/products/a", "/shop/best-sellers"]);
   });
 
   it("falls back to the featured products when a shop's shelf cannot be read", async () => {

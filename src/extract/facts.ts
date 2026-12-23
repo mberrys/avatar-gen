@@ -153,7 +153,7 @@ export function extractFacts(sources: SourceDoc[]): ProductFacts {
     b.facts.corpus.push({ sourceId: src.id, words: wordCount(src.text) });
     if (src.kind === "metadata" && src.data) fromMetadata(b, src.data as ProductMetadata, src.id);
     // Crawled subpages describe the product less directly than the page given to us.
-    if (src.html) fromHtml(b, src.html, src.id, src.kind === "url" && !src.primary ? 0.85 : 1);
+    if (src.html) fromHtml(b, src.html, src, src.kind === "url" && !src.primary ? 0.85 : 1);
     else if (src.kind === "document") fromSections(b, markdownSections(src.text), src.id);
     fromText(b, src.text, src.id, src.kind === "metadata");
   }
@@ -239,16 +239,19 @@ const PAGE_CHROME =
   /^(?:table of contents|reading time|read more|learn more|sign (?:in|up)|log ?in|get started|contact(?: us)?|privacy|terms|cookies?|blog|careers|resources|documentation|related|share this|on this page|skip to|open in |copy |shop (?:all|now|by|men|women|kids|the)|you may also like|recently viewed|most relevant|filter|sort|quick (?:view|add|shop)|add to |size guide|(?:customer|community|success) stories)/i;
 const PROBLEM_HEADING = /problem|struggle|pain|sound familiar|the old way|tired of/i;
 
-function fromHtml(b: FactBuilder, html: string, id: string, scale = 1) {
+function fromHtml(b: FactBuilder, html: string, src: SourceDoc, scale = 1) {
+  const id = src.id;
   const s = extractHtmlSignals(html);
   const [S, P, W] = [CONFIDENCE.structured, CONFIDENCE.prominent, CONFIDENCE.weak].map((c) => c * scale) as [number, number, number];
 
   for (const ld of s.jsonLd) {
     const type = String(ld["@type"] ?? "");
     if (/Product|SoftwareApplication|WebApplication|MobileApplication|Organization|Brand|Service/i.test(type)) {
-      b.scalar("name", str(ld.name), id, S);
-      b.scalar("description", str(ld.description), id, S);
-      b.scalar("category", str(ld.applicationCategory) ?? str(ld.category), id, S);
+      // One product on a shop's shelf must not name or describe the whole shop.
+      const own = scale < 1 && /Product/i.test(type) ? W : S;
+      b.scalar("name", str(ld.name), id, own);
+      b.scalar("description", str(ld.description), id, own);
+      b.scalar("category", str(ld.applicationCategory) ?? str(ld.category), id, own);
       b.list("platforms", strList(ld.operatingSystem), id, S);
       const offers = arrObj(ld.offers);
       b.tiers(
@@ -273,6 +276,8 @@ function fromHtml(b: FactBuilder, html: string, id: string, scale = 1) {
   const titleHead = s.title?.split(/\s[|–—\-:·]\s/)[0]?.trim();
   if (titleHead && s.ogSiteName && titleHead !== s.ogSiteName && titleHead.includes(s.ogSiteName) && wordCount(titleHead) <= 5)
     b.scalar("name", titleHead, id, S + 0.01);
+  // A front page's title usually holds the brand as its address spells it ("On | Swiss Performance…" at on.com).
+  if (scale === 1 && src.kind === "url") b.scalar("name", brandInTitle(s.title, src.origin), id, S + 0.02);
   b.scalar("name", s.ogSiteName, id, S);
   b.scalar("name", titleHead, id, W);
   b.scalar("tagline", s.h1, id, P);
@@ -286,6 +291,15 @@ function fromHtml(b: FactBuilder, html: string, id: string, scale = 1) {
   b.list("brandVoice", findBrandVoice([s.h1, s.heroText, ...s.sections.map((x) => x.heading)].join(" "), `${s.h1 ?? ""} ${s.heroText ?? ""}`), id, P);
 
   fromSections(b, s.sections, id);
+}
+
+function brandInTitle(title: string | undefined, origin: string): string | undefined {
+  if (!URL.canParse(origin)) return undefined;
+  const { host, pathname } = new URL(origin);
+  if (pathname.split("/").filter(Boolean).length > 1) return undefined;
+  const plain = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const labels = host.split(".").slice(0, -1).map(plain);
+  return title?.split(/\s*[|–—:·]\s*|\s-\s/).map((t) => t.trim()).find((t) => plain(t).length > 1 && labels.includes(plain(t)));
 }
 
 function fromSections(b: FactBuilder, sections: Section[], id: string) {

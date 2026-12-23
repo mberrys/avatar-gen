@@ -43,8 +43,14 @@ export async function intakeUrl(url: string, opts: UrlIntakeOptions = {}): Promi
         }),
       );
     const shelfUrl = shopShelf(first.html, first.origin);
-    const shelf = shelfUrl ? await read(shelfUrl) : undefined;
-    const range = shelf?.html ? productPages(shelf.html, shelf.origin) : [];
+    let shelf = shelfUrl ? await read(shelfUrl) : undefined;
+    let range = shelf?.html ? productPages(shelf.html, shelf.origin) : [];
+    if (shelfUrl && shelf?.html !== undefined && range.length < 2) {
+      // Listings sometimes answer before their products have loaded.
+      const again = await read(shelfUrl);
+      const found = again.html ? productPages(again.html, again.origin) : [];
+      if (found.length > range.length) [shelf, range] = [again, found];
+    }
     const links = range.length >= 2 ? range : discoverSubpages(first.html, first.origin).filter((l) => l !== shelfUrl);
     docs.push(...(await Promise.all(links.slice(0, shelf ? max - 1 : max).map(read))));
     // Last, so that the shelf's menus never crowd out what the product pages say.
@@ -109,6 +115,7 @@ function siteLinks(html: string, baseUrl: URL): { url: URL; label: string }[] {
     u.hash = "";
     u.search = "";
     if (u.pathname === baseUrl.pathname || u.pathname === "/") continue;
+    if (/quick-?view|gift-?cards?\b|donation|\/(?:account|login|sign-?in|cart|checkout|wishlist)(?:\/|$)/i.test(u.pathname)) continue;
     if (/\.(png|jpe?g|gif|svg|pdf|zip|mp4|webp)$/i.test(u.pathname)) continue;
     out.push({ url: u, label: textOf(el) });
   }
@@ -117,7 +124,7 @@ function siteLinks(html: string, baseUrl: URL): { url: URL; label: string }[] {
 
 const LISTING = /^(?:\/[a-z]{2}(?:[-_][a-z]{2})?)?\/(?:shop|collections?|categor(?:y|ies)|catalog(?:ue)?)(?:\/|$)/i;
 const PRODUCT = /\/products?\/(?!categor(?:y|ies)\b|collections?\b)([^/]+)/i;
-const productName = (u: URL) => (/gift|donat/i.test(u.pathname) ? undefined : PRODUCT.exec(u.pathname)?.[1]);
+const productName = (u: URL) => (/gift/i.test(u.pathname) ? undefined : PRODUCT.exec(u.pathname)?.[1]);
 const depth = (u: URL) => u.pathname.split("/").filter(Boolean).length;
 
 /**
@@ -132,7 +139,7 @@ export function shopShelf(html: string, base: string): string | undefined {
   const shelves = links.filter((u) => LISTING.test(u.pathname) && !PRODUCT.test(u.pathname)).sort((a, b) => depth(a) - depth(b));
   const products = new Set(links.map(productName).filter(Boolean));
   if (new Set(shelves.map(String)).size < 2 || products.size < 3) return undefined;
-  const plain = shelves.filter((u) => !/classics|last-season|sale|outlet|clearance|gift|accessor|limited|\bnew\b|kids/i.test(u.pathname));
+  const plain = shelves.filter((u) => !/classics|last-season|sale|outlet|clearance|gift|accessor|limited|marketplace|\bnew\b|kids/i.test(u.pathname));
   return (shelves.find((u) => /best-?sell/i.test(u.pathname)) ?? plain[0] ?? shelves[0])!.toString();
 }
 

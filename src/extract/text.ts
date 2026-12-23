@@ -32,7 +32,7 @@ const CUSTOMERS =
   "parents|families|students|teachers|nurses|gamers|bakers|gardeners|photographers|musicians|artists|(?:pet|dog|cat|home) ?owners|" +
   "[a-z]+ (?:enthusiasts|lovers)";
 const CUSTOMER_PATTERNS = [
-  new RegExp(`\\bfor\\s+((?:(?!(?:the|our|your|my|their|all|and|or|with|to)\\b)[a-z-]+\\s+){0,2}(?:${CUSTOMERS}))\\b`, "gi"),
+  new RegExp(`\\b(?:for|community of)\\s+((?:(?!(?:the|our|your|my|their|all|most|many|some|and|or|with|to)\\b)[a-z-]+\\s+){0,2}(?:${CUSTOMERS}))\\b`, "gi"),
   new RegExp(`\\b(${CUSTOMERS})\\s+(?:love|trust|choose|rely on|swear by)\\b`, "gi"),
 ];
 /** Says nothing about who the customer is. */
@@ -53,7 +53,8 @@ export function findAudience(text: string): string[] {
 function trimPhrase(p: string): string {
   return clean(p)
     .replace(/\s+(?:to|who|that|and get|with|by|in|at)\s.*$/i, "")
-    .replace(/^(?:the|all|every|any)\s+/i, "")
+    .replace(/^(?:the|all|every|any|most|many|some)\s+/i, "")
+    .replace(/(?:,\s*(?:where|which|who|when|so)\b|\s+(?:where|which|when|and those|or those)\b).*$/i, "")
     .replace(/[,;:\-–—]+$/, "")
     .trim();
 }
@@ -81,24 +82,32 @@ export function findUseCases(text: string): string[] {
     // "for our trip" and "for the person on the list" are pieces of a sentence.
     if (/^(?:of|my|our|me|us|this|that|it|its|person|someone|anyone|those)\b/i.test(p)) continue;
     if (p && asActivities(p).length) continue; // findActivities lists these one by one
+    // One bare word is a place or a part ("great for the counter"), and "it" means advice about the product.
+    if (wordCount(p) < 2 || /\bit\b/i.test(p)) continue;
     if (p && wordCount(p) <= 12 && !ROLE_WORDS.test(p.split(" ")[0] ?? "")) out.push(p);
   }
   return out;
 }
 
 const DOING =
-  "(?:trail |road |long |easy |light |winter |indoor |outdoor |open water |nordic |daily |everyday )?" +
+  "(?:trail |road |hybrid |strength |long |easy |light |winter |indoor |outdoor |open water |nordic |daily |everyday )?" +
   "(?:walk(?:s|ing)|jogg?(?:s|ing)|runs?|running|hik(?:es?|ing)|commut(?:es?|ing)|cycling|biking|climbing|camping|backpacking|swimming|surfing|skiing|snowboarding|" +
-  "fishing|golf(?:ing)?|tennis|yoga|pilates|training|workouts?|gardening|cooking|baking|gaming|travel(?:l?ing)?|(?:business |road |day |weekend |work |short |long |extended )trips?|" +
+  "fishing|golf(?:ing)?|tennis|yoga|pilates|(?:weight ?)?lifting|training|workouts?|everyday carry|gardening|cooking|baking|gaming|travel(?:l?ing)?|(?:business |road |day |weekend |work |short |long |extended )trips?|" +
   "work|(?:the )?office|school|(?:the )?gym|(?:the )?beach|festivals|weekends|vacations?|errands|picnics)";
 const ACTIVITY_ONLY = new RegExp(`^(?:the |a |an |your |any |every )?${DOING}$`, "i");
+
+/** One name per activity, so saying it two ways is not two uses. */
+const SAME: [RegExp, string][] = [
+  [/\btravell?ing$/, "travel"], [/\bwalks$/, "walking"], [/\bjogs$/, "jogging"], [/\bruns?$/, "running"], [/\bhikes?$/, "hiking"],
+  [/\bcommutes?$/, "commuting"], [/\bworkout$/, "workouts"], [/\btrip$/, "trips"], [/\bvacation$/, "vacations"],
+];
 
 /** `phrase` as a list of plain activities ("work and travel"), or nothing if any part is something else. */
 function asActivities(phrase: string): string[] {
   const parts = phrase.split(/\s*(?:,|&|\band\b|\bor\b)\s*/i).map(clean).filter(Boolean);
   if (!parts.length || !parts.every((p) => ACTIVITY_ONLY.test(p))) return [];
   return parts.map((p) => {
-    const plain = p.toLowerCase().replace(/^(?:the|an?|your|any|every)\s+/, "").replace(/^travell?ing$/, "travel");
+    const plain = SAME.reduce((s, [re, one]) => s.replace(re, one), p.toLowerCase().replace(/^(?:the|an?|your|any|every)\s+/, ""));
     return plain.charAt(0).toUpperCase() + plain.slice(1);
   });
 }
