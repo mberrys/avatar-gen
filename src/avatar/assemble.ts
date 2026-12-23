@@ -79,9 +79,11 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
   const seated = spec.mobility === "wheelchair";
   const prosthetic = spec.assistive.includes("prosthetic-arm");
   const refs = partsNeeded(spec);
-  const hairOverEars = LONG_SIDES.has(spec.hair.style) && refs.some((ref) => ref.id.startsWith("hair/"));
+  const hairDrawn = refs.some((ref) => ref.id.startsWith("hair/"));
+  const hairOverEars = LONG_SIDES.has(spec.hair.style) && hairDrawn;
+  const clothOverEars = spec.headCovering === "hijab";
   // Pieces that change shape to make room for another part: `torso~bag`, `torso~!seated`.
-  const when: Record<string, boolean> = { bag: spec.accessories.includes("backpack") && !seated, seated, overhair: hairOverEars };
+  const when: Record<string, boolean> = { bag: spec.accessories.includes("backpack") && !seated, seated, overhair: hairOverEars || clothOverEars, headphones: spec.accessories.includes("headphones"), cap: crownCovered, crown: crownCovered || spec.headCovering === "kippah", thickhair: hairDrawn && THICK_HAIR.has(spec.hair.style) };
   const tucked = hairOverEars && spec.assistive.includes("hearing-aids");
   const sources = await Promise.all(refs.map((ref) => io.read(join(kitDir, kit.parts[ref.id]!.file))));
   refs.forEach((ref, i) => {
@@ -112,6 +114,8 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
         } else if (rigNode === "hair_top" && crownCovered) leaf.dispose();
         // A wheelchair brings its own seated legs.
         else if (seated && ref.id.startsWith("outfit/") && /^(leg|foot)_/.test(rigNode)) leaf.dispose();
+        // A hijab lies over the ears and whatever is worn on them.
+        else if (/^ear_/.test(rigNode) && clothOverEars) leaf.dispose();
         // Hair hangs over the ears, unless it is tucked behind them to clear hearing aids.
         else if (/^ear_/.test(rigNode) && hairOverEars && !tucked) leaf.dispose();
         // Under a long sleeve only the hand of a prosthetic shows.
@@ -122,7 +126,20 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
       node.dispose();
     }
   });
-  if (tucked) for (const [ear, out] of [["ear_L", 1], ["ear_R", -1]] as const) rest[ear]![0] += out * TUCK;
+  if (spec.headCovering === "kippah") {
+    // On the hair, however high it stands there; under a beanie it is out of sight, like under a cap.
+    const top = meshes.get("hair_top") ?? [];
+    const cloth = top.filter((n) => n.getName() === "covering/kippah");
+    if (hairDrawn && spec.hair.style === "beanie") {
+      for (const leaf of cloth) leaf.dispose();
+      meshes.set("hair_top", top.filter((n) => !cloth.includes(n)));
+    } else {
+      const hair = [...(meshes.get("head") ?? []), ...top].filter((n) => n.getName().startsWith("hair/")).flatMap(surface);
+      const lift = kippahLift(cloth.flatMap(surface), hair);
+      for (const leaf of cloth) leaf.setTranslation(leaf.getTranslation().map((x, k) => x + KIPPAH_AXIS[k]! * lift) as Vec3);
+    }
+  }
+  if (tucked) for (const [ear, out] of [["ear_L", 1], ["ear_R", -1]] as const) rest[ear]![0] += out * TUCK(spec.hair.style);
   // Looking at a watch or a held thing means bringing that hand up into view.
   anchors.wrist_face = anchors.view_L!;
   anchors.grip = anchors.view_R!;
@@ -177,8 +194,32 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
 }
 
 /** Hairstyles that cover the ears, and how far an ear comes out over hair tucked behind it. */
-const LONG_SIDES: ReadonlySet<string> = new Set(["bob", "long", "locs"]);
-const TUCK = 0.05;
+const LONG_SIDES: ReadonlySet<string> = new Set(["bob", "long", "locs", "box-braids", "twists"]);
+const TUCK = (hair: string) => (hair === "box-braids" || hair === "twists" ? 0.09 : 0.05);
+/** Hairstyles that lift the band of headphones. Coily hair is pressed down under it instead. */
+const THICK_HAIR: ReadonlySet<string> = new Set(["curly", "twists"]);
+
+/** Which way a kippah faces: up and a little back, as baked (KIPPAH in kit/bake.py). */
+const KIPPAH_AXIS: Vec3 = [0, 1 / Math.hypot(1, 0.42), -0.42 / Math.hypot(1, 0.42)];
+
+/** How far a kippah baked for the bare head must rise to lie on this hair. */
+export function kippahLift(cloth: Vec3[], hair: Vec3[]): number {
+  if (!cloth.length || !hair.length) return 0;
+  const n = KIPPAH_AXIS;
+  const up = (p: Vec3) => p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+  const middle = [0, 1, 2].map((k) => cloth.reduce((s, p) => s + p[k]!, 0) / cloth.length) as Vec3;
+  const off = (p: Vec3) => {
+    const d = [0, 1, 2].map((k) => p[k]! - middle[k]!) as Vec3;
+    const h = up(d);
+    return Math.hypot(...d.map((x, k) => x - n[k]! * h));
+  };
+  // Ring by ring out to the rim, so that no edge sinks in. Curls press in a little under it.
+  const heights = (ps: Vec3[], ring: number) => ps.filter((p) => Math.floor(off(p) / 0.06) === ring).map(up).sort((a, b) => a - b);
+  return [0, 1, 2, 3].reduce((lift, ring) => {
+    const [under, own] = [heights(hair, ring), heights(cloth, ring)];
+    return under.length && own.length ? Math.max(lift, under.at(-1)! - own[own.length >> 1]! - 0.005) : lift;
+  }, 0);
+}
 
 const SHORT_SLEEVES: ReadonlySet<string> = new Set(["tee"]);
 

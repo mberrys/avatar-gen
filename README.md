@@ -17,7 +17,7 @@ Inference uses the opencode API with DeepSeek 4.1 flash.
 | 1 | Input intake + preflight check | done |
 | 2 | Versioned persona generation (DeepSeek via `GuardedLlm`) | **done** |
 | 3 | Claymation parts kit + renderer (Three.js → glTF), fed by a JSON avatar spec | **first set of parts done**, more parts to bake |
-| 4 | Internal web UI to run, view, edit and re-run personas | planned |
+| 4 | Internal web UI to check a page, make a set, see the avatars, revise and compare versions | **done** |
 
 ## Step 1: intake and preflight
 
@@ -188,7 +188,7 @@ How it fits together:
 1. **Bake, offline** (`kit/bake.py`, then `kit/pack.ts`): Blender models each part
    once per body or head shape and exports it with anchors (where hands can reach)
    and sockets (where the next part goes). Materials are named colour *slots*
-   (`skin`, `top`, `accent`), not colours. The result, `assets/kit/` (16 MB), is committed.
+   (`skin`, `top`, `accent`), not colours. The result, `assets/kit/` (30 MB), is committed.
 2. **Assemble, on the server** (`src/avatar/assemble.ts`): picks the parts a persona's
    spec names, hangs them on the rig, fills the slots, and embeds the idle program.
    Takes well under a second.
@@ -196,16 +196,18 @@ How it fits together:
    the scheduler from `src/motion/` picks clips, and arms reach by inverse kinematics.
 
 **Parts built so far:** all body shapes, head shapes, expressions and poses; hoodie, tee
-and jacket; bald, short, mohawk, bob, puffs, long, locs, cornrows and high-top fade; beard;
-headwrap; dots, round eyes and glasses; headphones, cap, lanyard, watch and backpack; laptop,
+and jacket; every hairstyle, head covering and kind of facial hair in the schema, so every
+identity the program draws has a model; dots, round, sparkle eyes and glasses; headphones, cap, lanyard, watch and backpack; laptop,
 phone, shopping bag, notebook and chart board; wheelchair, cane, hearing aids and prosthetic arm.
 
-**No model yet:** buzz, curly, bun, ponytail, beanie, coily, box-braids and twists; hijab,
-turban and kippah; stubble and moustache; sleepy and sparkle eyes; sweater, shirt, blazer,
-apron, lab coat and overalls; scarf, earrings and tote bag; the other 13 props; and stripes,
+**No model yet:** sleepy eyes; sweater, shirt, blazer, apron, lab coat and overalls; scarf, earrings and tote bag; the other 13 props; and stripes,
 dots and logo patterns. If a persona needs one of these, `avatar` stops with exit code 2 and
 lists it. It never draws a different part instead, because a wrong hairstyle or a missing
 head covering would misrepresent the persona.
+
+**What is worn together** is made to fit: a bun or ponytail sits low under a cap or kippah,
+a kippah rises to lie on the hair, headphones press an afro down along the band, and a hijab
+covers the ears and any hearing aids on them. A cap is left off over a turban or headwrap.
 
 **Light skin** is drawn a little warmer than its swatch (`claySkin` in `src/avatar/colors.ts`):
 the palest Monk tones look white on a whole clay head. The persona keeps the original tone.
@@ -242,6 +244,34 @@ before committing it: a part that is fine alone can still poke through a cap or 
 name is `<slot>-<option>` with the option spelled as in `src/persona/schema.ts`; nothing
 else needs registering.
 
+## Step 4: web UI
+
+```
+npm run web                        # http://localhost:4173
+npm run web -- --root personas-on --port 5000
+```
+
+1. **Check a product page.** Free. It says what it found and what is missing, and has a field for
+   each missing fact. If a plain read says too little, it reads the page again in headless Chromium
+   (Playwright), and remembers that for later revisions. Documents and customer notes can be added.
+2. **Make a set.** The only buttons that spend money are "Make 3 personas" and "Make version 2".
+   Both say how many model calls they take, with a cost estimate from your saved runs. A run can
+   only start from a check that passed, and a double click joins the run under way.
+3. **See them side by side**, with avatars idling, then open one for every field. Each claim shows
+   its label (stated, inferred, category norm, hypothesis) and opens to its evidence.
+4. **Revise and compare.** A revision re-reads the inputs for free, then writes the next version.
+   The comparison matches list items by what they say and marks the words that changed.
+
+It uses the same `personas/` folder and the same code as the command line, so the two mix freely.
+Uploads and typed facts are kept in `personas/_inputs/`, because a revision reads them again.
+An avatar whose parts are not modelled yet shows what is missing instead of a picture.
+
+It listens on this computer only and refuses requests from other sites, because it has no sign-in
+and can spend money. Sharing it with a team needs hosting with a sign-in in front, which is not built.
+
+`src/web/fields.ts` lists what a persona shows; the profile, the set and the comparison all draw
+from it, so a new persona field needs one line there.
+
 ## Layout
 
 ```
@@ -254,6 +284,7 @@ src/
   motion/      which idle clips play and when
   avatar/      kit.ts (parts index), colors.ts, assemble.ts (persona → .glb), rig.ts, clips.ts, motion.ts (pose at time t), page.ts (standalone page, stills)
   viewer/      Three.js player
+  web/         server.ts, runs.ts (checks and paid runs), fields.ts (what a persona shows), diff.ts, client/ (the pages)
   pipeline.ts  prepareRun(): intake → facts → preflight
   cli.ts
 test/          vitest suites + fixtures (fake site, metadata, md, pdf, a real persona)

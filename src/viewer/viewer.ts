@@ -88,6 +88,8 @@ export class AvatarViewer {
       for (const m of [o.material].flat()) m.dispose();
     });
     this.renderer.dispose();
+    // Browsers keep about 16 WebGL contexts and drop the oldest: hand this one back now.
+    this.renderer.forceContextLoss();
   }
 
   private draw() {

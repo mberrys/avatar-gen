@@ -1,0 +1,263 @@
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Browser } from "playwright";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { GuardedLlm } from "../src/llm/opencode.js";
+import { Persona, type PersonaVersion } from "../src/persona/schema.js";
+import type { CheckRequest, Job } from "../src/web/api.js";
+import { diffPersonas, diffRows, diffWords } from "../src/web/diff.js";
+import { PERSONALITY_NOTE, allRows, personaSections } from "../src/web/fields.js";
+import { normalizeUrl } from "../src/web/runs.js";
+import { startWeb } from "../src/web/server.js";
+import { fixture, pebbleSite } from "./helpers.js";
+
+const read = (name: string) => readFileSync(fixture(name), "utf8");
+const META = JSON.parse(read("devtool-meta.json")) as Record<string, unknown>;
+const EXAMPLE = join(import.meta.dirname, "..", "examples", "tracewell-priya-raman");
+const example = (n: number) => JSON.parse(readFileSync(join(EXAMPLE, `v00${n}.json`), "utf8")) as PersonaVersion;
+
+/** Answers like the model would, from the saved fixtures. `hold` keeps calls waiting until released. */
+function cannedLlm(opts: { hold?: Promise<void>; failAt?: number } = {}) {
+  const calls: string[] = [];
+  const fetchImpl = async (_url: string, init?: RequestInit) => {
+    const { messages } = JSON.parse(String(init!.body)) as { messages: { content: string }[] };
+    calls.push(messages.map((m) => m.content).join("\n"));
+    const n = calls.length;
+    await opts.hold;
+    if (n === opts.failAt) return new Response("overloaded", { status: 503 });
+    const frame = !messages[0]!.content.includes('"styling"');
+    const content = frame ? read("frame-output.json") : JSON.stringify({ ...JSON.parse(read("persona-output.json")), changeNote: "Checked again." });
+    return new Response(JSON.stringify({ model: "canned", choices: [{ message: { content }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, opencode: { list_cost: 0.01 } } }));
+  };
+  const cfg = { baseUrl: "https://api.example/v1", apiKey: "k", model: "canned", timeoutMs: 1000 };
+  return { llm: () => new GuardedLlm(cfg, fetchImpl), calls };
+}
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const f of cleanup.splice(0).reverse()) await f();
+});
+
+async function web(canned = cannedLlm(), opts: { browser?: boolean; realFetch?: boolean } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "avatar-web-"));
+  const app = await startWeb({ root, port: 0, llm: canned.llm, browser: opts.browser ?? false, ...(opts.realFetch ? {} : { fetchImpl: pebbleSite().fetchImpl }) });
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }), app.close);
+  const get = async (path: string) => {
+    const res = await fetch(app.url + path);
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
+    const res = await fetch(app.url + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const finish = async (job: Job): Promise<Job> => {
+    while (job.state === "running") {
+      await new Promise((ok) => setTimeout(ok, 20));
+      job = (await get(`/api/jobs/${job.id}`)).body;
+    }
+    return job;
+  };
+  const check = async (req: Partial<CheckRequest>) => {
+    const end = await finish((await post("/api/checks", { urls: [], facts: {}, files: [], ...req })).body);
+    if (end.state !== "checked") throw new Error(JSON.stringify(end));
+    return end.check;
+  };
+  return { root, app, get, post, finish, check, canned };
+}
+/** The Tracewell facts as someone would hand them over: one metadata file. */
+const metaFile = { name: "Product facts.json", base64: Buffer.from(JSON.stringify(META)).toString("base64") };
+
+describe("web server", () => {
+  it("checks a page for free and does not run when the inputs are too thin", async () => {
+    const w = await web();
+    const thin = await w.check({ facts: { name: "Blip", description: "An app." } });
+    expect(thin.report.ready).toBe(false);
+    expect((await w.post("/api/runs", { checkId: thin.checkId, count: 3 })).status).toBe(409);
+    expect((await w.check({ urls: ["pebbleplan.test"] })).report.ready).toBe(true);
+    expect(w.canned.calls).toHaveLength(0);
+  });
+
+  it("makes a set from a passed check, keeps its inputs, and joins a second click to the same run", async () => {
+    let release!: () => void;
+    const w = await web(cannedLlm({ hold: new Promise<void>((ok) => (release = ok)) }));
+    const { checkId } = await w.check({ files: [metaFile] });
+    const a = (await w.post("/api/runs", { checkId, count: 3 })).body as Job;
+    const b = (await w.post("/api/runs", { checkId, count: 3 })).body as Job;
+    expect(b.id).toBe(a.id);
+    release();
+    const end = await w.finish(a);
+    expect(end).toMatchObject({ state: "saved", saved: [{ version: 1 }, { version: 1 }, { version: 1 }] });
+    expect(w.canned.calls).toHaveLength(4);
+    expect(end.steps.filter((s) => s.step === "done")).toHaveLength(3);
+    const library = (await w.get("/api/library")).body;
+    expect(library.personas).toHaveLength(3);
+    const [input] = library.personas[0].latest.inputs.documents;
+    expect(JSON.parse(readFileSync(input, "utf8"))).toEqual(META);
+  });
+
+  it("keeps the personas finished before a failure and says what was used", async () => {
+    const w = await web(cannedLlm({ failAt: 3 }));
+    const { checkId } = await w.check({ files: [metaFile] });
+    const end = await w.finish((await w.post("/api/runs", { checkId, count: 3 })).body);
+    expect(end.state).toBe("failed");
+    if (end.state === "failed") expect(end.saved).toHaveLength(1);
+    expect((await w.get("/api/library")).body.personas).toHaveLength(1);
+  });
+
+  it("revises into the next version, with customer notes added to the inputs, one at a time", async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((ok) => (release = ok));
+    const w = await web(cannedLlm({ hold }));
+    const inputs = { urls: [], metadata: [fixture("devtool-meta.json")], documents: [] };
+    cpSync(EXAMPLE, join(w.root, "priya"), { recursive: true });
+    for (const n of [1, 2]) writeFileSync(join(w.root, "priya", `v00${n}.json`), JSON.stringify({ ...example(n), personaId: "priya", inputs }));
+    const path = "/api/personas/priya/versions";
+    const job = (await w.post(path, { request: "They sell to agencies", customerEvidence: ["Most renew yearly"] })).body as Job;
+    expect((await w.post(path, {})).status).toBe(409);
+    release();
+    expect(await w.finish(job)).toMatchObject({ state: "saved", saved: [{ personaId: "priya", version: 3 }] });
+    expect(w.canned.calls[0]).toContain("Most renew yearly");
+    const versions = (await w.get("/api/personas/priya")).body as PersonaVersion[];
+    expect(versions.map((v) => v.version)).toEqual([1, 2, 3]);
+    expect(versions[2]).toMatchObject({ parentVersion: 2, request: "They sell to agencies" });
+    expect(versions[2]!.inputs!.metadata).toHaveLength(2);
+  });
+
+  it("spends nothing on a revise whose inputs no longer pass", async () => {
+    const w = await web();
+    cpSync(EXAMPLE, join(w.root, "priya"), { recursive: true });
+    writeFileSync(join(w.root, "priya", "v003.json"), JSON.stringify({ ...example(2), personaId: "priya", version: 3, inputs: { urls: ["https://gone.test/"], metadata: [], documents: [] } }));
+    const end = await w.finish((await w.post("/api/personas/priya/versions", {})).body);
+    expect(end.state).toBe("blocked");
+    expect(w.canned.calls).toHaveLength(0);
+    expect(readdirSync(join(w.root, "priya"))).toHaveLength(3);
+  });
+
+  it("refuses other sites, other host names and paths outside the persona folder", async () => {
+    const w = await web();
+    expect((await w.post("/api/checks", { urls: ["a.test"], facts: {}, files: [] }, { origin: "https://evil.test" })).status).toBe(403);
+    expect((await w.post("/api/checks", {}, { "content-type": "text/plain" })).status).toBe(415);
+    const rebound = await new Promise((ok) => request(`${w.app.url}/api/library`, { headers: { host: "evil.test" } }, (r) => (r.resume(), ok(r.statusCode))).end());
+    expect(rebound).toBe(403);
+    expect((await w.get("/api/personas/..%5c..")).status).toBe(404);
+    const up = await w.post("/api/checks", { urls: [], facts: {}, files: [{ name: "../../evil.md", base64: "aGk=" }] });
+    expect(up.status).toBe(202);
+    expect(existsSync(join(w.root, "..", "evil.md"))).toBe(false);
+    expect(readdirSync(join(w.root, "_inputs"))).toEqual([expect.stringMatching(/^evil-[0-9a-f]{10}\.md$/)]);
+    expect((await w.post("/api/checks", { urls: ["file:///etc/passwd"], facts: {}, files: [] })).status).toBe(400);
+  });
+
+  it("serves an avatar, and names the parts it lacks instead of drawing others", async () => {
+    const w = await web();
+    cpSync(EXAMPLE, join(w.root, "priya"), { recursive: true });
+    const v = example(2);
+    v.persona.avatar.outfit.top = "sweater";
+    writeFileSync(join(w.root, "priya", "v003.json"), JSON.stringify({ ...v, version: 3 }));
+    const glb = await fetch(`${w.app.url}/api/personas/priya/2.glb`);
+    expect(Buffer.from(await glb.arrayBuffer()).subarray(0, 4).toString()).toBe("glTF");
+    expect(await w.get("/api/personas/priya/3.glb")).toMatchObject({ status: 422, body: { missing: ["outfit/sweater"] } });
+  });
+
+  it("reads web addresses the way people type them", () => {
+    expect(normalizeUrl(" acme.com/pricing ")).toBe("https://acme.com/pricing");
+    expect(() => normalizeUrl("just words")).toThrow(/not a web address/);
+  });
+});
+
+describe("web pages in a browser", () => {
+  let browser: Browser;
+  let shop: Server;
+  beforeAll(async () => {
+    browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+    // A product page that is empty until its script runs.
+    const html = read("landing.html");
+    shop = createServer((q, r) => {
+      r.setHeader("content-type", "text/html");
+      r.end(q.url === "/" ? `<div id="root"></div><script>document.documentElement.innerHTML = ${JSON.stringify(html).replace(/</g, "\\u003c")}</script>` : read("pricing.html"));
+    });
+    await new Promise<void>((ok) => shop.listen(0, "127.0.0.1", ok));
+  });
+  afterAll(async () => {
+    await browser.close();
+    shop.close();
+  });
+
+  it("goes from a script-only product page to a set, a persona, a revision and its comparison", async () => {
+    const w = await web(cannedLlm(), { browser: true, realFetch: true });
+    const page = await browser.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(w.app.url);
+    await page.getByLabel("Product page address").fill(`http://localhost:${(shop.address() as AddressInfo).port}`);
+    await page.getByRole("button", { name: "Check page" }).click();
+    await page.getByRole("button", { name: "Make 3 personas" }).click();
+    await page.getByRole("heading", { name: /3 buyers compared/ }).waitFor();
+    // The type and the spending assumptions are there, labelled for what they are.
+    await page.getByText(PERSONALITY_NOTE).waitFor();
+    expect(await page.locator("tr", { hasText: "Hypothesis" }).count()).toBeGreaterThan(3);
+    expect((await w.get("/api/library")).body.personas[0].latest.inputs.render).toBe(true);
+
+    await page.locator("thead a").first().click();
+    await page.getByRole("button", { name: "Revise" }).click();
+    await page.getByLabel("What has changed? (optional)").fill("They now sell to schools");
+    await page.getByRole("button", { name: "Make version 2" }).click();
+    await page.getByRole("heading", { name: /What changed in/ }).waitFor();
+    await page.getByText("They now sell to schools").waitFor();
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 90000);
+
+  it("animates an avatar and shows persona text as text", async () => {
+    const w = await web();
+    cpSync(EXAMPLE, join(w.root, "priya"), { recursive: true });
+    const v = example(2);
+    v.persona.tagline = '<img src=x onerror="window.hacked=1">';
+    writeFileSync(join(w.root, "priya", "v003.json"), JSON.stringify({ ...v, version: 3 }));
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+    await page.goto(`${w.app.url}/#/persona/priya`);
+    await page.getByRole("button", { name: /^Pause the animation/ }).waitFor({ timeout: 30000 });
+    await page.getByText(v.persona.tagline).waitFor();
+    expect(await page.evaluate("window.hacked")).toBeUndefined();
+    await page.close();
+  }, 60000);
+});
+
+describe("comparing versions", () => {
+  const before = Persona.parse(example(1).persona);
+  const after = Persona.parse(example(2).persona);
+
+  it("finds nothing between a version and itself, and keeps every row between two", () => {
+    expect(diffPersonas(after, after).flatMap((s) => s.changes).every((c) => c.kind === "same")).toBe(true);
+    const changes = diffPersonas(before, after).flatMap((s) => s.changes);
+    expect(changes.filter((c) => c.before)).toHaveLength(allRows(before).length);
+    expect(changes.filter((c) => c.after)).toHaveLength(allRows(after).length);
+  });
+
+  it("matches list items by what they say, not where they stand", () => {
+    const item = (text: string, i: number) => ({ key: `goals.${i}`, list: "goals", label: "Goal", text });
+    const out = diffRows(["Cut the bill in half", "Sleep through the night"].map(item), ["Pass a security review", "Cut the bill by a third"].map(item));
+    expect(out.map((c) => [c.kind, c.before?.text, c.after?.text])).toEqual([
+      ["added", undefined, "Pass a security review"],
+      ["changed", "Cut the bill in half", "Cut the bill by a third"],
+      ["removed", "Sleep through the night", undefined],
+    ]);
+  });
+
+  it("marks changed words and gives both texts back whole", () => {
+    const a = "Up to $49 a month for a small team";
+    const b = "Up to $499 a month for a whole company team";
+    const d = diffWords(a, b);
+    expect(d.before.map((p) => p.text).join("")).toBe(a);
+    expect(d.after.map((p) => p.text).join("")).toBe(b);
+    expect(d.before.filter((p) => p.mark).map((p) => p.text.trim())).toEqual(["$49", "small"]);
+  });
+
+  it("shows older personas without the parts they lack", () => {
+    const ids = personaSections(before).map((s) => s.id);
+    expect(ids).toEqual(["interests", "beliefs", "preferences", "about", "look"]);
+  });
+});

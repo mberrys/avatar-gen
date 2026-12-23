@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { prepareRun, type PreparedRun } from "./pipeline.js";
+import { prepareSavedInputs, type PreparedRun, type SavedInputs } from "./pipeline.js";
 import { formatReport } from "./preflight/format.js";
 import { ConfigError, GuardedLlm, OpencodeClient, PreflightBlockedError, loadLlmConfig } from "./llm/opencode.js";
 import { DEFAULT_MAX_TOKENS, PersonaOutputError, revisePersona, type PersonaRunOptions } from "./persona/generate.js";
@@ -14,6 +14,7 @@ import { assemblePersonaAvatar } from "./avatar/assemble.js";
 import { MissingPartsError } from "./avatar/kit.js";
 import { avatarPage, renderStills } from "./avatar/page.js";
 import type { PersonaVersion } from "./persona/schema.js";
+import { DEFAULT_PORT, startWeb } from "./web/server.js";
 
 const HELP = `avatar-gen — product personas and claymation avatar specs
 
@@ -23,6 +24,7 @@ Usage:
   avatar-gen revise    PERSONA [inputs] [--request TEXT] [--max-tokens N] [--json]
   avatar-gen show      PERSONA [--json]
   avatar-gen avatar    PERSONA [--out DIR] [--no-png]
+  avatar-gen web       [--port N] [--root DIR]
   avatar-gen check-api
 
 Inputs:
@@ -51,6 +53,9 @@ avatar      Build PERSONA's 3D avatar from the baked parts library. Writes to --
             any browser), a .glb with a 10 s idle clip at 30 fps, and a .png
             still (needs Playwright; --no-png skips it). Makes no model call.
             Exits 2 and lists what is missing if the library lacks a part.
+web         The same steps in a browser, on this computer only: check a product page,
+            make a set of personas, see their avatars, revise and compare versions.
+            Opens on http://localhost:4173 unless --port says otherwise.
 check-api   Free call to the opencode API: confirms the key works and that
             OPENCODE_MODEL is in the model list.
 `;
@@ -69,10 +74,10 @@ const INPUT_OPTIONS = {
   count: { type: "string" },
   "max-tokens": { type: "string" },
   "no-png": { type: "boolean" },
+  port: { type: "string" },
 } as const;
 
 type Values = ReturnType<typeof parseCli>["values"];
-type Inputs = NonNullable<PersonaVersion["inputs"]>;
 
 function parseCli(args: string[]) {
   return parseArgs({ args, options: INPUT_OPTIONS, allowPositionals: true });
@@ -85,11 +90,12 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (cmd === "check-api") return checkApi();
-  if (!["preflight", "persona", "revise", "show", "avatar"].includes(cmd)) {
+  if (!["preflight", "persona", "revise", "show", "avatar", "web"].includes(cmd)) {
     process.stderr.write(`unknown command: ${cmd}\n\n${HELP}`);
     return 64;
   }
   const { values, positionals } = parseCli(rest);
+  if (cmd === "web") return web(values);
   if (cmd === "show") return show(positionals[0], values);
   if (cmd === "avatar") return avatar(positionals[0], values);
   if (cmd === "revise") return revise(positionals[0], values);
@@ -109,24 +115,22 @@ async function main(argv: string[]): Promise<number> {
   return persona(run, inputs, values);
 }
 
-function inputsFrom(values: Values): Inputs {
+function inputsFrom(values: Values): SavedInputs {
   return {
     urls: values.url ?? [],
     metadata: (values.meta ?? []).map((p) => resolve(p)),
     documents: (values.doc ?? []).map((p) => resolve(p)),
+    ...(values.render ? { render: true } : {}),
   };
 }
 
-async function prepare(inputs: Inputs, values: Values): Promise<PreparedRun> {
-  const metadata = await Promise.all(
-    inputs.metadata.map(async (p) => JSON.parse(await readFile(p, "utf8")) as Record<string, unknown>),
-  );
+async function prepare(inputs: SavedInputs, values: Values): Promise<PreparedRun> {
   const urlOpts: { maxExtraPages?: number; render?: boolean } = {};
   if (values.pages !== undefined) urlOpts.maxExtraPages = Number(values.pages);
   if (values.render) urlOpts.render = true;
   const pfOpts: { minScore?: number } = {};
   if (values["min-score"] !== undefined) pfOpts.minScore = Number(values["min-score"]);
-  return prepareRun({ urls: inputs.urls, metadata, documents: inputs.documents }, { url: urlOpts, preflight: pfOpts });
+  return prepareSavedInputs(inputs, { url: urlOpts, preflight: pfOpts });
 }
 
 /** Stops before any paid call when preflight fails, and says what to add. */
@@ -139,7 +143,7 @@ function gate(run: PreparedRun): boolean {
   return false;
 }
 
-async function persona(run: PreparedRun, inputs: Inputs, values: Values): Promise<number> {
+async function persona(run: PreparedRun, inputs: SavedInputs, values: Values): Promise<number> {
   const count = values.count === undefined ? DEFAULT_SET_SIZE : Number(values.count);
   if (!Number.isInteger(count) || count < 1 || count > MAX_SET_SIZE) {
     process.stderr.write(`--count must be a whole number from 1 to ${MAX_SET_SIZE}\n`);
@@ -186,7 +190,8 @@ async function revise(ref: string | undefined, values: Values): Promise<number> 
   const previous = await loadVersion(ref);
   const given = inputsFrom(values);
   const hasNew = given.urls.length + given.metadata.length + given.documents.length > 0;
-  const inputs = hasNew ? given : previous.inputs;
+  const saved = previous.inputs && { ...previous.inputs, ...(values.render ? { render: true } : {}) };
+  const inputs = hasNew ? given : saved;
   if (!inputs) {
     process.stderr.write("This persona has no saved inputs; pass --url/--meta/--doc.\n");
     return 64;
@@ -266,6 +271,17 @@ async function avatar(ref: string | undefined, values: Values): Promise<number> 
 
 function report(v: PersonaVersion, path: string, values: Values): number {
   process.stdout.write((values.json ? JSON.stringify(v, null, 2) : formatPersona(v)) + `\n\nSaved ${path}\n`);
+  return 0;
+}
+
+async function web(values: Values): Promise<number> {
+  const port = values.port === undefined ? DEFAULT_PORT : Number(values.port);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    process.stderr.write("--port must be a whole number from 0 to 65535\n");
+    return 64;
+  }
+  const app = await startWeb({ root: values.root ?? DEFAULT_PERSONA_ROOT, port });
+  process.stdout.write(`avatar-gen is running at ${app.url}\nPersonas are read from and saved to ${resolve(values.root ?? DEFAULT_PERSONA_ROOT)}\nPress Ctrl+C to stop.\n`);
   return 0;
 }
 

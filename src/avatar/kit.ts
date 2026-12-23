@@ -45,6 +45,8 @@ export function partsNeeded(spec: AvatarSpec): PartRef[] {
   }
   for (const a of new Set(spec.accessories)) {
     if (a === "none") continue;
+    // Nobody wears a cap over a turban or a tied headwrap; a hijab or a kippah goes under it.
+    if (a === "cap" && ["turban", "headwrap"].includes(spec.headCovering)) continue;
     const id = `accessory/${a}`;
     parts.push(a === "headphones" || a === "cap" || a === "earrings" ? head(id) : a === "watch" ? any(id) : body(id));
   }
