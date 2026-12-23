@@ -43,6 +43,10 @@ to add.
 - **`--meta`**: a JSON object. Keys are forgiving (`targetAudience`, `icp`,
   `pain_points`, `brand_colors`, `tone`… all map to the right field). See
   `test/fixtures/devtool-meta.json`.
+  Add `customerEvidence` (a list of short notes, such as typical order value,
+  repeat rate or what customers switched from) if you have it: it is the one
+  input that can turn the persona's spending assumptions into supported claims.
+  It is sent to the model, so leave out names and other personal details.
 - **`--doc`**: `.md`, `.txt`, `.html`, `.pdf`, or `.json` metadata.
 
 Mix them freely. Facts are merged across sources with provenance (which source
@@ -54,12 +58,13 @@ regex hits in body text. Facts found in two sources get a small boost.
 
 Each output has weighted checks. **Required** checks must pass, and the
 weighted score must reach `--min-score` (default 0.6). Low-confidence facts
-count half.
+count half. A missing price is reported but neither blocks the run nor lowers
+the score: the persona's budget is then `unknown`.
 
 | Output | Required | Also scored |
 |---|---|---|
 | Interests | who it's for; what it is; 3+ features | use cases, problems |
-| Consumption beliefs & preferences | who it's for; pricing or business model; value proposition | problems, competitors, social proof, channels |
+| Consumption beliefs & preferences | who it's for; value proposition | pricing or business model, problems, competitors, social proof, channels |
 | 3D avatar spec | who it's for; brand voice and/or colours | category, 2+ colours, use context |
 
 There's also a global check of at least 60 words of usable text.
@@ -101,7 +106,16 @@ reproduce averages but flatten segments and stereotype identity. So:
   forces (push, pull, anxiety, habit), involvement, perceived risk, price
   orientation, adoption stage, category usage, at most two Schwartz values
   reached through an attribute → consequence ladder, and a B2B layer
-  (buying-centre role, buy class) only when the facts show a B2B motion.
+  (buying-centre role, buy class, existing vendor, systems it must work with,
+  company size) only when the facts show a B2B motion.
+- **What they can spend and have bought before.** Income and a person's own
+  purchase history predict spending best, and a product page shows neither. The
+  `spending` block holds them as assumptions to check: purchase history, budget
+  relative to the stated price, buying rhythm, spending style (tightwad to
+  spendthrift) and what would change the decision. Code keeps history, budget
+  and style at `hypothesis` unless a named competitor (history only), customer
+  evidence or the team's request backs them. The rules and the reasons are in
+  [docs/persona-plan.md](docs/persona-plan.md).
 - **Every claim says how it is supported**: `stated`, `inferred`,
   `category-norm` or `hypothesis`, with evidence that must cite a product fact
   key. `show` prints the mix and labels the persona an AI-generated hypothesis.
@@ -117,11 +131,12 @@ reproduce averages but flatten segments and stereotype identity. So:
   it has written the behavioural fields; code derives the type and name
   (`src/persona/personality.ts`). It is always labelled `hypothesis`: a landing
   page holds no personality data and personality predicts buying weakly, so use
-  it for tone and empathy, not targeting.
+  it for tone and empathy, not targeting. An answer that mentions a type in any
+  other field is sent back for repair.
 - **A set, not one "most likely buyer".** `persona` makes `--count`
   contrasting personas (default 3): one call lists the product's buying
   situations, then code gives each persona a different situation, adoption
-  stage, price orientation and usage level (one is always a light buyer), and
+  stage, price orientation, usage level and spending style (one is always a light buyer), and
   makes one call per persona. That is 4 calls for 3 personas, each with at most
   one repair. `--count 1` is a single persona in one call.
 - Left out on purpose: Big Five, VALS, generation labels, numeric willingness
@@ -144,7 +159,8 @@ the model's change note, the facts hash, the model, prompt version and token
 usage. Earlier versions are never overwritten. Versions saved before schema 2
 still load; their claims show as `[unlabelled]`, and revising one fills in
 segmentation and provenance. Versions before schema 3 have no personality type;
-revising one infers it.
+revising one infers it. Versions before schema 4 have no `spending` block;
+revising one fills it.
 
 See `examples/tracewell-priya-raman/` for a real v1 and v2 from schema 1. Each
 took one call, about 2–4k input and 5k output tokens (list price ≈

@@ -108,6 +108,12 @@ export const B2BLayer = z.object({
   buyingGroup: z.enum(["solo", "small-team", "committee"]),
   decisionCriteria: z.array(z.string()).min(1).max(5),
   careerRisk: Tri,
+  /** The vendor they pay today; incumbents tend to keep the business. Null when unknown. */
+  existingVendor: z.string().nullable(),
+  /** Systems the product must work with to be considered. */
+  mustWorkWith: z.array(z.string()).max(5),
+  /** As the facts put it, e.g. "Series A-C startup"; null when they do not say. */
+  companySize: z.string().nullable(),
   ...Grounded,
 });
 
@@ -141,6 +147,52 @@ export const Segmentation = z.object({
   b2b: B2BLayer.optional(),
 });
 export type Segmentation = z.infer<typeof Segmentation>;
+
+/** Segmentation as stored: versions before schema 4 lack the vendor, systems and company size. */
+const StoredSegmentation = Segmentation.extend({
+  b2b: B2BLayer.partial({ existingVendor: true, mustWorkWith: true, companySize: true }).optional(),
+});
+
+/* ---------- spending: the strongest predictors, held as assumptions ---------- */
+
+export const PURCHASE_RHYTHM = ["routine", "occasional", "one-off"] as const;
+export const BUDGET_LEVEL = ["tight", "comfortable", "ample", "unknown"] as const;
+/** How much paying itself hurts (Rick, Cryder & Loewenstein 2008); "unconflicted" is the middle. */
+export const SPENDING_STYLE = ["tightwad", "unconflicted", "spendthrift"] as const;
+export const CHANGE_LEVERS = ["price", "availability", "proof", "compatibility", "product"] as const;
+
+/**
+ * Income and a person's own purchase history predict spending best, and a product page shows
+ * neither (docs/persona-plan.md). They are kept here as assumptions the team can check:
+ * code holds history, budget and style to "hypothesis" unless real evidence backs them
+ * (settleSpending in generate.ts).
+ */
+export const SpendingProfile = z.object({
+  purchaseHistory: z.object({
+    /** The product or vendor they paid for this job before, or "nothing bought before". */
+    boughtBefore: z.string().min(3),
+    /** What they usually pay, relative to the stated prices; never an invented number. */
+    usualPrice: z.string().nullable(),
+    howOften: z.string().nullable(),
+    lastBought: z.string().nullable(),
+    ...Grounded,
+  }),
+  rhythm: graded(z.enum(PURCHASE_RHYTHM)),
+  budget: z.object({
+    /** Relative to the stated price; "unknown" when the facts state no price. */
+    level: z.enum(BUDGET_LEVEL),
+    cost: z.enum(["one-off", "recurring", "both", "unknown"]),
+    note: z.string().min(5),
+    ...Grounded,
+  }),
+  style: graded(z.enum(SPENDING_STYLE)),
+  /** What could change the decision: a cause, kept apart from who the persona is. */
+  whatWouldChangeIt: z
+    .array(z.object({ lever: z.enum(CHANGE_LEVERS), change: z.string().min(5), ...Grounded }))
+    .min(1)
+    .max(4),
+});
+export type SpendingProfile = z.infer<typeof SpendingProfile>;
 
 /**
  * Every field nullable: unknown beats invented. Life stage only as a product-relevant situation.
@@ -278,6 +330,7 @@ export const IDENTITY_PARTS = Object.keys(IDENTITY_KEYS) as (keyof typeof IDENTI
  */
 export const PersonaOutput = z.object({
   segmentation: Segmentation,
+  spending: SpendingProfile,
   /** Situation-based, e.g. "The month-end reconciler". */
   archetype: z.string().min(3),
   /** The seller's stated target audience, kept as a claim. */
@@ -297,13 +350,14 @@ export type PersonaOutput = z.infer<typeof PersonaOutput>;
 
 /**
  * A stored persona. Versions saved before schema 2 lack segmentation and provenance,
- * and those before schema 3 lack a personality type, so these load as absent here; new
- * versions always carry them (PersonaOutput checks).
+ * those before schema 3 lack a personality type, and those before schema 4 lack spending,
+ * so these load as absent here; new versions always carry them (PersonaOutput checks).
  */
 export const Persona = z.object({
   /** Chosen in code together with the identity parts. */
   name: z.string().min(2),
-  segmentation: Segmentation.optional(),
+  segmentation: StoredSegmentation.optional(),
+  spending: SpendingProfile.optional(),
   archetype: z.string().min(3),
   claimedAudience: z.string().nullable().optional(),
   tagline: z.string().min(5),
@@ -328,11 +382,13 @@ export const ContrastCell = z.object({
   adoption: z.enum(ADOPTION).nullable(),
   priceOrientation: z.enum(PRICE_ORIENTATION).nullable(),
   categoryUsage: z.enum(CATEGORY_USAGE).nullable(),
+  /** Absent before schema 4. */
+  spendingStyle: z.enum(SPENDING_STYLE).nullable().default(null),
 });
 export type ContrastCell = z.infer<typeof ContrastCell>;
 
 /** Current persona schema version; files without one are 1. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** A saved version of a persona, with everything needed to trace and reproduce it. */
 export const PersonaVersion = z.object({

@@ -16,7 +16,7 @@ export interface OutputReport {
   output: OutputKey;
   label: string;
   ready: boolean;
-  /** Weighted 0..1 over all checks for this output. */
+  /** Weighted 0..1 over this output's checks, less any missing neutral one. */
   score: number;
   checks: CheckReport[];
 }
@@ -81,8 +81,11 @@ export function preflight(
       if (!met) c.hint = r.hint;
       return c;
     });
-    const totalW = REQUIREMENTS[key].reduce((n, r) => n + r.weight, 0);
-    const score = round(REQUIREMENTS[key].reduce((n, r, i) => n + r.weight * checks[i]!.score, 0) / totalW);
+    const counted = REQUIREMENTS[key]
+      .map((r, i) => ({ r, c: checks[i]! }))
+      .filter(({ r, c }) => c.met || !r.neutralWhenMissing);
+    const totalW = counted.reduce((n, { r }) => n + r.weight, 0);
+    const score = round(counted.reduce((n, { r, c }) => n + r.weight * c.score, 0) / totalW);
     const requiredOk = checks.every((c) => !c.required || c.met);
     const ready = requiredOk && score >= th.minScore;
 
@@ -143,6 +146,8 @@ export function factsForPrompt(f: ProductFacts) {
     platforms: v(f.platforms),
     brandColors: v(f.brandColors),
     brandVoice: v(f.brandVoice),
+    // Left out when absent, so the model is not shown an empty key it might cite.
+    ...(f.customerEvidence?.length ? { customerEvidence: v(f.customerEvidence) } : {}),
   };
 }
 

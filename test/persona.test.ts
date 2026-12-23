@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { GuardedLlm, PreflightBlockedError, chatTimeoutMs, type ChatMessage } from "../src/llm/opencode.js";
-import { PersonaOutputError, generatePersona, revisePersona } from "../src/persona/generate.js";
+import { PersonaOutputError, generatePersona, revisePersona, settleSpending } from "../src/persona/generate.js";
 import { PROMPT_VERSION, framePrompt } from "../src/persona/prompt.js";
 import { Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type PersonaVersion } from "../src/persona/schema.js";
 import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
@@ -72,7 +72,7 @@ describe("persona generation", () => {
     const run = await ready();
     const client = fakeChat(JSON.stringify(PERSONA));
     const v = await generatePersona(client.llm, run, { request: "skew senior", identitySeed: 7 });
-    expect(v).toMatchObject({ schemaVersion: 3, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
+    expect(v).toMatchObject({ schemaVersion: 4, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
     expect(v.generation).toMatchObject({ promptVersion: PROMPT_VERSION, identitySeed: 7 });
     // Identity comes from the seeded draw, styling from the model.
     const draw = drawIdentity(7);
@@ -153,7 +153,7 @@ describe("persona generation", () => {
     expect(legacy.schemaVersion).toBe(1);
     const client = fakeChat(JSON.stringify({ ...PERSONA, changeNote: "Added segmentation." }));
     const v = await revisePersona(client.llm, run, legacy);
-    expect(v.schemaVersion).toBe(3);
+    expect(v.schemaVersion).toBe(4);
     expect(v.persona.personality?.type).toBe("ISTP");
     expect(v.persona.name).toBe("Priya Raman");
     expect(v.persona.avatar.headCovering).toBe("hijab");
@@ -401,6 +401,146 @@ describe("personality type", () => {
   });
 });
 
+describe("spending profile", () => {
+  const withSpending = (patch: object) => PersonaOutput.parse({ ...PERSONA, spending: { ...PERSONA.spending, ...patch } });
+
+  it("comes right after segmentation, is required, and is shown as assumptions", async () => {
+    const keys = Object.keys(PersonaOutput.shape);
+    expect(keys.indexOf("spending")).toBe(keys.indexOf("segmentation") + 1);
+    const { spending: _s, ...without } = PERSONA;
+    expect(PersonaOutput.safeParse(without).success).toBe(false);
+    const v = await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, await ready(), { identitySeed: 1 });
+    expect(v.persona.spending).toEqual(PERSONA.spending);
+    const text = formatPersona({ personaId: "x", ...v });
+    expect(text).toContain("SPENDING (assumptions to check with real customers)");
+    expect(text).toContain("Bought before [HYPOTHESIS]: A general APM tool such as Datadog");
+    expect(text).toContain("vendor today: Datadog; must work with: Postgres, Slack");
+    expect(text).toContain("not a predictor of what this person buys");
+  });
+
+  it("holds history, budget and style to hypothesis unless real evidence backs them, with no extra call", async () => {
+    const claimed = withSpending({
+      purchaseHistory: { ...PERSONA.spending.purchaseHistory, provenance: "inferred", evidence: ["features: Slack alerts"] },
+      budget: { ...PERSONA.spending.budget, provenance: "stated" },
+      style: { ...PERSONA.spending.style, provenance: "category-norm", evidence: ["category: database monitoring"] },
+    });
+    const v = await generatePersona(fakeChat(JSON.stringify(claimed)).llm, await ready());
+    expect(v.usage.calls).toBe(1);
+    const s = v.persona.spending!;
+    expect([s.purchaseHistory.provenance, s.budget.provenance, s.style.provenance]).toEqual(["hypothesis", "hypothesis", "hypothesis"]);
+    expect(v.warnings?.filter((w) => /relabelled "hypothesis"/.test(w))).toHaveLength(3);
+  });
+
+  it("lets a named competitor back the history, but not the budget", async () => {
+    const run = await ready();
+    const cited = { provenance: "inferred" as const, evidence: ["competitors: Datadog"] };
+    const o = withSpending({ purchaseHistory: { ...PERSONA.spending.purchaseHistory, ...cited }, budget: { ...PERSONA.spending.budget, ...cited } });
+    const { value } = settleSpending(o, run.facts, false);
+    expect(value.spending.purchaseHistory.provenance).toBe("inferred");
+    expect(value.spending.budget.provenance).toBe("hypothesis");
+  });
+
+  it("uses customerEvidence as real backing, without letting its words lift the identity ban", async () => {
+    const meta = JSON.parse(readFileSync(fixture("devtool-meta.json"), "utf8"));
+    const run = await prepareRun({ metadata: [{ ...meta, customer_evidence: ["Teams spend $200 a month on APM, on average", "She said budget is approved yearly"] }] });
+    expect(run.facts.customerEvidence?.map((f) => f.value)).toEqual(["Teams spend $200 a month on APM, on average", "She said budget is approved yearly"]);
+    const o = withSpending({
+      budget: { ...PERSONA.spending.budget, note: "Teams already spend $200 a month on APM", provenance: "stated", evidence: ["customerEvidence: Teams spend $200 a month on APM"] },
+    });
+    const checked = checkPersona(o, run.facts);
+    expect(checked.errors).toEqual([]);
+    expect(checked.warnings.some((w) => w.includes("$200"))).toBe(false);
+    expect(settleSpending(o, run.facts, false).value.spending.budget.provenance).toBe("stated");
+    // A style the set plan chose stays a hypothesis even with a customer note beside it.
+    const styled = withSpending({ style: { value: "tightwad", provenance: "stated", evidence: ["customerEvidence: Teams spend $200 a month on APM"] } });
+    const cell = { situation: null, adoption: null, priceOrientation: null, categoryUsage: null, spendingStyle: "tightwad" as const };
+    expect(settleSpending(styled, run.facts, false).value.spending.style.provenance).toBe("stated");
+    expect(settleSpending(styled, run.facts, false, cell).value.spending.style.provenance).toBe("hypothesis");
+    const leaky = PersonaOutput.parse({ ...o, summary: `${PERSONA.summary} She decides yearly.` });
+    expect(checkPersona(leaky, run.facts).errors.join()).toMatch(/"She" \(pronoun\)/);
+    // The cap is on the merged list, and the cut is reported.
+    const six = (s: string) => ({ ...meta, customerEvidence: Array.from({ length: 6 }, (_, i) => `${s} note ${i}`) });
+    const many = await prepareRun({ metadata: [six("a"), six("b")] });
+    expect(many.facts.customerEvidence).toHaveLength(10);
+    expect(many.facts.warnings.join()).toMatch(/customerEvidence keeps 10 notes/);
+    // Without the notes, the key is not citable and the hash is what it was before the field existed.
+    const plain = await prepareRun({ metadata: [meta] });
+    expect("customerEvidence" in plain.facts).toBe(false);
+    expect(checkPersona(o, plain.facts).errors.join()).toMatch(/evidence must start with/);
+  });
+
+  it("sets the budget to unknown when the facts state no price, and flags invented prices", async () => {
+    const run = await ready();
+    const unpriced = { ...run.facts, priceTiers: [], pricingModel: { value: "enterprise" as const, sources: ["x"], confidence: 1 } };
+    const r = settleSpending(PERSONA, unpriced, false);
+    expect(r.value.spending.budget.level).toBe("unknown");
+    expect(r.warnings.join()).toMatch(/state no price/);
+    const paid = structuredClone(PERSONA);
+    paid.consumption.preferences.willingnessToPay = "Would pay $37 a month";
+    expect(checkPersona(paid, unpriced).warnings.join("\n")).toMatch(/willingnessToPay: "\$37" is not a price in the facts/);
+    // A tier without an amount is not a stated price either.
+    const quote = { ...unpriced, priceTiers: [{ value: { name: "Enterprise", price: "Contact sales" }, sources: ["x"], confidence: 1 }] };
+    expect(settleSpending(PERSONA, quote, false).value.spending.budget.level).toBe("unknown");
+    paid.consumption.preferences.willingnessToPay = "Would pay 37 USD monthly";
+    expect(checkPersona(paid, quote).warnings.join("\n")).toMatch(/willingnessToPay: "37 USD" is not a price/);
+  });
+
+  it("compares prices by currency and amount, whatever their format", async () => {
+    const run = await ready();
+    const at = (price: string) => ({ ...run.facts, priceTiers: [{ value: { price }, sources: ["x"], confidence: 1 }] });
+    const flagged = (said: string, stated: string) =>
+      /is not a price in the facts/.test(checkPersona(withSpending({ purchaseHistory: { ...PERSONA.spending.purchaseHistory, usualPrice: said } }), at(stated)).warnings.join());
+    expect(flagged("About $61.5", "$61.50")).toBe(false);
+    expect(flagged("About $61", "61 USD")).toBe(false);
+    expect(flagged("About $61", "61")).toBe(false);
+    expect(flagged("About €61", "$61")).toBe(true);
+    expect(flagged("About $610", "$61")).toBe(true);
+    const o = withSpending({ purchaseHistory: { ...PERSONA.spending.purchaseHistory, usualPrice: "About $310 a month, against $49 here" } });
+    const w = checkPersona(o, run.facts).warnings.join("\n");
+    expect(w).toMatch(/"\$310" is not a price in the facts/);
+    expect(w).not.toMatch(/"\$49"/);
+  });
+
+  it("keeps the personality type out of every other field", async () => {
+    const run = await ready();
+    const o = withSpending({ budget: { ...PERSONA.spending.budget, note: "As an INTJ, they prefer annual plans" } });
+    expect(checkPersona(o, run.facts).errors.join()).toMatch(/spending\.budget\.note: mentions the personality type "INTJ"/);
+    // A code the facts use does not cover for a second one.
+    const named = { ...run.facts, name: { value: "INTP", sources: ["x"], confidence: 1 } };
+    const both = withSpending({ budget: { ...PERSONA.spending.budget, note: "INTP users buy yearly because they are INTJ" } });
+    expect(checkPersona(both, named).errors.join()).toMatch(/personality type "INTJ"/);
+    // Even when the team asked for the type.
+    expect(checkPersona(o, run.facts, { request: "make them an INTJ" }).errors.join()).toMatch(/INTJ/);
+    const soft = checkPersona(PersonaOutput.parse({ ...PERSONA, summary: `${PERSONA.summary} An introvert.` }), run.facts);
+    expect(soft.errors).toEqual([]);
+    expect(soft.warnings.join()).toMatch(/personality wording/);
+  });
+
+  it("varies spending style across a set and reports drift from it", async () => {
+    const run = await ready();
+    const client = fakeChat(JSON.stringify(FRAME), ...Array.from({ length: 3 }, () => JSON.stringify(PERSONA)));
+    const drafts = await generatePersonaSet(client.llm, run, { setId: "set_test" });
+    expect(drafts.map((d) => d.set!.cell.spendingStyle)).toEqual(["unconflicted", "tightwad", "spendthrift"]);
+    expect(client.calls[2]![1]!.content).toContain('spending style "tightwad"');
+    expect(drafts[0]!.warnings?.join("\n") ?? "").not.toMatch(/built for spendingStyle/);
+    expect(drafts[1]!.warnings?.join("\n")).toMatch(/built for spendingStyle "tightwad" but came out "unconflicted"/);
+  });
+
+  it("loads a schema-3 version with no spending, b2b additions or cell style, and shows it", async () => {
+    const v = { personaId: "x", ...(await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, await ready(), { identitySeed: 1 })) };
+    const old = JSON.parse(JSON.stringify(v));
+    old.schemaVersion = 3;
+    delete old.persona.spending;
+    for (const k of ["existingVendor", "mustWorkWith", "companySize"]) delete old.persona.segmentation.b2b[k];
+    old.set = { setId: "s", index: 0, of: 1, cell: { situation: null, adoption: null, priceOrientation: null, categoryUsage: null } };
+    const loaded = PersonaVersionSchema.parse(old);
+    expect(loaded.set!.cell.spendingStyle).toBeNull();
+    const text = formatPersona(loaded);
+    expect(text).toContain("SPENDING: none");
+    expect(text).not.toContain("vendor today");
+  });
+});
+
 describe("persona sets", () => {
   it("frames situations once, then builds one persona per contrast cell", async () => {
     const run = await ready();
@@ -476,6 +616,7 @@ describe("persona store", () => {
     const text = formatPersona(v);
     expect(text).toContain("[unlabelled]");
     expect(text).toContain("PERSONALITY TYPE: none");
+    expect(text).toContain("SPENDING: none");
     expect(text).not.toContain("BUYING SITUATION");
   });
 });

@@ -41,6 +41,9 @@ const KEY_ALIASES: Record<string, string> = {
   brandvoice: "brandVoice",
   testimonials: "socialProof",
   reviews: "socialProof",
+  customerdata: "customerEvidence",
+  customernotes: "customerEvidence",
+  interviewnotes: "customerEvidence",
 };
 
 export function normalizeMetadata(raw: Record<string, unknown>): ProductMetadata {

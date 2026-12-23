@@ -1,4 +1,4 @@
-> Research behind the persona schema (December 2026). The schema and prompt sketches in the Recommendation section were implemented in `src/persona/` with small changes; the code is the reference. One later addition goes beyond this report: an inferred 16-personality type, added at the team's request and always labelled a hypothesis, because the report finds little support for filling personality from a landing page.
+> Research behind the persona schema (December 2026). The schema and prompt sketches in the Recommendation section were implemented in `src/persona/` with small changes; the code is the reference. One later addition goes beyond this report: an inferred 16-personality type, added at the team's request and always labelled a hypothesis, because the report finds little support for filling personality from a landing page. The spending fields added after it, and the order of work, are in [persona-plan.md](persona-plan.md).
 
 # Ground personas in buying situations, not identities
 
