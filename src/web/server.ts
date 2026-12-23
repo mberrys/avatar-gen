@@ -83,7 +83,7 @@ export async function startWeb(opts: WebOptions): Promise<{ url: string; close: 
     }
 
     if (route === "GET /api/status") return json(res, 200, await status());
-    if (route === "GET /api/library") return json(res, 200, { ...(await loadLibrary(opts.root)), running: runs.running() });
+    if (route === "GET /api/library") return json(res, 200, { ...(await loadLibrary(opts.root)), running: runs.running(), unfinished: runs.unfinished() });
     if ((m = /^GET \/api\/personas\/([^/]+)$/.exec(route))) {
       const versions = await loadPersona(opts.root, m[1]!);
       if (!versions) throw new RequestError(404, "There is no such persona.");
@@ -100,6 +100,7 @@ export async function startWeb(opts: WebOptions): Promise<{ url: string; close: 
 
     if (route === "POST /api/checks") return json(res, 202, await runs.startCheck(await body(req, CheckBody)));
     if (route === "POST /api/runs") return json(res, 202, runs.startRun(await body(req, RunBody)));
+    if ((m = /^POST \/api\/jobs\/([^/]+)\/finish$/.exec(route))) return json(res, 202, runs.finish(m[1]!));
     if ((m = /^POST \/api\/personas\/([^/]+)\/versions$/.exec(route))) {
       return json(res, 202, await runs.startRevise(m[1]!, await body(req, ReviseBody)));
     }

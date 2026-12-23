@@ -42,7 +42,7 @@ export const persona: Page = async (_alive, id, wanted) => {
     h(
       "div",
       { class: "profile" },
-      v.set && h("p", { class: "from" }, h("a", { href: `#/set/${v.set.setId}` }, `${v.product.name ?? "Product"}: all ${v.set.of} side by side`)),
+      v.set && h("p", { class: "from" }, h("a", { href: `#/set/${v.set.setId}` }, `${v.product.name ?? "Product"}: the whole set side by side`)),
       h("h1", {}, p.name),
       h("p", { class: "archetype" }, p.archetype),
       h("p", { class: "lede" }, p.tagline),

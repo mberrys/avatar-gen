@@ -4,11 +4,11 @@ import { extname, join, resolve } from "node:path";
 import type { FetchLike } from "../intake/url.js";
 import { GuardedLlm, loadLlmConfig } from "../llm/opencode.js";
 import { PersonaOutputError, revisePersona } from "../persona/generate.js";
-import { PersonaSetError, generatePersonaSet } from "../persona/set.js";
+import { PersonaSetError, generatePersonaSet, type SetPlan } from "../persona/set.js";
 import type { PersonaVersion } from "../persona/schema.js";
 import { newPersonaId, saveVersion, slugify } from "../persona/store.js";
 import { prepareSavedInputs, type PreparedRun, type SavedInputs } from "../pipeline.js";
-import type { CheckRequest, CheckResult, Job, JobStep, ReviseRequest, RunRequest } from "./api.js";
+import type { CheckRequest, CheckResult, Job, JobStep, ReviseRequest, RunRequest, Saved } from "./api.js";
 import { loadPersona } from "./library.js";
 
 /** A request that cannot be done as asked; the server sends `status` and the message. */
@@ -32,6 +32,7 @@ const KEEP_JOBS = 100;
 const DOCUMENT_TYPES = [".md", ".markdown", ".txt", ".html", ".htm", ".pdf", ".json"];
 
 type Draft = Omit<PersonaVersion, "personaId">;
+type Held = { run: PreparedRun; inputs: SavedInputs; jobId?: string };
 type Outcome<T extends Job = Job> = T extends Job ? Omit<T, "id" | "kind" | "startedAt" | "steps" | "of"> : never;
 
 /**
@@ -40,8 +41,10 @@ type Outcome<T extends Job = Job> = T extends Job ? Omit<T, "id" | "kind" | "sta
  * what was shown. GuardedLlm still has the last word.
  */
 export class Runs {
-  private checks = new Map<string, { run: PreparedRun; inputs: SavedInputs; jobId?: string }>();
+  private checks = new Map<string, Held>();
   private jobs = new Map<string, Job>();
+  /** Sets that lack some personas, by the job that failed; `jobId` is the run making the rest. */
+  private unmade = new Map<string, { held: Held; request: string | undefined; plan: SetPlan; jobId?: string }>();
   /** Personas with a revision under way: two at once would pay twice for the same version number. */
   private revising = new Set<string>();
 
@@ -78,27 +81,51 @@ export class Runs {
     const current = held.jobId ? this.jobs.get(held.jobId) : undefined;
     if (current?.state === "running") return current;
 
+    const job = this.generate(held, req.request, req.count);
+    held.jobId = job.id;
+    return job;
+  }
+
+  /** Makes what a failed set still lacks, from the same check and plan. */
+  finish(jobId: string): Job {
+    const rest = this.unmade.get(jobId);
+    if (!rest) throw new RequestError(410, "The plan for this set is no longer in memory. Check the page again to make a new set.");
+    // However often it is pressed, the rest is paid for once; if that fails too, its own page offers the next try.
+    const next = rest.jobId ? this.jobs.get(rest.jobId) : undefined;
+    if (next) return next;
+    const job = this.generate(rest.held, rest.request, rest.plan.count, rest.plan);
+    rest.jobId = job.id;
+    return job;
+  }
+
+  unfinished(): { setId: string; jobId: string }[] {
+    return [...this.unmade].filter(([, r]) => !r.jobId && r.plan.made.length).map(([jobId, r]) => ({ setId: r.plan.setId, jobId }));
+  }
+
+  private generate(held: Held, request: string | undefined, count: number, finish?: SetPlan): Job {
     const llm = this.llm();
-    const job = this.start("generate", req.count, async (tell) => {
+    const job = this.start("generate", count, async (tell) => {
       const save = async (drafts: Draft[]) => {
-        const saved: { personaId: string; version: number }[] = [];
+        const saved: Saved[] = [];
         for (const d of drafts) {
           const v: PersonaVersion = { personaId: newPersonaId(this.opts.root, d.product.name, d.persona.name), ...d, inputs: held.inputs };
           await saveVersion(this.opts.root, v);
-          saved.push({ personaId: v.personaId, version: v.version });
+          saved.push({ personaId: v.personaId, version: v.version, name: v.persona.name });
         }
         return saved;
       };
       try {
-        const drafts = await generatePersonaSet(llm, held.run, { count: req.count, ...(req.request ? { request: req.request } : {}), onProgress: tell });
+        const drafts = await generatePersonaSet(llm, held.run, { count, ...(request ? { request } : {}), ...(finish ? { finish } : {}), onProgress: tell });
         return { state: "saved", saved: await save(drafts), setId: drafts[0]?.set?.setId ?? null };
       } catch (e) {
         if (!(e instanceof PersonaSetError)) throw e;
         // The finished ones are paid for, so they are kept.
-        return { state: "failed", error: e.message, saved: await save(e.drafts), calls: e.usage.calls };
+        const saved = await save(e.drafts);
+        this.unmade.set(job.id, { held, request, plan: e.plan });
+        trim(this.unmade, KEEP_CHECKS);
+        return { state: "failed", error: e.message, saved, calls: e.usage.calls, setId: e.plan.made.length ? e.plan.setId : null, missing: e.plan.missing.length };
       }
     });
-    held.jobId = job.id;
     return job;
   }
 
@@ -123,7 +150,7 @@ export class Runs {
           tell({ step: "revising" });
           const v: PersonaVersion = { ...(await revisePersona(llm, run, previous, req.request ? { request: req.request } : {})), inputs: read };
           await saveVersion(this.opts.root, v);
-          return { state: "saved", saved: [{ personaId, version: v.version }], setId: null };
+          return { state: "saved", saved: [{ personaId, version: v.version, name: v.persona.name }], setId: null };
         } finally {
           this.revising.delete(personaId);
         }
@@ -177,6 +204,8 @@ export class Runs {
           error: e instanceof Error ? e.message : String(e),
           saved: [],
           calls: e instanceof PersonaOutputError ? e.usage.calls : 0,
+          setId: null,
+          missing: 0,
         }),
     );
     return job;

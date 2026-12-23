@@ -7,9 +7,12 @@ import type { Page } from "./main.js";
 
 /** A set side by side: the avatars in one lineup, and under each what sets it apart. */
 export const set: Page = async (_alive, setId) => {
-  const people = (await api.library()).personas.filter((p) => p.latest.set?.setId === setId).map((p) => p.latest).sort((a, b) => a.set!.index - b.set!.index);
+  const library = await api.library();
+  const people = library.personas.filter((p) => p.latest.set?.setId === setId).map((p) => p.latest).sort((a, b) => a.set!.index - b.set!.index);
   const first = people[0];
   if (!first) throw new Error("There is no such set.");
+  const planned = first.set!.of;
+  const rest = library.unfinished.find((u) => u.setId === setId);
   const rows = people.map((v) => allRows(v.persona));
   const labels = SET_KEYS.map((key) => ({ key, label: rows.flat().find((r) => r.key === key)?.label })).filter((x) => x.label);
   const line = (label: string, cells: (HTMLElement | string)[], note?: string) => [
@@ -19,14 +22,16 @@ export const set: Page = async (_alive, setId) => {
   return h(
     "div",
     { class: "set" },
-    h("h1", {}, `${first.product.name ?? "This product"}: ${plural(people.length, "buyer")} compared`),
-    h("p", { class: "lede" }, `AI-generated hypotheses from ${day(first.createdAt)}, planned to differ from each other. Check them with real customers before acting on them.`),
+    h("h1", {}, `${first.product.name ?? "This product"}: ${plural(people.length, "buyer")}${people.length > 1 ? " compared" : ""}`),
+    h("p", { class: "lede" }, `AI-generated hypotheses from ${day(first.createdAt)}${people.length > 1 ? ", planned to differ from each other" : ""}. Check them with real customers before acting on them.`),
+    people.length < planned &&
+      h("p", { class: "old" }, `This set was planned for ${planned}. ${people.length} of them ${people.length === 1 ? "was" : "were"} made. `, rest && h("a", { href: `#/run/${rest.jobId}` }, "Make the rest")),
     h(
       "div",
       { class: "scroller", tabindex: "0", role: "region", "aria-label": "Personas side by side" },
       h(
         "table",
-        {},
+        { style: `--n: ${people.length}` },
         h("thead", {}, h("tr", {}, people.map((v) => h("th", { scope: "col" }, stage(v), h("a", { href: `#/persona/${v.personaId}` }, v.persona.name), h("span", {}, v.persona.archetype), v.version > 1 && h("small", {}, `Version ${v.version}`))))),
         h(
           "tbody",

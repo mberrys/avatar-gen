@@ -21,7 +21,7 @@ const EXAMPLE = join(import.meta.dirname, "..", "examples", "tracewell-priya-ram
 const example = (n: number) => JSON.parse(readFileSync(join(EXAMPLE, `v00${n}.json`), "utf8")) as PersonaVersion;
 
 /** Answers like the model would, from the saved fixtures. `hold` keeps calls waiting until released. */
-function cannedLlm(opts: { hold?: Promise<void>; failAt?: number } = {}) {
+function cannedLlm(opts: { hold?: Promise<void>; failAt?: number; emptyAt?: number[] } = {}) {
   const calls: string[] = [];
   const fetchImpl = async (_url: string, init?: RequestInit) => {
     const { messages } = JSON.parse(String(init!.body)) as { messages: { content: string }[] };
@@ -29,6 +29,7 @@ function cannedLlm(opts: { hold?: Promise<void>; failAt?: number } = {}) {
     const n = calls.length;
     await opts.hold;
     if (n === opts.failAt) return new Response("overloaded", { status: 503 });
+    if (opts.emptyAt?.includes(n)) return new Response(JSON.stringify({ choices: [{ message: { content: "" }, finish_reason: "length" }], usage: { prompt_tokens: 1, completion_tokens: 32000 } }));
     const frame = !messages[0]!.content.includes('"styling"');
     const content = frame ? read("frame-output.json") : JSON.stringify({ ...JSON.parse(read("persona-output.json")), changeNote: "Checked again." });
     return new Response(JSON.stringify({ model: "canned", choices: [{ message: { content }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, opencode: { list_cost: 0.01 } } }));
@@ -105,7 +106,15 @@ describe("web server", () => {
     const end = await w.finish((await w.post("/api/runs", { checkId, count: 3 })).body);
     expect(end.state).toBe("failed");
     if (end.state === "failed") expect(end.saved).toHaveLength(1);
-    expect((await w.get("/api/library")).body.personas).toHaveLength(1);
+    const library = (await w.get("/api/library")).body;
+    expect(library.personas).toHaveLength(1);
+    expect(library.unfinished).toEqual([{ setId: library.personas[0].latest.set.setId, jobId: end.id }]);
+    // Pressed twice, the rest is still paid for once, and the plan is not paid for again.
+    const [a, b] = [await w.post(`/api/jobs/${end.id}/finish`, {}), await w.post(`/api/jobs/${end.id}/finish`, {})];
+    expect(b.body.id).toBe(a.body.id);
+    expect(await w.finish(a.body)).toMatchObject({ state: "saved", saved: [{ version: 1 }, { version: 1 }], setId: library.personas[0].latest.set.setId });
+    expect(w.canned.calls).toHaveLength(5);
+    expect((await w.get("/api/library")).body.unfinished).toEqual([]);
   });
 
   it("revises into the next version, with customer notes added to the inputs, one at a time", async () => {
@@ -210,6 +219,26 @@ describe("web pages in a browser", () => {
     expect(errors).toEqual([]);
     await page.close();
   }, 90000);
+
+  it("offers to make the persona a set lacks, and fits a small set on a phone", async () => {
+    const w = await web(cannedLlm({ emptyAt: [3, 4, 5, 6] }), { realFetch: true });
+    const { checkId } = await w.check({ files: [metaFile] });
+    const failed = await w.finish((await w.post("/api/runs", { checkId, count: 3 })).body);
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.goto(`${w.app.url}/#/run/${failed.id}`);
+    await page.getByRole("link", { name: "See the set so far" }).click();
+    await page.getByText("This set was planned for 3. 1 of them was made.").waitFor();
+    const [inside, box] = await page.locator(".scroller").evaluate((e) => [e.scrollWidth, e.clientWidth]);
+    expect(inside).toBeLessThanOrEqual(box!);
+    await page.getByRole("link", { name: "Make the rest" }).click();
+    await page.getByText("6 model calls used.").waitFor();
+    await page.getByText(/^Takes 2 to 4 model calls/).waitFor();
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/failed.png`, fullPage: true });
+    await page.getByRole("button", { name: "Make the missing 2 personas" }).click();
+    await page.getByRole("heading", { name: /3 buyers compared/ }).waitFor();
+    expect(w.canned.calls).toHaveLength(8);
+    await page.close();
+  }, 60000);
 
   it("animates an avatar and shows persona text as text", async () => {
     const w = await web();

@@ -22,11 +22,12 @@ const get = async <T>(path: string, post?: unknown) => (await call(path, post)).
 
 export const api = {
   status: () => get<Status>("/api/status"),
-  library: () => get<Library & { running: Job[] }>("/api/library"),
+  library: () => get<Library & { running: Job[]; unfinished: { setId: string; jobId: string }[] }>("/api/library"),
   persona: (id: string) => get<PersonaVersion[]>(`/api/personas/${encodeURIComponent(id)}`),
   job: (id: string) => get<Job>(`/api/jobs/${encodeURIComponent(id)}`),
   check: (r: CheckRequest) => get<Job>("/api/checks", r),
   run: (r: RunRequest) => get<Job>("/api/runs", r),
+  finish: (jobId: string) => get<Job>(`/api/jobs/${encodeURIComponent(jobId)}/finish`, {}),
   revise: (id: string, r: ReviseRequest) => get<Job>(`/api/personas/${encodeURIComponent(id)}/versions`, r),
   avatarUrl: (id: string, version: number) => `/api/personas/${encodeURIComponent(id)}/${version}.glb`,
   avatar: async (id: string, version: number) => (await call(api.avatarUrl(id, version))).arrayBuffer(),

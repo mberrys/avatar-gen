@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { z } from "zod";
-import type { ChatResult, GuardedLlm, PromptSpec } from "../llm/opencode.js";
+import { EmptyAnswerError, type ChatResult, type GuardedLlm, type PromptSpec } from "../llm/opencode.js";
 import type { PreparedRun } from "../pipeline.js";
 import { drawIdentity, identityOf, situationOnFoot, type IdentityDraw } from "./identity.js";
 import { assignPersonality } from "./personality.js";
@@ -42,7 +42,7 @@ export class PersonaOutputError extends Error {
 
 /** Errors listed in a repair prompt; grouped evidence errors keep this short in practice. */
 const MAX_REPAIR_ERRORS = 20;
-/** At most one repair call when the json does not validate: retries cost money. */
+/** At most one more call when an answer is empty or does not validate: retries cost money. */
 const MAX_CALLS = 2;
 const DEFAULT_TEMPERATURE = 0.7;
 /**
@@ -65,7 +65,9 @@ interface Called<T> {
 
 /**
  * One model answer that must parse against `schema` and pass `check`. A failure gets one
- * repair call with the errors named; after that we stop rather than spend more.
+ * repair call with the errors named; after that we stop rather than spend more. An empty answer
+ * is asked for once more unchanged: now and then the model reasons without end (a live run spent
+ * all 32,000 tokens that way), and the next try is a fresh one.
  */
 async function callChecked<S extends z.ZodObject>(
   llm: Llm,
@@ -79,14 +81,28 @@ async function callChecked<S extends z.ZodObject>(
   let prompt = base;
   let lastError = "";
   let lastRaw = "";
+  let empty = false;
   let model = "";
 
   for (let i = 0; i < MAX_CALLS; i++) {
-    const res: ChatResult = await llm.run(run.report, run.facts, prompt, {
-      json: true,
-      temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
-      maxTokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
-    });
+    let res: ChatResult;
+    empty = false;
+    try {
+      res = await llm.run(run.report, run.facts, prompt, {
+        json: true,
+        temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
+        maxTokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
+      });
+    } catch (e) {
+      if (!(e instanceof EmptyAnswerError)) throw e;
+      addUsage(usage, e);
+      model = e.model;
+      empty = true;
+      lastError = e.finishReason === "length"
+        ? `- the model spent its whole limit of ${opts.maxTokens ?? DEFAULT_MAX_TOKENS} tokens (max_tokens) thinking and wrote no answer`
+        : "- the model gave an empty answer";
+      continue;
+    }
     addUsage(usage, res);
     model = res.model;
     lastRaw = res.content;
@@ -111,7 +127,7 @@ async function callChecked<S extends z.ZodObject>(
       if (shape.success) {
         const { errors, warnings } = check(shape.data);
         if (!errors.length) {
-          // Say why a repair was needed, so repeated causes show up in saved versions.
+          // Say why a second call was needed, so repeated causes show up in saved versions.
           const repaired = i > 0 ? [`repaired after: ${lastError.split("\n").slice(0, 3).map((l) => l.replace(/^- /, "")).join(" | ")}`] : [];
           return { value: shape.data, extra, warnings: [...warnings, ...repaired], model, usage };
         }
@@ -125,6 +141,7 @@ async function callChecked<S extends z.ZodObject>(
     }
     prompt = repairPrompt(base, res.content, lastError);
   }
+  if (empty) throw new PersonaOutputError(`${MAX_CALLS} calls gave nothing usable; on the last, ${lastError.slice(2)}.`, lastRaw, usage);
   throw new PersonaOutputError(`Model output did not pass the persona checks after ${MAX_CALLS} calls:\n${lastError}`, lastRaw, usage);
 }
 
@@ -303,7 +320,7 @@ function productRef(run: Run): PersonaVersion["product"] {
   return ref;
 }
 
-export function addUsage(u: Usage, res: Pick<ChatResult, "usage">) {
+export function addUsage(u: Usage, res: { usage?: ChatResult["usage"] | undefined }) {
   u.calls += 1;
   u.promptTokens += res.usage?.prompt_tokens ?? 0;
   u.completionTokens += res.usage?.completion_tokens ?? 0;

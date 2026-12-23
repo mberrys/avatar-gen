@@ -129,7 +129,7 @@ summary { cursor: pointer; font-weight: 600; }
 
 /* A set side by side */
 .scroller { overflow-x: auto; margin-top: 28px; }
-.set table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; min-width: calc(var(--n, 3) * 250px); }
+.set table { width: min(100%, calc(var(--n) * 460px)); border-collapse: separate; border-spacing: 0; table-layout: fixed; min-width: calc(var(--n) * 250px); }
 .set th, .set td { text-align: left; vertical-align: top; font-weight: 400; padding: 0; }
 .set thead th { padding-bottom: 8px; }
 .set thead th > *:not(.stage) { display: block; padding-right: 20px; }

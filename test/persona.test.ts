@@ -45,11 +45,12 @@ function fakeChat(...replies: string[]) {
     calls.push(body.messages);
     headers.push(init!.headers as Record<string, string>);
     const content = replies[calls.length - 1];
+    const finish_reason = content === "" ? "length" : "stop";
     if (content === undefined) throw new Error("unexpected extra call");
     return new Response(
       JSON.stringify({
         model: "deepseek-v4.1-flash",
-        choices: [{ message: { content }, finish_reason: "stop" }],
+        choices: [{ message: { content }, finish_reason }],
         usage: { prompt_tokens: 100, completion_tokens: 50, opencode: { billing_source: "go", list_cost: 0.001 } },
       }),
       { status: 200 },
@@ -116,6 +117,15 @@ describe("persona generation", () => {
     expect((err as PersonaOutputError).message).toMatch(/max_tokens/);
     expect((err as PersonaOutputError).usage.calls).toBe(1);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks once more when the model reasoned without writing an answer, and counts both calls", async () => {
+    const v = await generatePersona(fakeChat("", JSON.stringify(PERSONA)).llm, await ready());
+    expect(v.usage).toMatchObject({ calls: 2, completionTokens: 100, listCostUsd: 0.002 });
+    expect(v.warnings?.join()).toMatch(/32000 tokens/);
+    const err = await generatePersona(fakeChat("", "").llm, await ready()).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PersonaOutputError);
+    expect((err as PersonaOutputError).usage.calls).toBe(2);
   });
 
   it("gives up after two calls rather than spending more", async () => {
@@ -712,16 +722,34 @@ describe("review fixes", () => {
     expect(framePrompt(3).task).toContain("List 4 to 6");
   });
 
-  it("keeps the drafts a set finished when a later persona fails, with all usage counted", async () => {
+  it("makes the rest of a set when one persona fails, counts all usage, and can finish it later", async () => {
     const run = await ready();
-    const client = fakeChat(JSON.stringify(FRAME), JSON.stringify(PERSONA), "not json", "still not json");
+    const client = fakeChat(JSON.stringify(FRAME), JSON.stringify(PERSONA), "not json", "", JSON.stringify(PERSONA), JSON.stringify(PERSONA));
     const err = await generatePersonaSet(client.llm, run, { setId: "set_test" }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PersonaSetError);
     const e = err as PersonaSetError;
-    expect(e.drafts).toHaveLength(1);
-    expect(e.drafts[0]!.usage.calls).toBe(2); // its own call plus the frame call
-    expect(e.usage.calls).toBe(4);
+    expect(e.drafts.map((d) => d.set!.index)).toEqual([0, 2]);
+    expect(e.drafts[0]!.usage.calls).toBe(4); // its own, the frame call and the two that made no persona
+    expect(e.usage).toMatchObject({ calls: 5, listCostUsd: 0.005 });
     expect(e.message).toMatch(/Persona 2 of 3 failed/);
+    expect(e.plan.missing).toEqual([1]);
+
+    const [last, ...none] = await generatePersonaSet(client.llm, run, { finish: e.plan });
+    expect(none).toEqual([]);
+    expect(client.fetchImpl).toHaveBeenCalledTimes(6); // one more call, no new frame
+    expect(last!.set).toMatchObject({ setId: "set_test", index: 1, of: 3, cell: e.plan.cells[1] });
+    expect(last!.usage.calls).toBe(1);
+    expect(new Set([...e.drafts, last!].map((d) => d.persona.name)).size).toBe(3);
+  });
+
+  it("stops a set when the API itself fails, and carries unplaced spending into the next try", async () => {
+    const run = await ready();
+    const client = fakeChat(JSON.stringify(FRAME)); // the next call throws, as a refused request would
+    const e = (await generatePersonaSet(client.llm, run, {}).catch((x: unknown) => x)) as PersonaSetError;
+    expect(client.fetchImpl).toHaveBeenCalledTimes(2);
+    expect(e.plan).toMatchObject({ missing: [0, 1, 2], spent: { calls: 1 } });
+    const rest = await generatePersonaSet(fakeChat(...Array<string>(3).fill(JSON.stringify(PERSONA))).llm, run, { finish: e.plan });
+    expect(rest.map((d) => d.usage.calls)).toEqual([2, 1, 1]);
   });
 
   it("does not read software or business copy as on-foot activity", () => {

@@ -14,7 +14,7 @@ export const strength = (n: number) => h("span", { class: "strength", role: "img
 export function backing(r: Row): HTMLElement | null {
   if (!r.provenance) return null;
   if (!r.evidence?.length) return mark(r.provenance);
-  return h("details", { class: "evidence" }, h("summary", {}, mark(r.provenance)), h("ul", {}, r.evidence.map((e) => h("li", {}, e))));
+  return h("details", { class: "evidence" }, h("summary", {}, mark(r.provenance)), h("ul", {}, r.evidence.map((e) => h("li", {}, e.replace(/^\s*cell\s*:\s*/i, "Planned for this set: ")))));
 }
 
 export function section(s: Section): HTMLElement {

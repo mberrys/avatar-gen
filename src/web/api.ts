@@ -17,6 +17,12 @@ export interface Library {
   unreadable: string[];
 }
 
+export interface Saved {
+  personaId: string;
+  version: number;
+  name: string;
+}
+
 export interface CheckRequest {
   urls: string[];
   /** Facts typed in by hand, with the metadata keys of types.ts. */
@@ -61,7 +67,7 @@ export type Job = JobBase &
     | { state: "checked"; check: CheckResult }
     /** The inputs were not enough, so nothing was spent. */
     | { state: "blocked"; check: CheckResult }
-    | { state: "saved"; saved: { personaId: string; version: number }[]; setId: string | null }
-    /** `saved` holds what was finished before the failure; `calls` is what the run used. */
-    | { state: "failed"; error: string; saved: { personaId: string; version: number }[]; calls: number }
+    | { state: "saved"; saved: Saved[]; setId: string | null }
+    /** `saved` is what the run finished, `calls` what it used, `missing` how many a "finish" can still make. */
+    | { state: "failed"; error: string; saved: Saved[]; calls: number; setId: string | null; missing: number }
   );
