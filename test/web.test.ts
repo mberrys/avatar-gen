@@ -238,6 +238,8 @@ describe("web pages in a browser", () => {
     const { checkId } = await w.check({ files: [metaFile] });
     const failed = await w.finish((await w.post("/api/runs", { checkId, count: 3 })).body);
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const blocked: string[] = [];
+    page.on("console", (m) => void (/Content Security Policy/.test(m.text()) && blocked.push(m.text())));
     await page.goto(`${w.app.url}/#/run/${failed.id}`);
     await page.getByRole("link", { name: "See the set so far" }).click();
     await page.getByText("This set was planned for 3. 1 of them was made.").waitFor();
@@ -248,6 +250,9 @@ describe("web pages in a browser", () => {
     await page.getByText(/^Takes 2 to 4 model calls/).waitFor();
     await page.getByRole("button", { name: "Make the missing 2 personas" }).click();
     await page.getByRole("heading", { name: /3 buyers compared/ }).waitFor();
+    // Three do not fit a phone, so they keep a readable width and scroll sideways.
+    expect(await page.locator(".scroller").evaluate((e) => e.scrollWidth)).toBeGreaterThanOrEqual(750);
+    expect(blocked).toEqual([]);
     expect(w.canned.calls).toHaveLength(8);
     await page.close();
   }, 60000);

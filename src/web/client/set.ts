@@ -19,7 +19,7 @@ export const set: Page = async (_alive, setId) => {
     h("tr", { class: "label" }, h("th", { colspan: String(people.length), scope: "rowgroup" }, h("span", {}, label, note && h("small", {}, note)))),
     h("tr", {}, cells.map((c) => h("td", {}, c))),
   ];
-  return h(
+  const page = h(
     "div",
     { class: "set" },
     h("h1", {}, `${first.product.name ?? "This product"}: ${plural(people.length, "buyer")}${people.length > 1 ? " compared" : ""}`),
@@ -31,7 +31,7 @@ export const set: Page = async (_alive, setId) => {
       { class: "scroller", tabindex: "0", role: "region", "aria-label": "Personas side by side" },
       h(
         "table",
-        { style: `--n: ${people.length}` },
+        {},
         h("thead", {}, h("tr", {}, people.map((v) => h("th", { scope: "col" }, stage(v), h("a", { href: `#/persona/${v.personaId}` }, v.persona.name), h("span", {}, v.persona.archetype), v.version > 1 && h("small", {}, `Version ${v.version}`))))),
         h(
           "tbody",
@@ -53,4 +53,7 @@ export const set: Page = async (_alive, setId) => {
       ),
     ),
   );
+  // From script: the page's security policy blocks a style attribute.
+  page.style.setProperty("--n", String(people.length));
+  return page;
 };
