@@ -333,6 +333,13 @@ describe("clearance", () => {
     expect((await names(worn)).leaves).toContain("torso:accessory/backpack");
     expect((await names({ ...worn, mobility: "wheelchair" })).leaves).toContain("root:accessory/backpack");
 
+    // A thinking hand rests at the chin, but a lens there would press on the glasses.
+    const thinking = { ...plain, pose: "thinking" as const };
+    expect((await names(thinking)).extras.rig.hands.R).toBe("chin_R");
+    const lens = await names({ ...thinking, prop: { kind: "magnifier", color: "#d9812e" } });
+    expect(lens.leaves).toContain("hand_R:prop/magnifier");
+    expect(lens.extras.rig.hands.R).toBe("view_R");
+
     const ids = long.extras.program.events.map((e) => e.id);
     expect(ids).toContain("hair_tuck"); // with the free hand
     expect(ids).not.toContain("scratch_head");

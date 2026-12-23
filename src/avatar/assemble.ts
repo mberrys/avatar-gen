@@ -300,7 +300,8 @@ function posedHands(spec: AvatarSpec): RigData["hands"] {
     case "hands-on-hips":
       return { L: "hips_L", R: "hips_R" };
     case "thinking":
-      return { ...hang, R: "chin_R" };
+      // At the chin a lens would press on the glasses; hold it up to look at instead.
+      return { ...hang, R: kind === "magnifier" ? "view_R" : "chin_R" };
     case "jump":
       return { L: "up_L", R: "up_R" };
   }

@@ -198,9 +198,9 @@ How it fits together:
 **Parts built so far:** all body shapes, head shapes, expressions and poses; hoodie, tee
 and jacket; every hairstyle, head covering and kind of facial hair in the schema, so every
 identity the program draws has a model; dots, round, sparkle eyes and glasses; headphones, cap, lanyard, watch and backpack; laptop,
-phone, shopping bag, notebook and chart board; wheelchair, cane, hearing aids and prosthetic arm.
+phone, shopping bag, notebook, chart board and magnifier; wheelchair, cane, hearing aids and prosthetic arm.
 
-**No model yet:** sleepy eyes; sweater, shirt, blazer, apron, lab coat and overalls; scarf, earrings and tote bag; the other 13 props; and stripes,
+**No model yet:** sleepy eyes; sweater, shirt, blazer, apron, lab coat and overalls; scarf, earrings and tote bag; the other 12 props; and stripes,
 dots and logo patterns. If a persona needs one of these, `avatar` stops with exit code 2 and
 lists it. It never draws a different part instead, because a wrong hairstyle or a missing
 head covering would misrepresent the persona.

@@ -751,6 +751,20 @@
         "secondary"
       ]
     },
+    "prop/magnifier": {
+      "file": "prop-magnifier.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 4356,
+      "slots": [
+        "grip",
+        "prop",
+        "prop85",
+        "screen",
+        "white"
+      ]
+    },
     "prop/notebook": {
       "file": "prop-notebook.glb",
       "fits": [
