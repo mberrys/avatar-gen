@@ -13,6 +13,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "cli": "tsx src/cli.ts",
+    "web": "tsx src/cli.ts web",
     "kit:bake": "python kit/bake.py out/kit-raw",
     "kit:pack": "tsx kit/pack.ts"
   },

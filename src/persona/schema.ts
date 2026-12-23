@@ -405,7 +405,13 @@ export const PersonaVersion = z.object({
   product: z.object({ name: z.string().optional(), factsHash: z.string() }),
   /** The inputs this version was built from, so `revise` can re-read them by default. */
   inputs: z
-    .object({ urls: z.array(z.string()), metadata: z.array(z.string()), documents: z.array(z.string()) })
+    .object({
+      urls: z.array(z.string()),
+      metadata: z.array(z.string()),
+      documents: z.array(z.string()),
+      /** The pages needed a browser to be read, so a revise must use one too. */
+      render: z.boolean().optional(),
+    })
     .optional(),
   model: z.string(),
   usage: z.object({

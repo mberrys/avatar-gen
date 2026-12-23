@@ -1,4 +1,4 @@
-import type { Fact, ProductFacts } from "../types.js";
+import type { Fact, PriceTier, ProductFacts } from "../types.js";
 
 /** The three things a run must produce. Matches the "done" definition. */
 export type OutputKey = "interests" | "consumption" | "avatar";
@@ -39,11 +39,12 @@ export function evidence<T>(facts: Fact<T>[] | Fact<T> | undefined, strongAt = 0
 }
 
 const ratio = (have: number, need: number) => Math.min(1, have / need);
-const preview = (facts: Fact<unknown>[], n = 3) =>
+const tierText = (t: PriceTier) => [t.name, t.price, t.period && `a ${t.period}`].filter(Boolean).join(" ");
+const preview = (facts: Fact<string | PriceTier>[], n = 3) =>
   facts.length
     ? facts
         .slice(0, n)
-        .map((f) => (typeof f.value === "string" ? f.value : JSON.stringify(f.value)))
+        .map((f) => (typeof f.value === "string" ? f.value : tierText(f.value)))
         .join("; ") + (facts.length > n ? ` (+${facts.length - n} more)` : "")
     : "nothing";
 

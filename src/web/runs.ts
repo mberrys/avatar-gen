@@ -1,0 +1,222 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { extname, join, resolve } from "node:path";
+import type { FetchLike } from "../intake/url.js";
+import { GuardedLlm, loadLlmConfig } from "../llm/opencode.js";
+import { PersonaOutputError, revisePersona } from "../persona/generate.js";
+import { PersonaSetError, generatePersonaSet } from "../persona/set.js";
+import type { PersonaVersion } from "../persona/schema.js";
+import { newPersonaId, saveVersion, slugify } from "../persona/store.js";
+import { prepareSavedInputs, type PreparedRun, type SavedInputs } from "../pipeline.js";
+import type { CheckRequest, CheckResult, Job, JobStep, ReviseRequest, RunRequest } from "./api.js";
+import { loadPersona } from "./library.js";
+
+/** A request that cannot be done as asked; the server sends `status` and the message. */
+export class RequestError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export interface RunsOptions {
+  root: string;
+  /** Tests pass fakes for these; nothing else should. */
+  llm?: () => GuardedLlm;
+  fetchImpl?: FetchLike;
+  /** Read a page in a browser when a plain read is not enough. */
+  browser?: boolean;
+}
+
+const KEEP_CHECKS = 30;
+const KEEP_JOBS = 100;
+const DOCUMENT_TYPES = [".md", ".markdown", ".txt", ".html", ".htm", ".pdf", ".json"];
+
+type Draft = Omit<PersonaVersion, "personaId">;
+type Outcome<T extends Job = Job> = T extends Job ? Omit<T, "id" | "kind" | "startedAt" | "steps" | "of"> : never;
+
+/**
+ * The work behind the pages: free checks, and paid runs that can only start from a check that
+ * passed. A browser holds a check id, never facts or file paths, so what is paid for is exactly
+ * what was shown. GuardedLlm still has the last word.
+ */
+export class Runs {
+  private checks = new Map<string, { run: PreparedRun; inputs: SavedInputs; jobId?: string }>();
+  private jobs = new Map<string, Job>();
+  /** Personas with a revision under way: two at once would pay twice for the same version number. */
+  private revising = new Set<string>();
+
+  constructor(private opts: RunsOptions) {}
+
+  job(id: string): Job | undefined {
+    return this.jobs.get(id);
+  }
+
+  running(): Job[] {
+    return [...this.jobs.values()].filter((j) => j.state === "running" && j.kind !== "check");
+  }
+
+  async startCheck(req: CheckRequest): Promise<Job> {
+    const inputs: SavedInputs = {
+      urls: req.urls.map(normalizeUrl),
+      metadata: Object.keys(req.facts).length ? [await this.keep("facts.json", JSON.stringify(req.facts, null, 2))] : [],
+      documents: await Promise.all(req.files.map((f) => this.keep(f.name, Buffer.from(f.base64, "base64")))),
+    };
+    if (!inputs.urls.length && !inputs.metadata.length && !inputs.documents.length) {
+      throw new RequestError(400, "Give a product page, a document or some facts to check.");
+    }
+    return this.start("check", 0, async (tell) => {
+      const { check } = await this.check(inputs, tell);
+      return { state: "checked", check };
+    });
+  }
+
+  startRun(req: RunRequest): Job {
+    const held = this.checks.get(req.checkId);
+    if (!held) throw new RequestError(410, "This check is no longer in memory. Check the page again, it is free.");
+    if (!held.run.report.ready) throw new RequestError(409, "The inputs did not pass the check, so nothing was run.");
+    // A second click must join the run under way, not pay for another.
+    const current = held.jobId ? this.jobs.get(held.jobId) : undefined;
+    if (current?.state === "running") return current;
+
+    const llm = this.llm();
+    const job = this.start("generate", req.count, async (tell) => {
+      const save = async (drafts: Draft[]) => {
+        const saved: { personaId: string; version: number }[] = [];
+        for (const d of drafts) {
+          const v: PersonaVersion = { personaId: newPersonaId(this.opts.root, d.product.name, d.persona.name), ...d, inputs: held.inputs };
+          await saveVersion(this.opts.root, v);
+          saved.push({ personaId: v.personaId, version: v.version });
+        }
+        return saved;
+      };
+      try {
+        const drafts = await generatePersonaSet(llm, held.run, { count: req.count, ...(req.request ? { request: req.request } : {}), onProgress: tell });
+        return { state: "saved", saved: await save(drafts), setId: drafts[0]?.set?.setId ?? null };
+      } catch (e) {
+        if (!(e instanceof PersonaSetError)) throw e;
+        // The finished ones are paid for, so they are kept.
+        return { state: "failed", error: e.message, saved: await save(e.drafts), calls: e.usage.calls };
+      }
+    });
+    held.jobId = job.id;
+    return job;
+  }
+
+  /** Re-reads the persona's inputs for free, then makes the next version if they still pass. */
+  async startRevise(personaId: string, req: ReviseRequest): Promise<Job> {
+    const previous = (await loadPersona(this.opts.root, personaId))?.at(-1);
+    if (!previous) throw new RequestError(404, "There is no such persona.");
+    if (!previous.inputs) throw new RequestError(409, "This persona was saved without its inputs. Revise it from the command line with --url, --meta or --doc.");
+    if (this.revising.has(personaId)) throw new RequestError(409, "A revision of this persona is already under way.");
+    this.revising.add(personaId);
+    try {
+      const llm = this.llm();
+      const inputs = { ...previous.inputs };
+      if (req.customerEvidence?.length) {
+        const notes = await this.keep("customer-notes.json", JSON.stringify({ customerEvidence: req.customerEvidence }, null, 2));
+        inputs.metadata = [...new Set([...inputs.metadata, notes])];
+      }
+      return this.start("revise", 1, async (tell) => {
+        try {
+          const { check, run, inputs: read } = await this.check(inputs, tell);
+          if (!run.report.ready) return { state: "blocked", check };
+          tell({ step: "revising" });
+          const v: PersonaVersion = { ...(await revisePersona(llm, run, previous, req.request ? { request: req.request } : {})), inputs: read };
+          await saveVersion(this.opts.root, v);
+          return { state: "saved", saved: [{ personaId, version: v.version }], setId: null };
+        } finally {
+          this.revising.delete(personaId);
+        }
+      });
+    } catch (e) {
+      this.revising.delete(personaId);
+      throw e;
+    }
+  }
+
+  private llm(): GuardedLlm {
+    return this.opts.llm ? this.opts.llm() : new GuardedLlm(loadLlmConfig());
+  }
+
+  /** Reads and judges the inputs. Pages that say too little to a plain read get a second one in a browser. */
+  private async check(inputs: SavedInputs, tell: (s: JobStep) => void) {
+    const url = this.opts.fetchImpl ? { fetchImpl: this.opts.fetchImpl } : {};
+    tell({ step: "reading", browser: !!inputs.render });
+    let run = await prepareSavedInputs(inputs, { url });
+    if (!run.report.ready && inputs.urls.length && !inputs.render && this.opts.browser !== false) {
+      tell({ step: "reading", browser: true });
+      const again = await prepareSavedInputs({ ...inputs, render: true }, { url });
+      if (again.report.ready || again.report.totalWords > run.report.totalWords) {
+        run = again;
+        inputs = { ...inputs, render: true };
+      }
+    }
+    const checkId = randomUUID();
+    this.checks.set(checkId, { run, inputs });
+    trim(this.checks, KEEP_CHECKS);
+    const check: CheckResult = {
+      checkId,
+      product: run.facts.name?.value ?? null,
+      report: run.report,
+      sources: run.sources.map((s) => ({ origin: s.origin, words: run.facts.corpus.find((c) => c.sourceId === s.id)?.words ?? 0 })),
+    };
+    return { check, run, inputs };
+  }
+
+  private start(kind: Job["kind"], of: number, work: (tell: (s: JobStep) => void) => Promise<Outcome>): Job {
+    const base = { id: randomUUID(), kind, of, startedAt: new Date().toISOString(), steps: [] as JobStep[] };
+    const job: Job = { ...base, state: "running" };
+    this.jobs.set(job.id, job);
+    trim(this.jobs, KEEP_JOBS, (j) => j.state !== "running");
+    work((s) => void base.steps.push(s)).then(
+      (outcome) => this.jobs.set(job.id, { ...base, ...outcome } as Job),
+      (e: unknown) =>
+        this.jobs.set(job.id, {
+          ...base,
+          state: "failed",
+          error: e instanceof Error ? e.message : String(e),
+          saved: [],
+          calls: e instanceof PersonaOutputError ? e.usage.calls : 0,
+        }),
+    );
+    return job;
+  }
+
+  /**
+   * Keeps an upload or typed facts beside the personas, so a later revise can read them again.
+   * Named by content: the same file twice is one file, and nothing is ever overwritten.
+   */
+  private async keep(name: string, content: string | Buffer): Promise<string> {
+    const ext = extname(name).toLowerCase();
+    if (!DOCUMENT_TYPES.includes(ext)) throw new RequestError(400, `${name}: use a PDF, Markdown, text, HTML or JSON file.`);
+    const dir = join(this.opts.root, "_inputs");
+    await mkdir(dir, { recursive: true });
+    const hash = createHash("sha256").update(content).digest("hex").slice(0, 10);
+    const path = resolve(dir, `${slugify(name.slice(0, -ext.length))}-${hash}${ext}`);
+    await writeFile(path, content, { flag: "wx" }).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "EEXIST") throw e;
+    });
+    return path;
+  }
+}
+
+/** Accepts an address the way people type it: "acme.com/pricing". */
+export function normalizeUrl(raw: string): string {
+  const s = raw.trim();
+  const bad = () => new RequestError(400, `"${s}" is not a web address.`);
+  let u: URL;
+  try {
+    u = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(s) ? s : `https://${s}`);
+  } catch {
+    throw bad();
+  }
+  if (!/^https?:$/.test(u.protocol) || !(u.hostname.includes(".") || u.hostname === "localhost")) throw bad();
+  return u.href;
+}
+
+function trim<T>(map: Map<string, T>, keep: number, canDrop: (v: T) => boolean = () => true) {
+  for (const [k, v] of map) {
+    if (map.size <= keep) return;
+    if (canDrop(v)) map.delete(k);
+  }
+}

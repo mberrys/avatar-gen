@@ -36,7 +36,14 @@ export interface SetOptions extends Omit<PersonaRunOptions, "cell" | "set" | "id
   count?: number;
   /** Fixes the set id (and so every identity draw); random when absent. */
   setId?: string;
+  /** Told as each step starts and each persona is done, for a progress display. */
+  onProgress?: (step: SetStep) => void;
 }
+
+export type SetStep =
+  | { step: "situations" }
+  | { step: "persona"; index: number; of: number }
+  | { step: "done"; index: number; of: number; name: string; archetype: string };
 
 /**
  * A set that failed part-way. The drafts finished before the failure are kept (their calls are
@@ -105,19 +112,30 @@ export async function generatePersonaSet(llm: Llm, run: Run, opts: SetOptions = 
   const base: PersonaRunOptions = { ...opts };
   delete (base as SetOptions).count;
   delete (base as SetOptions).setId;
+  delete (base as SetOptions).onProgress;
+  const tell = opts.onProgress ?? (() => {});
+  const done = (d: Draft, index: number) => tell({ step: "done", index, of: count, name: d.persona.name, archetype: d.persona.archetype });
 
-  if (count === 1) return [await generatePersona(llm, run, { ...base, identitySeed: identitySeed(setId, 0) })];
+  if (count === 1) {
+    tell({ step: "persona", index: 0, of: 1 });
+    const only = await generatePersona(llm, run, { ...base, identitySeed: identitySeed(setId, 0) });
+    done(only, 0);
+    return [only];
+  }
 
+  tell({ step: "situations" });
   const frame = await frameSituations(llm, run, count, base);
   const cells = contrastCells(frame.value, count);
   const seeds = uniqueNameSeeds(setId, count);
 
   const drafts: Draft[] = [];
   for (const [index, cell] of cells.entries()) {
+    tell({ step: "persona", index, of: count });
     try {
       drafts.push(
         await generatePersona(llm, run, { ...base, cell, identitySeed: seeds[index]!, set: { setId, index, of: count } }),
       );
+      done(drafts.at(-1)!, index);
     } catch (e) {
       const spent = [frame.usage, ...drafts.map((d) => d.usage), e instanceof PersonaOutputError ? e.usage : emptyUsage()]
         .reduce((a, b) => mergeUsage(a, b), emptyUsage());
