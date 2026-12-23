@@ -264,7 +264,12 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
   }
   const known = new Set((`${corpus} ${requestText}`.match(PRICE) ?? []).map(amount));
   const { purchaseHistory, budget } = o.spending;
-  for (const [path, text] of [["spending.purchaseHistory.usualPrice", purchaseHistory.usualPrice ?? ""], ["spending.budget.note", budget.note]] as const) {
+  // With no price to go on, any amount in the preferences is made up too.
+  const { pricing, willingnessToPay } = o.consumption.preferences;
+  const unpriced = facts.priceTiers.length
+    ? []
+    : ([["consumption.preferences.pricing", pricing], ["consumption.preferences.willingnessToPay", willingnessToPay]] as const);
+  for (const [path, text] of [["spending.purchaseHistory.usualPrice", purchaseHistory.usualPrice ?? ""], ["spending.budget.note", budget.note], ...unpriced] as const) {
     for (const p of text.match(PRICE) ?? []) {
       if (!known.has(amount(p))) warnings.push(`${path}: "${p}" is not a price in the facts`);
     }

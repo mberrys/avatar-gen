@@ -431,6 +431,9 @@ describe("spending profile", () => {
     const r = settleSpending(PERSONA, unpriced, false);
     expect(r.value.spending.budget.level).toBe("unknown");
     expect(r.warnings.join()).toMatch(/state no price/);
+    const paid = structuredClone(PERSONA);
+    paid.consumption.preferences.willingnessToPay = "Would pay $37 a month";
+    expect(checkPersona(paid, unpriced).warnings.join("\n")).toMatch(/willingnessToPay: "\$37" is not a price in the facts/);
     const o = withSpending({ purchaseHistory: { ...PERSONA.spending.purchaseHistory, usualPrice: "About $310 a month, against $49 here" } });
     const w = checkPersona(o, run.facts).warnings.join("\n");
     expect(w).toMatch(/"\$310" is not a price in the facts/);

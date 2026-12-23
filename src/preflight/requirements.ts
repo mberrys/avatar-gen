@@ -21,6 +21,8 @@ export interface Requirement {
   label: string;
   /** A required check that scores below `pass` blocks the output outright. */
   required: boolean;
+  /** Asked for, but its absence neither blocks the run nor lowers the score. */
+  neutralWhenMissing?: boolean;
   weight: number;
   /** Score at or above which this check counts as met. */
   pass: number;
@@ -119,7 +121,9 @@ export const REQUIREMENTS: Record<OutputKey, Requirement[]> = {
     {
       id: "pricing",
       label: "Pricing or business model",
-      required: true,
+      // Many products state no price; the persona then leaves its budget "unknown".
+      required: false,
+      neutralWhenMissing: true,
       weight: 3,
       pass: 1,
       check: (f) => {

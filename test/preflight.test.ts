@@ -6,7 +6,7 @@ import { findCatalogUses, findSocialProof } from "../src/extract/text.js";
 import { findPriceTiers } from "../src/extract/text.js";
 import { fetchPage, intakeUrl } from "../src/intake/url.js";
 import { intakeMetadata } from "../src/intake/files.js";
-import { factsForPrompt, preflight } from "../src/preflight/index.js";
+import { REQUIREMENTS, factsForPrompt, preflight } from "../src/preflight/index.js";
 import { GuardedLlm, PreflightBlockedError, OpencodeClient, loadLlmConfig, ConfigError } from "../src/llm/opencode.js";
 import { fakeSite, fixture, pebbleSite } from "./helpers.js";
 
@@ -53,7 +53,7 @@ describe("landing page intake", () => {
     ]);
   });
 
-  it("fails the consumption output when the pricing page is not read", async () => {
+  it("asks for a missing price without blocking or marking down the run", async () => {
     const { report } = await prepareRun(
       { urls: ["https://pebbleplan.test/"] },
       { url: { fetchImpl: pebbleSite().fetchImpl, maxExtraPages: 0 } },
@@ -61,9 +61,16 @@ describe("landing page intake", () => {
     // The landing page says "Start free" only, which is not enough to know the model.
     const consumption = report.outputs.find((o) => o.output === "consumption")!;
     const pricing = consumption.checks.find((c) => c.id === "pricing")!;
-    expect(pricing.met).toBe(false);
-    expect(report.ready).toBe(false);
-    expect(report.missing.find((m) => m.item.startsWith("Pricing"))?.hint).toMatch(/pricing page/);
+    expect(pricing).toMatchObject({ met: false, required: false });
+    const missing = report.missing.find((m) => m.item.startsWith("Pricing"))!;
+    expect(missing).toMatchObject({ required: false });
+    expect(missing.hint).toMatch(/pricing page/);
+    expect(report.blockers.join(" ")).not.toMatch(/pricing/i);
+    const others = REQUIREMENTS.consumption.filter((r) => r.id !== "pricing");
+    const weight = others.reduce((n, r) => n + r.weight, 0);
+    const got = others.reduce((n, r) => n + r.weight * consumption.checks.find((c) => c.id === r.id)!.score, 0);
+    expect(consumption.score).toBeCloseTo(got / weight, 1);
+    expect(consumption.ready).toBe(consumption.score >= 0.6);
   });
 
   it("flags a client-rendered page and blocks the run", async () => {
@@ -101,8 +108,10 @@ describe("metadata and documents", () => {
     expect(report.ready).toBe(false);
     const required = report.missing.filter((m) => m.required).map((m) => m.item);
     expect(required).toEqual(
-      expect.arrayContaining(["Who it's for", "Pricing or business model", "Brand look and personality", "Features or capabilities"]),
+      expect.arrayContaining(["Who it's for", "Brand look and personality", "Features or capabilities"]),
     );
+    expect(required).not.toContain("Pricing or business model");
+    expect(report.missing.map((m) => m.item)).toContain("Pricing or business model");
   });
 
   it("lets a person state the pricing model in words", () => {

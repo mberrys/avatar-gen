@@ -58,12 +58,13 @@ regex hits in body text. Facts found in two sources get a small boost.
 
 Each output has weighted checks. **Required** checks must pass, and the
 weighted score must reach `--min-score` (default 0.6). Low-confidence facts
-count half.
+count half. A missing price is reported but neither blocks the run nor lowers
+the score: the persona's budget is then `unknown`.
 
 | Output | Required | Also scored |
 |---|---|---|
 | Interests | who it's for; what it is; 3+ features | use cases, problems |
-| Consumption beliefs & preferences | who it's for; pricing or business model; value proposition | problems, competitors, social proof, channels |
+| Consumption beliefs & preferences | who it's for; value proposition | pricing or business model, problems, competitors, social proof, channels |
 | 3D avatar spec | who it's for; brand voice and/or colours | category, 2+ colours, use context |
 
 There's also a global check of at least 60 words of usable text.
