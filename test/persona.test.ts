@@ -752,6 +752,12 @@ describe("review fixes", () => {
     expect(rest.map((d) => d.usage.calls)).toEqual([2, 1, 1]);
   });
 
+  it("counts an empty answer whose second try the API refused", async () => {
+    const e = (await generatePersonaSet(fakeChat(JSON.stringify(FRAME), "").llm, await ready()).catch((x: unknown) => x)) as PersonaSetError;
+    expect(e.usage.calls).toBe(2);
+    expect(e.plan).toMatchObject({ missing: [0, 1, 2], spent: { calls: 2 } });
+  });
+
   it("does not read software or business copy as on-foot activity", () => {
     const seg = PERSONA.segmentation;
     const at = (context: string) => situationOnFoot({ ...seg, job: { ...seg.job, context } });

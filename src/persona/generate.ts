@@ -40,6 +40,13 @@ export class PersonaOutputError extends Error {
   }
 }
 
+/** The API failed after an earlier call of the same step was paid for; `usage` is that spending. */
+export class ApiFailedError extends Error {
+  constructor(cause: unknown, public usage: Usage) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}
+
 /** Errors listed in a repair prompt; grouped evidence errors keep this short in practice. */
 const MAX_REPAIR_ERRORS = 20;
 /** At most one more call when an answer is empty or does not validate: retries cost money. */
@@ -94,7 +101,7 @@ async function callChecked<S extends z.ZodObject>(
         maxTokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
       });
     } catch (e) {
-      if (!(e instanceof EmptyAnswerError)) throw e;
+      if (!(e instanceof EmptyAnswerError)) throw usage.calls ? new ApiFailedError(e, usage) : e;
       addUsage(usage, e);
       model = e.model;
       empty = true;

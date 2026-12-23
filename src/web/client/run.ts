@@ -54,7 +54,7 @@ export const run: Page = async (alive, id) => {
           h("p", {}, h("a", { href: "#/" }, "Check a page")),
         );
       } else if (end.state === "failed") {
-        const status = end.missing ? await api.status() : null;
+        const cost = h("p", { class: "hint" });
         const problem = h("div");
         const finish = h("button", { class: "primary", type: "button" }, `Make the missing ${plural(end.missing, "persona")}`);
         finish.onclick = async () => {
@@ -67,16 +67,16 @@ export const run: Page = async (alive, id) => {
             problem.replaceChildren(alert(e instanceof Error ? e.message : String(e)));
           }
         };
-        if (!alive()) return;
         box.replaceChildren(
           h("h1", {}, end.missing ? `${plural(end.missing, "persona")} could not be made` : "The run stopped"),
           alert(end.error),
           h("p", {}, end.calls ? `${plural(end.calls, "model call")} used.` : "If a model call was under way, it may still have been charged."),
           ...(end.saved.length ? [h("p", {}, "Finished and saved:"), h("ul", {}, end.saved.map((s) => h("li", {}, h("a", { href: `#/persona/${s.personaId}` }, s.name))))] : []),
-          ...(status ? [h("p", {}, finish), h("p", { class: "hint" }, costLine(end.missing, status)), problem] : []),
+          ...(end.missing ? [h("p", {}, finish), cost, problem] : []),
           ...(end.setId ? [h("p", {}, h("a", { href: `#/set/${end.setId}` }, "See the set so far"))] : []),
           h("p", {}, h("a", { href: "#/" }, "Back to the start")),
         );
+        if (end.missing) cost.textContent = costLine(end.missing, await api.status());
       }
     } catch (e) {
       if (alive()) box.append(alert(e instanceof Error ? e.message : String(e)));

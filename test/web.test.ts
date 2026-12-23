@@ -117,6 +117,19 @@ describe("web server", () => {
     expect((await w.get("/api/library")).body.unfinished).toEqual([]);
   });
 
+  it("keeps an unfinished set reachable however many checks follow, and never pays for its rest twice", async () => {
+    const w = await web(cannedLlm({ failAt: 3 }));
+    const { checkId } = await w.check({ files: [metaFile] });
+    const id = (await w.finish((await w.post("/api/runs", { checkId, count: 3 })).body)).id;
+    const many = () => Promise.all(Array.from({ length: 105 }, () => w.check({ facts: { name: "Blip" } })));
+    await many();
+    expect((await w.get(`/api/jobs/${id}`)).body.missing).toBe(2);
+    await w.finish((await w.post(`/api/jobs/${id}/finish`, {})).body);
+    await many();
+    expect((await w.post(`/api/jobs/${id}/finish`, {})).status).toBe(410);
+    expect(w.canned.calls).toHaveLength(5);
+  });
+
   it("revises into the next version, with customer notes added to the inputs, one at a time", async () => {
     let release!: () => void;
     const hold = new Promise<void>((ok) => (release = ok));
@@ -233,7 +246,6 @@ describe("web pages in a browser", () => {
     await page.getByRole("link", { name: "Make the rest" }).click();
     await page.getByText("6 model calls used.").waitFor();
     await page.getByText(/^Takes 2 to 4 model calls/).waitFor();
-    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/failed.png`, fullPage: true });
     await page.getByRole("button", { name: "Make the missing 2 personas" }).click();
     await page.getByRole("heading", { name: /3 buyers compared/ }).waitFor();
     expect(w.canned.calls).toHaveLength(8);

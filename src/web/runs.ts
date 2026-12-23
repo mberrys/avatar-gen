@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import type { FetchLike } from "../intake/url.js";
 import { GuardedLlm, loadLlmConfig } from "../llm/opencode.js";
-import { PersonaOutputError, revisePersona } from "../persona/generate.js";
+import { ApiFailedError, PersonaOutputError, revisePersona } from "../persona/generate.js";
 import { PersonaSetError, generatePersonaSet, type SetPlan } from "../persona/set.js";
 import type { PersonaVersion } from "../persona/schema.js";
 import { newPersonaId, saveVersion, slugify } from "../persona/store.js";
@@ -91,8 +91,11 @@ export class Runs {
     const rest = this.unmade.get(jobId);
     if (!rest) throw new RequestError(410, "The plan for this set is no longer in memory. Check the page again to make a new set.");
     // However often it is pressed, the rest is paid for once; if that fails too, its own page offers the next try.
-    const next = rest.jobId ? this.jobs.get(rest.jobId) : undefined;
-    if (next) return next;
+    if (rest.jobId) {
+      const next = this.jobs.get(rest.jobId);
+      if (next) return next;
+      throw new RequestError(410, "The rest of this set was already run. What it made is with the saved personas.");
+    }
     const job = this.generate(rest.held, rest.request, rest.plan.count, rest.plan);
     rest.jobId = job.id;
     return job;
@@ -194,7 +197,7 @@ export class Runs {
     const base = { id: randomUUID(), kind, of, startedAt: new Date().toISOString(), steps: [] as JobStep[] };
     const job: Job = { ...base, state: "running" };
     this.jobs.set(job.id, job);
-    trim(this.jobs, KEEP_JOBS, (j) => j.state !== "running");
+    trim(this.jobs, KEEP_JOBS, (j) => j.state !== "running" && !this.unmade.has(j.id));
     work((s) => void base.steps.push(s)).then(
       (outcome) => this.jobs.set(job.id, { ...base, ...outcome } as Job),
       (e: unknown) =>
@@ -203,7 +206,7 @@ export class Runs {
           state: "failed",
           error: e instanceof Error ? e.message : String(e),
           saved: [],
-          calls: e instanceof PersonaOutputError ? e.usage.calls : 0,
+          calls: e instanceof PersonaOutputError || e instanceof ApiFailedError ? e.usage.calls : 0,
           setId: null,
           missing: 0,
         }),

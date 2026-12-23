@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { PersonaVersion } from "./schema.js";
 import {
-  PersonaOutputError, emptyUsage, frameSituations, generatePersona, mergeUsage,
+  ApiFailedError, PersonaOutputError, emptyUsage, frameSituations, generatePersona, mergeUsage,
   type PersonaRunOptions,
 } from "./generate.js";
 import type { GuardedLlm } from "../llm/opencode.js";
@@ -162,9 +162,11 @@ export async function generatePersonaSet(llm: Llm, run: Run, opts: SetOptions = 
       done(d, index);
     } catch (error) {
       failed.push({ index, error });
+      if (error instanceof PersonaOutputError || error instanceof ApiFailedError) {
+        used = mergeUsage(used, error.usage);
+        spent = mergeUsage(spent, error.usage);
+      }
       if (!(error instanceof PersonaOutputError)) break;
-      used = mergeUsage(used, error.usage);
-      spent = mergeUsage(spent, error.usage);
     }
   }
 
