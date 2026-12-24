@@ -274,6 +274,20 @@ describe("identity stays out of the text model", () => {
 });
 
 describe("persona content checks", () => {
+  it("notes a job and outcomes that rest on facts about different products", async () => {
+    const run = await ready();
+    const fact = (value: string, ...products: string[]) => ({ value, sources: ["url:x"], confidence: 0.7, products });
+    const facts = { ...run.facts, features: [fact("Half-second readings", "QuickTemp"), fact("Weighs to a tenth of a gram", "GramScale"), fact("Five-year warranty", "QuickTemp", "GramScale")] };
+    const citing = (...features: string[]) => {
+      const o = structuredClone(OUTPUT);
+      o.segmentation.job.evidence = ["category: kitchen tools"];
+      o.segmentation.outcomes = features.map((f) => ({ ...o.segmentation.outcomes[0]!, evidence: [`features: ${f}`] }));
+      return checkPersona(o, facts).warnings.filter((w) => w.includes("different products"));
+    };
+    expect(citing("Half-second readings [QuickTemp]", "Weighs to a tenth of a gram")).toEqual([expect.stringContaining("QuickTemp, GramScale")]);
+    expect(citing("Half-second readings [QuickTemp]", "Five-year warranty [QuickTemp; GramScale]")).toEqual([]);
+  });
+
   it("rejects evidence that cites no product fact key, and opposed Schwartz values", async () => {
     const run = await ready();
     const seg = PERSONA.segmentation;

@@ -1,3 +1,4 @@
+import { findPlans, type Plan } from "./plans.js";
 import { all, attr, first, nextOf, pad, parseHtml, removeAll, textOf, type Document, type Element } from "./dom.js";
 
 const NOISE = "script,style,noscript,template,svg,iframe,canvas";
@@ -67,6 +68,7 @@ export interface HtmlSignals {
   sections: Section[];
   quotes: string[];
   cssColors: string[];
+  plans: Plan[];
 }
 
 export function extractHtmlSignals(html: string): HtmlSignals {
@@ -98,13 +100,15 @@ export function extractHtmlSignals(html: string): HtmlSignals {
     heroText = clean(near) || undefined;
   }
 
+  const { plans, items: planItems } = findPlans(doc);
+
   // Walk headings in document order and attach following content to each.
   const sections: Section[] = [];
   let current: Section | undefined;
   for (const el of all("h1,h2,h3,h4,p,li,dt", doc)) {
     const tag = el.name;
     const t = clean(textOf(el));
-    if (!t) continue;
+    if (!t || planItems.has(t)) continue;
     if (/^h[1-4]$/.test(tag)) {
       const level = Number(tag[1]);
       if (level <= 2 || !current) {
@@ -138,6 +142,7 @@ export function extractHtmlSignals(html: string): HtmlSignals {
     sections,
     quotes: dedupeLines(quotes),
     cssColors,
+    plans,
   };
 }
 

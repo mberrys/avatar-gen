@@ -198,6 +198,21 @@ function evidenceKeyErrors(bad: { path: string; e: string }[], keys: string[]): 
   ];
 }
 
+/** Letters and digits only, so a quoted fact matches however it was spaced or cut. */
+const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** The products the job and outcomes are built on; a fact shared by several counts for one they have in common. */
+function productsBehind(o: PersonaOutput, facts: ProductFacts): string[] {
+  const about = [facts.features, facts.benefits, facts.useCases, facts.problems].flat().filter((f) => f.products);
+  const cited = [o.segmentation.job, ...o.segmentation.outcomes].flatMap((c) => c.evidence).flatMap((e) => {
+    const quote = plain((EVIDENCE_RE.exec(e)?.[2] ?? "").replace(/\s*\[[^\]]*\]\s*$/, ""));
+    const fact = quote.length > 5 && about.find((f) => plain(f.value).startsWith(quote) || quote.startsWith(plain(f.value)));
+    return fact ? [fact.products!] : [];
+  });
+  const all = [...new Set(cited.flat())];
+  return all.some((p) => cited.every((c) => c.includes(p))) ? [] : all;
+}
+
 export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckOptions = {}): CheckResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -260,6 +275,11 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
     }
   }
   errors.push(...evidenceKeyErrors(badKeys, keyList));
+
+  const mixed = productsBehind(o, facts);
+  if (mixed.length > 1) {
+    warnings.push(`segmentation: the job and outcomes rest on facts about different products (${mixed.join(", ")}), so this may describe no single purchase`);
+  }
 
   const d = o.demographics;
   if ((d.ageRange ?? d.occupation ?? d.lifeStage ?? d.setting) !== null && d.evidence.length === 0) {

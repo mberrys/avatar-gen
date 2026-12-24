@@ -531,6 +531,88 @@ describe("review fixes", () => {
   });
 });
 
+describe("facts keep their price plan and product", () => {
+  const page = (id: string, html: string, primary = false) => ({ id: `url:${id}`, kind: "url" as const, origin: id, html, text: htmlToText(html), warnings: [], primary });
+  const tip = (name: string, what: string) => `<li><div><div role="tooltip"><p>${what}</p></div><span>${name}</span></div></li>`;
+  const plansOf = (html: string) => extractHtmlSignals(html).plans.map((p) => [p.name, p.price, p.period, p.includes, p.features.length]);
+
+  it("gives each plan its own list when the lists stand in the cards", () => {
+    const card = (name: string, price: string, items: string[]) => `<section><h3>${name}</h3><div>${price}</div><ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul></section>`;
+    const html = `<h1>Pricing</h1>${card("Free", "$0", ["2 teams", "250 issues"])}${card("Basic", "$10 per user/month", ["All Free features +", "Admin roles"])}
+      ${card("Enterprise", "Custom", ["All Basic features +", "SAML and SCIM", "Audit log"])}<h2>Questions</h2><ul><li>How do refunds work here</li></ul>`;
+    expect(plansOf(html)).toEqual([
+      ["Free", "$0", undefined, undefined, 2],
+      ["Basic", "$10", "user/month", "everything in Free", 1],
+      ["Enterprise", "custom", undefined, "everything in Basic", 2],
+    ]);
+  });
+
+  it("follows \"Everything in ...\" when the lists stand below the cards", () => {
+    const html = `<h1>One tool</h1>
+      <article><h3>Free</h3><span>$0</span><span>per seat / month</span></article><article><h3>Plus</h3><span>$10</span><span>per seat / month</span></article>
+      <div><p>Includes:</p><ul>${tip("Basic forms", "Capture and act on responses right inside the app")}</ul></div>
+      <div><p>Everything in Free, and:</p><ul><li>Custom forms</li></ul></div>
+      <article><h3>Business<span>Recommended</span></h3><span>$20</span><span>per seat / month</span></article><article><h3>Enterprise</h3><span>Custom pricing</span></article>
+      <div><p>Everything in Plus, and:</p><ul>${tip("Enterprise Search", "Search across connected apps like Slack and more")}</ul></div>
+      <div><p>Everything in Business, and:</p><ul><li>Audit log</li></ul></div>`;
+    const f = factsForPrompt(extractFacts([page("https://a.example/pricing", html, true)]));
+    expect(f.features).toEqual(expect.arrayContaining([
+      "Basic forms: Capture and act on responses right inside the app [Free plan]",
+      "Custom forms [Plus plan]",
+      "Enterprise Search: Search across connected apps like Slack and more [Business plan]",
+      "Audit log [Enterprise plan]",
+    ]));
+    expect(f.priceTiers).toContainEqual({ name: "Business", price: "$20", period: "seat/month", includes: "everything in Plus" });
+    // Each price once, not again without its plan.
+    expect(f.priceTiers.map((t) => (t as { price: string }).price).sort()).toEqual(["$0", "$10", "$20", "custom"]);
+  });
+
+  it("leaves out what a plan says it does not include", () => {
+    const html = `<h3>Solo</h3><p>$8/month</p><ul><li>One calendar</li></ul><h3>Team</h3><p>$16/month</p><p>Everything in Solo, plus:</p><ul><li>Shared calendars</li></ul><h4>Notes</h4><p>Not included</p><ul><li>Meeting recaps</li></ul>`;
+    expect(extractHtmlSignals(html).plans.map((p) => p.features)).toEqual([["One calendar"], ["Shared calendars"]]);
+  });
+
+  it("does not take a shop's shelf or cart for price plans", () => {
+    const html = `<h2>Your Cart</h2><p>$0.00</p><ul><li>Shop For Home</li></ul><h2>Trail Shoe</h2><p>$120</p><ul><li>Grippy outsole for mud</li></ul><h2>Road Shoe</h2><p>$110</p>`;
+    expect(extractHtmlSignals(html).plans).toEqual([]);
+  });
+
+  it("reads each plan's features from metadata", () => {
+    const { source } = { source: { id: "meta:x", kind: "metadata" as const, origin: "inline", text: "", warnings: [], data: { name: "X", pricing: [{ name: "Pro", price: 12, features: ["Shared boards", "Export to PDF"] }] } } };
+    expect(factsForPrompt(extractFacts([source])).features).toEqual(["Shared boards [Pro plan]", "Export to PDF [Pro plan]"]);
+  });
+
+  const product = (name: string, price: string, items: string[]) =>
+    `<script type="application/ld+json">${JSON.stringify({ "@type": "Product", name, offers: [{ price, priceCurrency: "USD" }] })}</script>
+     <h1>${name}</h1><h2>Features</h2><ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>`;
+  const shop = page("https://shop.example/", "<h1>Precise kitchen tools</h1><p>Tools for cooks.</p>", true);
+  const thermometer = page("https://shop.example/products/t", product("QuickTemp", "119.0", ["Half-second temperature readings", "Five-year warranty included"]));
+  const scale = page("https://shop.example/products/s", product("GramScale", "107.1", ["Weighs to a tenth of a gram", "Five-year warranty included"]));
+
+  it("ties facts from a product's page to that product, and shared ones to none", () => {
+    const f = factsForPrompt(extractFacts([shop, thermometer, scale]));
+    expect(f.features).toEqual(expect.arrayContaining(["Half-second temperature readings [QuickTemp]", "Weighs to a tenth of a gram [GramScale]", "Five-year warranty included"]));
+    expect(f.priceTiers).toEqual([{ name: "QuickTemp", price: "$119.00" }, { name: "GramScale", price: "$107.10" }]);
+  });
+
+  it("adds no marks when the run is about one product", () => {
+    expect(factsForPrompt(extractFacts([{ ...thermometer, primary: true }])).features).toEqual(["Half-second temperature readings", "Five-year warranty included"]);
+  });
+
+  it("keeps room for every product when one page has much more to say", () => {
+    const wordy = page("https://shop.example/products/w", product("WordyPan", "80", Array.from({ length: 20 }, (_, i) => `Pan detail number ${"abcdefghijklmnopqrst"[i]} explained`)));
+    const f = factsForPrompt(extractFacts([shop, wordy, scale])).features as string[];
+    expect(f).toHaveLength(15);
+    expect(f).toContain("Weighs to a tenth of a gram [GramScale]");
+  });
+
+  it("reads the colours and sizes of a product as one price range", () => {
+    const ld = { "@type": "ProductGroup", name: "Men's Sling", hasVariant: [{ offers: { price: "55" } }, { offers: { price: "99.0" } }, { offers: { price: "55" } }] };
+    const sling = page("https://shop.example/products/sling", `<script type="application/ld+json">${JSON.stringify(ld)}</script><h1>Sling</h1>`);
+    expect(factsForPrompt(extractFacts([shop, sling, scale])).priceTiers).toContainEqual({ name: "Sling", price: "$55 to $99.00" });
+  });
+});
+
 describe("hostile and odd pages", () => {
   it("reads a page nested thousands of tags deep", () => {
     const deep = "<div>".repeat(5000) + '<h1>Deep</h1><a href="/pricing">Pricing</a>';
