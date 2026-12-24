@@ -1,12 +1,14 @@
 import type { PersonaVersion } from "../../persona/schema.js";
 import type { Status } from "../api.js";
-import { personaSections, provenanceCounts } from "../fields.js";
+import { backing, personaSections } from "../../report/model.js";
 import { api } from "./api.js";
 import { stage } from "./avatar.js";
-import { legend, section } from "./claims.js";
+import { section } from "./claims.js";
 import { alert, day, field, h, plural, usd } from "./dom.js";
+import { backingBar } from "./graphics.js";
 import { costLine } from "./home.js";
 import type { Page } from "./main.js";
+import { shareButton } from "./share.js";
 
 export const persona: Page = async (_alive, id, wanted) => {
   const [versions, status] = await Promise.all([api.persona(id!), api.status()]);
@@ -17,42 +19,43 @@ export const persona: Page = async (_alive, id, wanted) => {
   const dialog = reviseDialog(latest, status);
   return h(
     "div",
-    { class: "persona" },
+    { class: "persona report" },
     h(
-      "aside",
-      {},
+      "header",
+      { class: "top" },
       stage(v),
-      h("h2", {}, "Versions"),
       h(
-        "ol",
-        { class: "versions" },
-        [...versions].reverse().map((x) =>
-          h(
-            "li",
-            {},
-            h("a", { href: `#/persona/${id}/${x.version}`, "aria-current": x === v ? "page" : undefined }, `Version ${x.version}`),
-            h("small", {}, day(x.createdAt)),
-            x.request && h("p", {}, x.request),
-          ),
+        "div",
+        {},
+        h("p", { class: "from" }, [v.product.name ?? "Unnamed product", v.set && `persona ${v.set.index + 1} of ${v.set.of}`, `version ${v.version}`, day(v.createdAt)].filter(Boolean).join(" · ")),
+        h("h1", {}, p.name),
+        h("p", { class: "archetype" }, p.archetype),
+        h("p", { class: "lede" }, p.tagline),
+        h("p", { class: "summary" }, p.summary),
+        v !== latest && h("p", { class: "old" }, `This is version ${v.version}. `, h("a", { href: `#/persona/${id}` }, `See the latest, version ${latest.version}`)),
+        backingBar(backing(p)),
+        h("p", { class: "note" }, "An AI-generated hypothesis. Check it with real customers before acting on it. ", h("a", { href: "#/graphics", class: "app-only" }, "How to read a report")),
+        h(
+          "div",
+          { class: "actions app-only" },
+          h("button", { class: "primary", type: "button", onclick: () => dialog.showModal() }, "Revise"),
+          shareButton(`${v.personaId}-v${v.version}`),
+          v.set && h("a", { href: `#/set/${v.set.setId}` }, "See the whole set"),
+          h("a", { href: api.avatarUrl(v.personaId, v.version), download: `${v.personaId}-v${v.version}.glb` }, "Download the 3D model"),
         ),
       ),
-      versions.length > 1 && h("p", {}, h("a", { href: `#/compare/${id}/${v.version === 1 ? 1 : v.version - 1}/${v.version === 1 ? 2 : v.version}` }, "Compare versions")),
-      h("p", {}, h("a", { href: api.avatarUrl(v.personaId, v.version), download: `${v.personaId}-v${v.version}.glb` }, "Download the 3D model")),
     ),
-    h(
-      "div",
-      { class: "profile" },
-      v.set && h("p", { class: "from" }, h("a", { href: `#/set/${v.set.setId}` }, `${v.product.name ?? "Product"}: the whole set side by side`)),
-      h("h1", {}, p.name),
-      h("p", { class: "archetype" }, p.archetype),
-      h("p", { class: "lede" }, p.tagline),
-      h("p", { class: "summary" }, p.summary),
-      v !== latest && h("p", { class: "old" }, `This is version ${v.version}. `, h("a", { href: `#/persona/${id}` }, `See the latest, version ${latest.version}`)),
-      h("p", {}, h("button", { class: "primary", type: "button", onclick: () => dialog.showModal() }, "Revise")),
-      h("div", { class: "trust" }, h("p", {}, "An AI-generated hypothesis. Each claim says what is behind it, and opens to show the evidence."), legend(provenanceCounts(p))),
-      personaSections(p).map((s) => section({ ...s, rows: s.rows.filter((r) => r.key !== "about.summary") })),
-      checks(v),
-    ),
+    personaSections(p).map(section),
+    checks(v),
+    versions.length > 1 &&
+      h(
+        "section",
+        { class: "sheet app-only" },
+        h("h2", {}, "Versions"),
+        h("ol", { class: "versions" }, [...versions].reverse().map((x) =>
+          h("li", {}, h("a", { href: `#/persona/${id}/${x.version}`, "aria-current": x === v ? "page" : undefined }, `Version ${x.version}`), h("small", {}, day(x.createdAt)), x.request && h("p", {}, x.request)))),
+        h("p", {}, h("a", { href: `#/compare/${id}/${v.version === 1 ? 1 : v.version - 1}/${v.version === 1 ? 2 : v.version}` }, "Compare versions")),
+      ),
     dialog,
   );
 };

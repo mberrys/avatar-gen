@@ -4,11 +4,11 @@ import { ApiError, api } from "./api.js";
 import { h } from "./dom.js";
 
 /** Viewers on the page now. Browsers allow about 16 at once, so leaving a page must free them. */
-const live = new Set<AvatarViewer>();
+const live = new Map<HTMLCanvasElement, AvatarViewer>();
 let page = 0;
 export function clearStages() {
   page++;
-  for (const v of live) v.dispose();
+  for (const v of live.values()) v.dispose();
   live.clear();
 }
 
@@ -38,7 +38,7 @@ export function stage(v: PersonaVersion): HTMLElement {
       if (mine !== page) return;
       const viewer = await AvatarViewer.mount(canvas, glb, { salt: Math.floor(Math.random() * 2 ** 31) });
       if (mine !== page) return viewer.dispose();
-      live.add(viewer);
+      live.set(canvas, viewer);
       viewer.controls.enableZoom = false;
       canvas.style.touchAction = "pan-y";
       viewer.paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -60,6 +60,19 @@ export function stage(v: PersonaVersion): HTMLElement {
   return box;
 }
 
+/** A picture of each canvas on the page in its opening pose; none for one that shows no avatar. */
+export const photographs = (canvases: HTMLCanvasElement[]): (string | undefined)[] =>
+  canvases.map((c) => {
+    const viewer = live.get(c);
+    if (!viewer) return undefined;
+    const t = viewer.time;
+    viewer.seek(0);
+    // Read back in the same task as the draw, before the browser clears the canvas.
+    const src = c.toDataURL("image/webp", 0.9);
+    viewer.seek(t);
+    return src;
+  });
+
 const stills = new Map<string, Promise<string>>();
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -70,7 +83,7 @@ export function still(v: PersonaVersion): HTMLElement {
   const seen = new IntersectionObserver((entries) => {
     if (!entries.some((e) => e.isIntersecting)) return;
     seen.disconnect();
-    const key = `${v.personaId}@${v.version}`;
+    const key = `${v.personaId}@${v.version}${v.persona.avatar.palette.background}`;
     let url = stills.get(key);
     if (!url) {
       url = queue.then(() => photograph(v));

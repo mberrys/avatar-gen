@@ -11,7 +11,8 @@ import { Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TO
 import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
 import { checkFrame, checkPersona } from "../src/persona/validate.js";
 import { PersonaSetError, contrastCells, generatePersonaSet } from "../src/persona/set.js";
-import { loadVersion, newPersonaId, saveVersion } from "../src/persona/store.js";
+import { loadVersion, newPersonaId, personaFolder, saveVersion } from "../src/persona/store.js";
+import { ABSENT } from "../src/report/model.js";
 import { formatPersona } from "../src/persona/format.js";
 import { PERSONALITY_TYPES, assignPersonality } from "../src/persona/personality.js";
 import { fixture } from "./helpers.js";
@@ -367,8 +368,8 @@ describe("personality type", () => {
     expect(v.usage.calls).toBe(1);
     expect(v.persona.personality).toEqual({ ...PERSONA.personality, type: "ISTP", name: "Virtuoso", provenance: "hypothesis" });
     const text = formatPersona({ personaId: "x", ...v });
-    expect(text).toContain("PERSONALITY TYPE [HYPOTHESIS]: ISTP (Virtuoso)");
-    expect(text).toContain("I introverted, slight lean: ");
+    expect(text).toContain("Type [Hypothesis]: ISTP (Virtuoso)");
+    expect(text).toContain("Mind: Introverted, slight lean  Introverted ○─●─○─○─○ Extraverted");
   });
 
   it("maps every combination of letters to one of 16 distinct types", () => {
@@ -422,9 +423,9 @@ describe("spending profile", () => {
     const v = await generatePersona(fakeChat(JSON.stringify(PERSONA)).llm, await ready(), { identitySeed: 1 });
     expect(v.persona.spending).toEqual(PERSONA.spending);
     const text = formatPersona({ personaId: "x", ...v });
-    expect(text).toContain("SPENDING (assumptions to check with real customers)");
-    expect(text).toContain("Bought before [HYPOTHESIS]: A general APM tool such as Datadog");
-    expect(text).toContain("vendor today: Datadog; must work with: Postgres, Slack");
+    expect(text).toContain("SPENDING\n  Assumptions to check with real customers.");
+    expect(text).toContain("Bought before [Hypothesis]: A general APM tool such as Datadog");
+    expect(text).toMatch(/Vendor today: Datadog\n  Must work with:\n    - Postgres\n    - Slack/);
     expect(text).toContain("not a predictor of what this person buys");
   });
 
@@ -555,8 +556,8 @@ describe("spending profile", () => {
     const loaded = PersonaVersionSchema.parse(old);
     expect(loaded.set!.cell.spendingStyle).toBeNull();
     const text = formatPersona(loaded);
-    expect(text).toContain("SPENDING: none");
-    expect(text).not.toContain("vendor today");
+    expect(text).toContain(`SPENDING\n  ${ABSENT}`);
+    expect(text).not.toContain("Vendor today:");
   });
 });
 
@@ -616,6 +617,7 @@ describe("persona store", () => {
     expect((await loadVersion(join(root, id))).version).toBe(2);
     expect((await loadVersion(`${join(root, id)}@1`)).version).toBe(1);
     expect((await loadVersion(p1)).version).toBe(1);
+    for (const ref of ["a/late.json", "a/late.json@1", "a/late.json/v001.json"]) expect(personaFolder(ref)).toBe("a/late.json");
     expect(newPersonaId(root, "Tracewell", first.persona.name)).toBe(`${id}-2`);
     expect(JSON.parse(await readFile(p1, "utf8")).persona.name).toBe(first.persona.name);
     const text = formatPersona(v2);
@@ -633,10 +635,8 @@ describe("persona store", () => {
     expect(v.schemaVersion).toBe(1);
     expect(v.persona.segmentation).toBeUndefined();
     const text = formatPersona(v);
-    expect(text).toContain("[unlabelled]");
-    expect(text).toContain("PERSONALITY TYPE: none");
-    expect(text).toContain("SPENDING: none");
-    expect(text).not.toContain("BUYING SITUATION");
+    expect(text).toContain("[No label]");
+    for (const s of ["PERSONALITY TYPE", "SPENDING", "BUYING SITUATION"]) expect(text).toContain(`${s}\n  ${ABSENT}`);
   });
 });
 

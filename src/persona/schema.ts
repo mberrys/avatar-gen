@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { PERSONALITY_TYPES, type PersonalityType } from "./personality.js";
+import { ADOPTION, BUDGET_LEVEL, CATEGORY_USAGE, PURCHASE_RHYTHM } from "./scales.js";
+
+export { ADOPTION, BUDGET_LEVEL, CATEGORY_USAGE, PURCHASE_RHYTHM };
 
 /**
  * The persona a run produces. Its three parts match the three preflight
@@ -66,9 +69,7 @@ export const SCHWARTZ_VALUES = [
   "self-direction", "stimulation", "hedonism", "achievement", "power",
   "security", "conformity", "tradition", "benevolence", "universalism",
 ] as const;
-export const ADOPTION = ["innovator", "early-adopter", "early-majority", "late-majority", "laggard"] as const;
 export const PRICE_ORIENTATION = ["price-conscious", "value-conscious", "deal-prone", "quality-signal", "prestige"] as const;
-export const CATEGORY_USAGE = ["light", "medium", "heavy"] as const;
 
 /** The buying situation (Belk 1975; category entry point "W's"). */
 export const BuyingSituation = z.object({
@@ -155,8 +156,6 @@ const StoredSegmentation = Segmentation.extend({
 
 /* ---------- spending: the strongest predictors, held as assumptions ---------- */
 
-export const PURCHASE_RHYTHM = ["routine", "occasional", "one-off"] as const;
-export const BUDGET_LEVEL = ["tight", "comfortable", "ample", "unknown"] as const;
 /** How much paying itself hurts (Rick, Cryder & Loewenstein 2008); "unconflicted" is the middle. */
 export const SPENDING_STYLE = ["tightwad", "unconflicted", "spendthrift"] as const;
 export const CHANGE_LEVERS = ["price", "availability", "proof", "compatibility", "product"] as const;

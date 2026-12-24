@@ -322,10 +322,3 @@ export function checkFrame(f: FrameOutput, facts: ProductFacts, request?: string
   );
   return { errors: [...leaks.hard, ...evidenceKeyErrors(bad, keyList)], warnings: leaks.soft };
 }
-
-/** Share of claims in each provenance class; legacy claims count as "unlabelled". */
-export function provenanceMix(items: { provenance?: Provenance }[]): Record<Provenance | "unlabelled", number> {
-  const mix = { stated: 0, inferred: 0, "category-norm": 0, hypothesis: 0, unlabelled: 0 };
-  for (const i of items) mix[i.provenance ?? "unlabelled"] += 1;
-  return mix;
-}

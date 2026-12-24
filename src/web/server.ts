@@ -9,10 +9,11 @@ import { z } from "zod";
 import { assemblePersonaAvatar } from "../avatar/assemble.js";
 import { MissingPartsError } from "../avatar/kit.js";
 import { ConfigError, loadLlmConfig } from "../llm/opencode.js";
+import type { PersonaVersion } from "../persona/schema.js";
 import { MAX_SET_SIZE } from "../persona/set.js";
 import { ProductMetadata } from "../types.js";
 import type { Status } from "./api.js";
-import { costPerCall, loadLibrary, loadPersona } from "./library.js";
+import { costPerCall, loadLibrary, loadPersona, withProductBackdrop } from "./library.js";
 import { RequestError, Runs, type RunsOptions } from "./runs.js";
 
 export const DEFAULT_PORT = 4173;
@@ -46,9 +47,10 @@ export async function startWeb(opts: WebOptions): Promise<{ url: string; close: 
   const avatars = new Map<string, Promise<Uint8Array>>();
 
   const avatar = async (id: string, version: number) => {
-    const v = (await loadPersona(opts.root, id))?.find((x) => x.version === version);
-    if (!v) throw new RequestError(404, "There is no such version.");
-    const key = `${id}@${version}`;
+    const saved = (await loadPersona(opts.root, id))?.find((x) => x.version === version);
+    if (!saved) throw new RequestError(404, "There is no such version.");
+    const [v] = (await withProductBackdrop(opts.root, [saved])) as [PersonaVersion];
+    const key = `${id}@${version}${v.persona.avatar.palette.background}`;
     let glb = avatars.get(key);
     if (!glb) {
       glb = assemblePersonaAvatar(v, { idleClipSec: 10 }).then((a) => a.glb);
@@ -87,7 +89,7 @@ export async function startWeb(opts: WebOptions): Promise<{ url: string; close: 
     if ((m = /^GET \/api\/personas\/([^/]+)$/.exec(route))) {
       const versions = await loadPersona(opts.root, m[1]!);
       if (!versions) throw new RequestError(404, "There is no such persona.");
-      return json(res, 200, versions);
+      return json(res, 200, await withProductBackdrop(opts.root, versions));
     }
     if ((m = /^GET \/api\/personas\/([^/]+)\/(\d+)\.glb$/.exec(route))) {
       return send(res, 200, "model/gltf-binary", await avatar(m[1]!, Number(m[2])));

@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { chromium, type Browser } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -10,13 +11,14 @@ import { GuardedLlm } from "../src/llm/opencode.js";
 import { Persona, type PersonaVersion } from "../src/persona/schema.js";
 import type { CheckRequest, Job } from "../src/web/api.js";
 import { diffPersonas, diffRows, diffWords } from "../src/web/diff.js";
-import { PERSONALITY_NOTE, allRows, personaSections } from "../src/web/fields.js";
+import { PERSONALITY_NOTE, SECTION_IDS, SECTION_TITLES, allRows } from "../src/report/model.js";
 import { normalizeUrl } from "../src/web/runs.js";
 import { startWeb } from "../src/web/server.js";
 import { fixture, pebbleSite } from "./helpers.js";
 
 const read = (name: string) => readFileSync(fixture(name), "utf8");
 const META = JSON.parse(read("devtool-meta.json")) as Record<string, unknown>;
+const LATEST = JSON.parse(read("persona-output.json")) as Persona;
 const EXAMPLE = join(import.meta.dirname, "..", "examples", "tracewell-priya-raman");
 const example = (n: number) => JSON.parse(readFileSync(join(EXAMPLE, `v00${n}.json`), "utf8")) as PersonaVersion;
 
@@ -184,6 +186,40 @@ describe("web server", () => {
     expect(await w.get("/api/personas/priya/3.glb")).toMatchObject({ status: 422, body: { missing: ["outfit/sweater"] } });
   });
 
+  it("gives personas of one product one backdrop on screen, and leaves the saved files alone", async () => {
+    const w = await web();
+    const put = (id: string, day: number, background: string, product: string) => {
+      const v = structuredClone(example(1));
+      Object.assign(v, { personaId: id, createdAt: `2026-12-0${day}T00:00:00.000Z` });
+      v.product.name = product;
+      v.persona.avatar.palette.background = background;
+      cpSync(EXAMPLE, join(w.root, id), { recursive: true });
+      rmSync(join(w.root, id, "v002.json"));
+      writeFileSync(join(w.root, id, "v001.json"), JSON.stringify(v));
+    };
+    put("late", 3, "#111111", "On");
+    put("early", 1, "#eeeeee", "On");
+    put("other", 2, "#777777", "Tracewell");
+    // A product first named by a revision takes the backdrop of that version.
+    const later = (version: number, background: string) => {
+      const v = structuredClone(example(1));
+      Object.assign(v, { version, parentVersion: version === 1 ? null : version - 1, createdAt: `2026-12-1${version}T00:00:00.000Z` });
+      v.product.name = version === 1 ? undefined : "Named later";
+      v.persona.avatar.palette.background = background;
+      return JSON.stringify(v);
+    };
+    cpSync(join(w.root, "other"), join(w.root, "named-later"), { recursive: true });
+    ["#aaaaaa", "#bbbbbb", "#cccccc"].forEach((c, i) => writeFileSync(join(w.root, "named-later", `v00${i + 1}.json`), later(i + 1, c)));
+    const revised = (await w.get("/api/personas/named-later")).body;
+    expect(revised.map((v: any) => v.persona.avatar.palette.background)).toEqual(["#aaaaaa", "#bbbbbb", "#bbbbbb"]);
+    rmSync(join(w.root, "named-later"), { recursive: true });
+    const library = (await w.get("/api/library")).body;
+    const shown = Object.fromEntries(library.personas.map((p: any) => [p.latest.personaId, p.latest.persona.avatar.palette.background]));
+    expect(shown).toEqual({ late: "#eeeeee", early: "#eeeeee", other: "#777777" });
+    expect((await w.get("/api/personas/late")).body[0].persona.avatar.palette.background).toBe("#eeeeee");
+    expect(JSON.parse(readFileSync(join(w.root, "late", "v001.json"), "utf8")).persona.avatar.palette.background).toBe("#111111");
+  });
+
   it("reads web addresses the way people type them", () => {
     expect(normalizeUrl(" acme.com/pricing ")).toBe("https://acme.com/pricing");
     expect(() => normalizeUrl("just words")).toThrow(/not a web address/);
@@ -239,7 +275,7 @@ describe("web pages in a browser", () => {
     const failed = await w.finish((await w.post("/api/runs", { checkId, count: 3 })).body);
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const blocked: string[] = [];
-    page.on("console", (m) => void (/Content Security Policy/.test(m.text()) && blocked.push(m.text())));
+    page.on("console", (m) => void (m.type() === "error" && blocked.push(m.text())));
     await page.goto(`${w.app.url}/#/run/${failed.id}`);
     await page.getByRole("link", { name: "See the set so far" }).click();
     await page.getByText("This set was planned for 3. 1 of them was made.").waitFor();
@@ -254,6 +290,57 @@ describe("web pages in a browser", () => {
     expect(await page.locator(".scroller").evaluate((e) => e.scrollWidth)).toBeGreaterThanOrEqual(750);
     expect(blocked).toEqual([]);
     expect(w.canned.calls).toHaveLength(8);
+    await page.close();
+  }, 60000);
+
+  it("saves a report as one file that opens without the app, looks the same and runs nothing", async () => {
+    const w = await web();
+    cpSync(EXAMPLE, join(w.root, "priya"), { recursive: true });
+    const v = example(2);
+    const hostile = '<img src=x onerror="window.hacked=1"></style><script>window.hacked=1</script>';
+    v.persona.tagline = hostile;
+    writeFileSync(join(w.root, "priya", "v003.json"), JSON.stringify({ ...v, version: 3 }));
+    const page = await browser.newPage();
+    for (const [address, name] of [["persona/priya", "priya-v3"], ["compare/priya/1/2", "priya-v1-to-v2"]] as const) {
+      await page.goto(`${w.app.url}/#/${address}`);
+      const heading = address.startsWith("compare") ? "What changed in Priya Raman" : "Priya Raman";
+      await page.getByRole("heading", { level: 1, name: heading, exact: true }).waitFor();
+      const [saved] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), page.getByRole("button", { name: "Save as a file" }).click()]);
+      expect(saved.suggestedFilename()).toBe(`${name}.html`);
+      const path = join(w.root, `${name}.html`);
+      await saved.saveAs(path);
+
+      const alone = await browser.newPage();
+      const asked: string[] = [];
+      alone.on("request", (r) => void (/^(data|file):/.test(r.url()) || asked.push(r.url())));
+      await alone.goto(pathToFileURL(path).href);
+      expect(await alone.locator("h1").textContent()).toBe(heading);
+      expect(await alone.locator("h2").allTextContents()).toEqual(expect.arrayContaining(Object.values(SECTION_TITLES)));
+      expect(await alone.locator("script, button, select, canvas, a, dialog").count()).toBe(0);
+      // Each avatar is a real picture, not a blank or a broken one.
+      expect(await alone.locator(".stage img").evaluateAll((all) => all.every((i) => (i as HTMLImageElement).naturalWidth > 100))).toBe(true);
+      expect(await alone.locator(".stage img").count()).toBe(name === "priya-v3" ? 1 : 2);
+      if (name === "priya-v3") await alone.getByText(hostile).waitFor();
+      expect(await alone.evaluate("document.fonts.ready.then(() => document.fonts.check('600 20px Fredoka'))")).toBe(true);
+      expect(await alone.evaluate("window.hacked")).toBeUndefined();
+      expect(asked).toEqual([]);
+      await alone.close();
+    }
+    await page.close();
+  }, 120000);
+
+  it("shows every state of the graphics, on a phone too", async () => {
+    const w = await web();
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const blocked: string[] = [];
+    page.on("console", (m) => void (m.type() === "error" && blocked.push(m.text())));
+    await page.goto(`${w.app.url}/#/graphics`);
+    await page.getByRole("heading", { name: "How to read a report" }).waitFor();
+    expect(await page.locator(".key h2").allTextContents()).toEqual(["Level", "Scale", "Balance", "Choice", "Label", "Backing", "Forces"]);
+    await page.getByRole("img", { name: "4 of 5, was 3" }).waitFor();
+    await page.getByRole("img", { name: "Laggard to Innovator: unknown" }).waitFor();
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(390);
+    expect(blocked).toEqual([]);
     await page.close();
   }, 60000);
 
@@ -279,8 +366,13 @@ describe("comparing versions", () => {
   it("finds nothing between a version and itself, and keeps every row between two", () => {
     expect(diffPersonas(after, after).flatMap((s) => s.changes).every((c) => c.kind === "same")).toBe(true);
     const changes = diffPersonas(before, after).flatMap((s) => s.changes);
-    expect(changes.filter((c) => c.before)).toHaveLength(allRows(before).length);
-    expect(changes.filter((c) => c.after)).toHaveLength(allRows(after).length);
+    expect(changes.filter((c) => c.before)).toHaveLength(allRows(before).length + 1);
+    expect(changes.filter((c) => c.after)).toHaveLength(allRows(after).length + 1);
+  });
+
+  it("reports a version that changed only the summary", () => {
+    const changed = diffPersonas(after, { ...after, summary: "Someone else." }).flatMap((s) => s.changes).filter((c) => c.kind !== "same");
+    expect(changed.map((c) => c.after!.text)).toEqual(["Someone else."]);
   });
 
   it("matches list items by what they say, not where they stand", () => {
@@ -302,8 +394,12 @@ describe("comparing versions", () => {
     expect(d.before.filter((p) => p.mark).map((p) => p.text.trim())).toEqual(["$49", "small"]);
   });
 
-  it("shows older personas without the parts they lack", () => {
-    const ids = personaSections(before).map((s) => s.id);
-    expect(ids).toEqual(["interests", "beliefs", "preferences", "about", "look"]);
+  it("keeps all ten sections, and says which version lacks one", () => {
+    const now = structuredClone(before);
+    now.segmentation = LATEST.segmentation;
+    const d = diffPersonas(before, now);
+    expect(d.map((s) => s.id)).toEqual(SECTION_IDS);
+    expect(d.find((s) => s.id === "situation")!.absent).toEqual({ before: true, after: false });
+    expect(d.find((s) => s.id === "spending")!.absent).toEqual({ before: true, after: true });
   });
 });

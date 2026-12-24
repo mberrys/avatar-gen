@@ -3,6 +3,7 @@ import { clearStages } from "./avatar.js";
 import { compare } from "./compare.js";
 import { alert, h } from "./dom.js";
 import { home } from "./home.js";
+import { key } from "./key.js";
 import { persona } from "./persona.js";
 import { run } from "./run.js";
 import { set } from "./set.js";
@@ -10,7 +11,7 @@ import { set } from "./set.js";
 /** Builds a page. `alive` turns false once the person has gone elsewhere. */
 export type Page = (alive: () => boolean, ...args: (string | undefined)[]) => Promise<HTMLElement>;
 
-const PAGES: Record<string, Page> = { "": home, set, persona, compare, run };
+const PAGES: Record<string, Page> = { "": home, set, persona, compare, run, graphics: key };
 let visit = 0;
 
 async function show(first = false) {

@@ -1,6 +1,6 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { PersonaVersion } from "./schema.js";
 
 /**
@@ -57,6 +57,9 @@ export async function listVersions(dir: string): Promise<number[]> {
     .map(Number)
     .sort((a, b) => a - b);
 }
+
+/** The persona folder that a `loadVersion` reference is in. */
+export const personaFolder = (ref: string): string => (FILE.test(basename(ref)) ? dirname(ref) : ref.replace(/@\d+$/, ""));
 
 /**
  * Loads a version. `ref` is a persona folder (latest version), a folder plus
