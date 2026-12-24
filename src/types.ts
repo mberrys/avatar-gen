@@ -32,6 +32,10 @@ export interface Fact<T> {
   sources: string[];
   /** 1 = stated in metadata by a person; lower = inferred from page or doc text. */
   confidence: number;
+  /** The cheapest price plan that has it. Absent when no page ties it to a plan. */
+  plan?: string;
+  /** The products it was said about, on a site that sells several. Absent when it holds for all of them. */
+  products?: string[];
 }
 
 export const PricingModel = z.enum([
@@ -49,6 +53,8 @@ export interface PriceTier {
   name?: string;
   price: string;
   period?: string;
+  /** What a plan builds on, e.g. "everything in Plus". */
+  includes?: string;
 }
 
 /**

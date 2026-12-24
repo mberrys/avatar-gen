@@ -56,6 +56,13 @@ said it) and a confidence: 1.0 for metadata a person wrote, ~0.85 for
 structured data (JSON-LD, og tags), ~0.7 for prominent page copy, ~0.5 for
 regex hits in body text. Facts found in two sources get a small boost.
 
+A fact also keeps what it belongs to. A feature listed under a price plan
+carries that plan, and a fact from one product's page carries that product when
+the run covers several. The model sees it in brackets, `Audit log [Enterprise
+plan]`, so that a persona doesn't expect a $20 plan's feature for $10 or use a
+thermometer to weigh flour. In metadata, give the plans their features:
+`"pricing": [{"name": "Pro", "price": "$12", "features": ["Audit log"]}]`.
+
 ### What preflight checks
 
 Each output has weighted checks. **Required** checks must pass, and the
@@ -301,7 +308,7 @@ backdrop in a revision therefore does not show.
 ```
 src/
   intake/      url.ts (fetch, crawl, render), files.ts (metadata, md/txt/html/pdf)
-  extract/     html.ts (page signals), text.ts (heuristics), facts.ts (merge → ProductFacts)
+  extract/     html.ts (page signals), text.ts (heuristics), plans.ts (price plans and what each adds), facts.ts (merge → ProductFacts)
   preflight/   requirements.ts (rules), index.ts (scoring, report, factsHash), format.ts
   llm/         opencode.ts (OpenAI-compatible client + GuardedLlm)
   persona/     schema.ts (persona, segmentation, avatar spec), prompt.ts, generate.ts (generate/revise), set.ts (contrasting sets), identity.ts (seeded look + name), validate.ts (content checks), store.ts (versions on disk), format.ts
@@ -324,6 +331,9 @@ examples/      a real persona, v1 and a revised v2
   Step 2 sends DeepSeek the extracted facts, not the raw page text, so noise
   in the facts reaches the persona. Sending source text too would mean
   widening the facts hash so the guard still covers it.
+- Price plans are read from cards and lists ("Everything in Pro, plus:"). The tick marks
+  of a comparison table are not read, and a feature praised on another page in other words
+  carries no plan.
 - Brand colours come from `theme-color` and inline styles only; external CSS
   isn't fetched.
 - Scanned PDFs (images only) yield no text and are flagged.

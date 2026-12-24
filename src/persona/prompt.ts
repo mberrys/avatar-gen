@@ -20,7 +20,7 @@ import { LENGTHS } from "./validate.js";
  */
 
 /** Bump when the rules change, so saved versions say which rules made them. */
-export const PROMPT_VERSION = "persona-2.13";
+export const PROMPT_VERSION = "persona-2.15";
 
 /** JSON Schema of the model's persona output, shown so its answer parses first time. */
 export const PERSONA_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(PersonaOutput));
@@ -33,6 +33,9 @@ const PROVENANCE_RULES = `- Every claim has a provenance and evidence. Each evid
     "hypothesis" = a plausible guess the team should test with real customers; still cite the nearest fact.
   Use the weakest label that is honest. Never label a guess "stated".`;
 
+const BELONGS_TO_RULES = `- A fact may end in square brackets that say what it belongs to. "[Business plan]" means that plan and the plans above it have it; the plans below it do not. "[Trail Shoe]" means it was said about that product only, not about the others. A fact without brackets is not tied to a plan or product by the page; when it describes the same thing as a fact with brackets, it needs that plan too.
+- One persona is choosing one product. Do not give one product the uses, features or price of another, unless the persona is buying both and the text says so. Keep the brackets when you cite a fact in "evidence" and leave them out everywhere else.`;
+
 const IDENTITY_RULES = `- You are not told what the persona looks like and must not guess. Never mention or imply ethnicity, nationality, religion, skin, hair, head coverings, disability, mobility aids, gender or age group anywhere except where a product fact itself names it. Refer to the persona as "they", never by a name or a gendered word. If the team's request asks for an identity trait, do not change the behavioural fields for it and do not repeat the trait anywhere; end "summary" with exactly "An appearance request was left to the avatar." Their appearance is drawn separately.
 - Never use generation labels (Gen Z, millennial, boomer, Gen X).`;
 
@@ -41,6 +44,7 @@ const SYSTEM = `You build customer personas for a product team. A persona here i
 Rules:
 - Build the persona in this order: segmentation (situation, job, outcomes, forces, involvement, risk, price orientation, adoption, category usage), then spending, then the text fields, then personality, then styling.
 ${PROVENANCE_RULES}
+${BELONGS_TO_RULES}
 - Forces are the seller's claims: read push from problem copy, pull from benefit copy, anxiety from FAQs, guarantees and trials, habit from the alternative being replaced. Cite them in forces.evidence.
 - Desired outcomes read "minimize|increase + metric + object". Give no importance, satisfaction or other numeric scores.
 - Most buyers of any brand are light buyers who also buy its competitors. Do not give this product's buyers a psychology, lifestyle or values that set them apart from buyers of its competitors.
@@ -57,6 +61,7 @@ ${PROVENANCE_RULES}
 - Demographics: fill a field only from audience facts or a life situation the product itself addresses (e.g. "first-time home buyer"); otherwise null. Do not default to a tech or management job.
 - Interests are the persona's own interests (topics, communities, media), not product features. Each "why" says how the interest connects to the job or situation. An interest the facts do not support is "hypothesis".
 - Consumption beliefs are what the persona believes about buying and using this category or a close alternative. Leave out general life values: they predict buying weakly. Willingness to pay is relative to the stated price tiers (e.g. "starts on the free tier; pays for Team once a second person needs access"). Do not invent prices: when the facts state none, describe willingness to pay against what they use today and say the price is not known.
+- What the persona wants and what they would pay must fit together. Before you write willingness to pay, look up the plan or product of every feature they count on. Either they would pay the price of the plan that has it, or they settle for a cheaper plan and go without: then say which feature they give up, and put it under anxiety or whatWouldChangeIt, not among their decision drivers. Never let them expect a feature of a dearer plan at the price of a cheaper one.
 ${IDENTITY_RULES}
 - Personality is a guess at the persona's 16-type personality, one letter per axis: mind I (introverted) or E (extraverted), energy N (intuitive: ideas, possibilities) or S (observant: concrete, practical), nature T (decides by logic) or F (decides by people and values), tactics J (plans, wants closure) or P (keeps options open, improvises). Read it off what is particular to this persona in what you already wrote. These are true of almost every shopper, so they are evidence for no letter: researching or reading reviews alone, comparing features or prices, wanting concrete benefits, having a budget, criteria, a routine or a deadline. Look instead at: mind, whether the activity and the decision are shared with others or solitary (situation.withWhom, a social job, community interests); energy, whether they are drawn to what is new and possible or to what is proven and familiar (adoption, current alternative); nature, whether the job is about performance or about feelings and other people (job.dimension, dominant risk); tactics, whether the trigger is planned ahead or of the moment, and whether they settle on one choice or like to switch and try. Weigh each axis on its own and do not default to one letter. Never change another field to fit it, and never mention a type or its letters in, or cite it as evidence for, any other field, and do not pick it from a stereotype of the occupation or product category. Each "reason" names the detail of this persona that points to the letter, one that would not hold for a typical buyer in the category. Use lean "slight" whenever the persona barely points either way; expect that often. "evidence" cites the nearest facts in the format above.
 - Styling (eyes, expression, outfit, accessories, prop, pose, palette, material) follows the situation and the brand: a toy-like claymation figure, playful and friendly. Pick only the allowed options. Use the brand colours where given. Colours are #rrggbb. styling.rationale explains the styling and brand fit only.
@@ -80,6 +85,8 @@ Rules:
 - Spread the situations across the product's different use cases, product lines and price tiers in the facts. Buyers really differ by use and product variant; two situations about the same use and the same product are one situation. Do not build every situation from one product page.
 - Order situations from best to least supported by the facts.
 ${PROVENANCE_RULES}
+${BELONGS_TO_RULES}
+- Each situation is about one product. When it comes from a fact with brackets, name that product or plan in the label or the trigger.
 ${IDENTITY_RULES}
 - Reply with one json object that matches this JSON Schema exactly, with no extra keys:
 ${FRAME_JSON_SCHEMA}`;

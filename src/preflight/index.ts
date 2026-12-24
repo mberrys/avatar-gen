@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ProductFacts } from "../types.js";
+import type { Fact, ProductFacts } from "../types.js";
 import { OUTPUT_LABELS, REQUIREMENTS, type OutputKey } from "./requirements.js";
 
 export interface CheckReport {
@@ -128,7 +128,12 @@ export function preflight(
 
 /** The slice of facts a persona prompt would carry (no provenance noise). */
 export function factsForPrompt(f: ProductFacts) {
-  const v = <T>(x: { value: T }[]) => x.map((i) => i.value);
+  // The mark after a fact says which plan has it or which product it is about; a bare fact holds for all.
+  const v = <T>(x: Fact<T>[]) =>
+    x.map((i) => {
+      const of = [i.plan && `${i.plan} plan`, i.products?.join("; ")].filter(Boolean).join(", ");
+      return of && typeof i.value === "string" ? `${i.value} [${of}]` : i.value;
+    });
   return {
     name: f.name?.value,
     tagline: f.tagline?.value,
