@@ -197,18 +197,18 @@ How it fits together:
 3. **Play, in the browser** (`src/viewer/`, `src/avatar/motion.ts`): Three.js draws it;
    the scheduler from `src/motion/` picks clips, and arms reach by inverse kinematics.
 
-**Parts built so far:** all body shapes, head shapes, expressions and poses; hoodie, tee
-and jacket; every hairstyle, head covering and kind of facial hair in the schema, so every
+**Parts built so far:** all body shapes, head shapes, expressions and poses; hoodie, tee,
+jacket, sweater and apron; every hairstyle, head covering and kind of facial hair in the schema, so every
 identity the program draws has a model; dots, round, sparkle eyes and glasses; headphones, cap, lanyard, watch and backpack; laptop,
 phone, shopping bag, notebook, chart board and magnifier; wheelchair, cane, hearing aids and prosthetic arm.
 
-**No model yet:** sleepy eyes; sweater, shirt, blazer, apron, lab coat and overalls; scarf, earrings and tote bag; the other 12 props; and stripes,
+**No model yet:** sleepy eyes; shirt, blazer, lab coat and overalls; scarf, earrings and tote bag; the other 12 props; and stripes,
 dots and logo patterns. If a persona needs one of these, `avatar` stops with exit code 2 and
 lists it. It never draws a different part instead, because a wrong hairstyle or a missing
 head covering would misrepresent the persona.
 
 **What is worn together** is made to fit: a bun or ponytail sits low under a cap or kippah,
-a kippah rises to lie on the hair, headphones press an afro down along the band, and a hijab
+a kippah rises to lie on the hair (a mohawk leaves a gap for it), headphones press an afro down along the band, and a hijab
 covers the ears and any hearing aids on them. A cap is left off over a turban or headwrap.
 
 **Light skin** is drawn a little warmer than its swatch (`claySkin` in `src/avatar/colors.ts`):

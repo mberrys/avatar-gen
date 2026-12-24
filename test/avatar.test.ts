@@ -144,8 +144,8 @@ describe("assembly", () => {
   });
 
   it("names every part it lacks instead of drawing something else", async () => {
-    const spec: AvatarSpec = { ...SPEC, eyes: "sleepy", outfit: { ...SPEC.outfit, top: "sweater" }, prop: { kind: "rocket", color: "#e4572e" } };
-    expect(missingParts(spec, kit)).toEqual(["outfit/sweater", "eyes/sleepy", "prop/rocket"]);
+    const spec: AvatarSpec = { ...SPEC, eyes: "sleepy", outfit: { ...SPEC.outfit, top: "blazer" }, prop: { kind: "rocket", color: "#e4572e" } };
+    expect(missingParts(spec, kit)).toEqual(["outfit/blazer", "eyes/sleepy", "prop/rocket"]);
     await expect(assembleAvatar(spec, { personaId: "x" })).rejects.toThrow(MissingPartsError);
     // A covering hides the hair, so its absence from the kit no longer matters.
     const { "hair/bun": _bun, ...parts } = kit.parts;
@@ -181,6 +181,8 @@ describe("assembly", () => {
     const [bald, buzz, coily] = [await lift("bald"), await lift("buzz"), await lift("coily")];
     expect(buzz).toBeGreaterThan(bald);
     expect(coily).toBeGreaterThan(buzz + 0.1);
+    // A mohawk leaves a gap for it instead of carrying it on top of the crest.
+    expect(await lift("mohawk")).toBeLessThan(coily);
   });
 
   it("lifts a kippah clear of the highest hair under it only", () => {

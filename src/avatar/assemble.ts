@@ -83,7 +83,7 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
   const hairOverEars = LONG_SIDES.has(spec.hair.style) && hairDrawn;
   const clothOverEars = spec.headCovering === "hijab";
   // Pieces that change shape to make room for another part: `torso~bag`, `torso~!seated`.
-  const when: Record<string, boolean> = { bag: spec.accessories.includes("backpack") && !seated, seated, overhair: hairOverEars || clothOverEars, headphones: spec.accessories.includes("headphones"), cap: crownCovered, crown: crownCovered || spec.headCovering === "kippah", thickhair: hairDrawn && THICK_HAIR.has(spec.hair.style) };
+  const when: Record<string, boolean> = { bag: spec.accessories.includes("backpack") && !seated, seated, overhair: hairOverEars || clothOverEars, headphones: spec.accessories.includes("headphones"), cap: crownCovered, crown: crownCovered || spec.headCovering === "kippah", kippah: spec.headCovering === "kippah", thickhair: hairDrawn && THICK_HAIR.has(spec.hair.style) };
   const tucked = hairOverEars && spec.assistive.includes("hearing-aids");
   const sources = await Promise.all(refs.map((ref) => io.read(join(kitDir, kit.parts[ref.id]!.file))));
   refs.forEach((ref, i) => {
@@ -140,6 +140,8 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
     }
   }
   if (tucked) for (const [ear, out] of [["ear_L", 1], ["ear_R", -1]] as const) rest[ear]![0] += out * TUCK(spec.hair.style);
+  // A knit's cable and an apron's bib stand proud of the chest, so a badge hangs in front of them.
+  if (rest.badge && THICK_FRONT.has(spec.outfit.top)) rest.badge = [rest.badge[0], rest.badge[1], rest.badge[2] + 0.05];
   // Looking at a watch or a held thing means bringing that hand up into view.
   anchors.wrist_face = anchors.view_L!;
   anchors.grip = anchors.view_R!;
@@ -221,7 +223,8 @@ export function kippahLift(cloth: Vec3[], hair: Vec3[]): number {
   }, 0);
 }
 
-const SHORT_SLEEVES: ReadonlySet<string> = new Set(["tee"]);
+const THICK_FRONT: ReadonlySet<string> = new Set(["sweater", "apron"]);
+const SHORT_SLEEVES: ReadonlySet<string> = new Set(["tee", "apron"]);
 
 function dropSlot(node: Node, slot: string) {
   const mesh = node.getMesh();
