@@ -133,11 +133,41 @@ function claims(o: PersonaOutput): Claim[] {
     { path: "spending.style", ...o.spending.style },
     ...o.spending.whatWouldChangeIt.map((c, i) => ({ path: `spending.whatWouldChangeIt.${i}`, ...c })),
     { path: "demographics", ...o.demographics },
+    ...o.goals.map((c, i) => ({ path: `goals.${i}`, ...c })),
+    ...o.frustrations.map((c, i) => ({ path: `frustrations.${i}`, ...c })),
     ...o.interests.map((c, i) => ({ path: `interests.${i}`, ...c })),
     ...o.consumption.beliefs.map((c, i) => ({ path: `consumption.beliefs.${i}`, ...c })),
+    ...Object.entries(o.consumption.preferences).flatMap(([k, v]) =>
+      Array.isArray(v) ? v.map((c, i) => ({ path: `consumption.preferences.${k}.${i}`, ...c })) : [{ path: `consumption.preferences.${k}`, ...v }],
+    ),
     { path: "personality", provenance: "hypothesis", evidence: o.personality.evidence },
   ];
   return out;
+}
+
+/**
+ * How long each text should be, in words, so that reports read alike. Set near the longer end of
+ * 34 saved On personas; a belief ran from 8 to 30 words there and a summary from 48 to 150. The prompt states
+ * them, and a text well over is kept whole and noted, never cut.
+ */
+export const LENGTHS = { summary: 90, belief: 20, "goal or frustration": 15, "single preference": 30, "listed preference": 8 };
+/** Models count words loosely, so only a text this far over its target is worth a note. */
+const LENGTH_SLACK = 1.25;
+
+function longTexts(o: PersonaOutput): string[] {
+  const { preferences, beliefs } = o.consumption;
+  const texts: [keyof typeof LENGTHS, string, string][] = [
+    ["summary", "summary", o.summary],
+    ...beliefs.map((b, i): [keyof typeof LENGTHS, string, string] => ["belief", `consumption.beliefs.${i}`, b.statement]),
+    ...(["goals", "frustrations"] as const).flatMap((k) => o[k].map((c, i): [keyof typeof LENGTHS, string, string] => ["goal or frustration", `${k}.${i}`, c.text])),
+    ...Object.entries(preferences).flatMap(([k, v]): [keyof typeof LENGTHS, string, string][] =>
+      Array.isArray(v) ? v.map((c, i) => ["listed preference", `consumption.preferences.${k}.${i}`, c.text]) : [["single preference", `consumption.preferences.${k}`, v.text]],
+    ),
+  ];
+  return texts.flatMap(([kind, path, text]) => {
+    const n = text.trim().split(/\s+/).length;
+    return n > LENGTHS[kind] * LENGTH_SLACK ? [`${path} (${n} words, target ${LENGTHS[kind]})`] : [];
+  });
 }
 
 const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
@@ -229,6 +259,16 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
   });
   if (planning.length) warnings.push(`planning notes in the persona text: ${planning.join(", ")}`);
 
+  const long = longTexts(o);
+  if (long.length) warnings.push(`longer than the report's targets: ${long.join(", ")}`);
+  // Bars that all look alike tell the reader nothing about what matters most.
+  const lists = { interest: o.interests.map((x) => x.intensity), belief: o.consumption.beliefs.map((x) => x.strength) };
+  for (const [name, levels] of Object.entries(lists)) {
+    if (Math.max(...levels) - Math.min(...levels) < 2) {
+      warnings.push(`${name} levels are all ${[...new Set(levels)].sort().join(" or ")}, so they do not show what matters most`);
+    }
+  }
+
   const badKeys: { path: string; e: string }[] = [];
   for (const c of claims(o)) {
     for (const e of c.evidence) {
@@ -293,7 +333,7 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
   const { pricing, willingnessToPay } = o.consumption.preferences;
   const unpriced = statesAmount(facts)
     ? []
-    : ([["consumption.preferences.pricing", pricing], ["consumption.preferences.willingnessToPay", willingnessToPay]] as const);
+    : ([["consumption.preferences.pricing", pricing.text], ["consumption.preferences.willingnessToPay", willingnessToPay.text]] as const);
   for (const [path, text] of [["spending.purchaseHistory.usualPrice", purchaseHistory.usualPrice ?? ""], ["spending.budget.note", budget.note], ...unpriced] as const) {
     for (const p of text.match(PRICE) ?? []) {
       if (!known.has(priceKey(p)) && !bare.has(amount(p))) warnings.push(`${path}: "${p}" is not a price in the facts`);

@@ -213,16 +213,64 @@
     ]
   },
   "goals": [
-    "Find the exact query behind a slow endpoint in minutes, not hours.",
-    "Cut p95 latency without waiting on a DBA or a long platform migration.",
-    "Get alerted in Slack when performance regresses, before users complain.",
-    "Review index changes and explain-plan diffs before deploying a migration."
+    {
+      "text": "Find the exact query behind a slow endpoint in minutes, not hours.",
+      "provenance": "inferred",
+      "evidence": [
+        "useCases: Debug a slow endpoint"
+      ]
+    },
+    {
+      "text": "Cut p95 latency without waiting on a DBA or a long platform migration.",
+      "provenance": "stated",
+      "evidence": [
+        "benefits: Cut p95 latency without a DBA"
+      ]
+    },
+    {
+      "text": "Get alerted in Slack when performance regresses, before users complain.",
+      "provenance": "inferred",
+      "evidence": [
+        "features: Slack alerts when p95 regresses"
+      ]
+    },
+    {
+      "text": "Review index changes and explain-plan diffs before deploying a migration.",
+      "provenance": "stated",
+      "evidence": [
+        "useCases: Review a migration before deploy"
+      ]
+    }
   ],
   "frustrations": [
-    "Slow pages with no clue which query is to blame.",
-    "APM tools that are expensive and noisy.",
-    "Not knowing which query made the page slow.",
-    "Being the default DBA on top of normal backend work."
+    {
+      "text": "Slow pages with no clue which query is to blame.",
+      "provenance": "stated",
+      "evidence": [
+        "problems: Slow pages with no clue which query is to blame"
+      ]
+    },
+    {
+      "text": "APM tools that are expensive and noisy.",
+      "provenance": "stated",
+      "evidence": [
+        "problems: APM tools that are expensive and noisy"
+      ]
+    },
+    {
+      "text": "Not knowing which query made the page slow.",
+      "provenance": "stated",
+      "evidence": [
+        "problems: Slow pages with no clue which query is to blame"
+      ]
+    },
+    {
+      "text": "Being the default DBA on top of normal backend work.",
+      "provenance": "hypothesis",
+      "evidence": [
+        "benefits: Cut p95 latency without a DBA"
+      ]
+    }
   ],
   "interests": [
     {
@@ -347,39 +395,184 @@
       }
     ],
     "preferences": {
-      "pricing": "Freemium: start on $0 Hobby, move to $49/month Team when the team needs shared monitoring.",
-      "willingnessToPay": "Up to $49/month for a team plan if it clearly saves on-call time and avoids a DBA hire.",
+      "pricing": {
+        "text": "Freemium: start on $0 Hobby, move to $49/month Team when the team needs shared monitoring.",
+        "provenance": "inferred",
+        "evidence": [
+          "priceTiers: Hobby $0",
+          "priceTiers: Team $49"
+        ]
+      },
+      "willingnessToPay": {
+        "text": "Up to $49/month for a team plan if it clearly saves on-call time and avoids a DBA hire.",
+        "provenance": "hypothesis",
+        "evidence": [
+          "priceTiers: Team $49"
+        ]
+      },
       "channels": [
-        "Slack",
-        "Web",
-        "CLI",
-        "Peer recommendations from backend engineers"
+        {
+          "text": "Slack",
+          "provenance": "stated",
+          "evidence": [
+            "platforms: Slack"
+          ]
+        },
+        {
+          "text": "Web",
+          "provenance": "stated",
+          "evidence": [
+            "platforms: Web"
+          ]
+        },
+        {
+          "text": "CLI",
+          "provenance": "stated",
+          "evidence": [
+            "platforms: CLI"
+          ]
+        },
+        {
+          "text": "Peer recommendations from backend engineers",
+          "provenance": "category-norm",
+          "evidence": [
+            "category: developer tools"
+          ]
+        }
       ],
       "decisionDrivers": [
-        "Five-minute setup",
-        "Query fingerprinting that names the slow query",
-        "Index suggestions with explain-plan diffs",
-        "Slack alerts on p95 regressions",
-        "Lower cost and noise than Datadog or pganalyze"
+        {
+          "text": "Five-minute setup",
+          "provenance": "stated",
+          "evidence": [
+            "benefits: Set up in 5 minutes"
+          ]
+        },
+        {
+          "text": "Query fingerprinting that names the slow query",
+          "provenance": "inferred",
+          "evidence": [
+            "features: Query fingerprinting"
+          ]
+        },
+        {
+          "text": "Index suggestions with explain-plan diffs",
+          "provenance": "inferred",
+          "evidence": [
+            "features: Index suggestions"
+          ]
+        },
+        {
+          "text": "Slack alerts on p95 regressions",
+          "provenance": "inferred",
+          "evidence": [
+            "features: Slack alerts when p95 regresses"
+          ]
+        },
+        {
+          "text": "Lower cost and noise than Datadog or pganalyze",
+          "provenance": "inferred",
+          "evidence": [
+            "problems: APM tools that are expensive and noisy"
+          ]
+        }
       ],
       "dealBreakers": [
-        "Long sales-led onboarding before a trial",
-        "Noisy alerts that create false urgency",
-        "Pricing that scales unpredictably like APM tools",
-        "No support for Postgres or MySQL"
+        {
+          "text": "Long sales-led onboarding before a trial",
+          "provenance": "hypothesis",
+          "evidence": [
+            "pricingModel: freemium"
+          ]
+        },
+        {
+          "text": "Noisy alerts that create false urgency",
+          "provenance": "inferred",
+          "evidence": [
+            "problems: APM tools that are expensive and noisy"
+          ]
+        },
+        {
+          "text": "Pricing that scales unpredictably like APM tools",
+          "provenance": "hypothesis",
+          "evidence": [
+            "problems: APM tools that are expensive and noisy"
+          ]
+        },
+        {
+          "text": "No support for Postgres or MySQL",
+          "provenance": "inferred",
+          "evidence": [
+            "audience: Platform teams on Postgres or MySQL"
+          ]
+        }
       ],
       "trustSignals": [
-        "Free Hobby tier",
-        "Explain-plan diff visible in the product",
-        "Slack alert examples",
-        "Recommendations from other backend engineers"
+        {
+          "text": "Free Hobby tier",
+          "provenance": "inferred",
+          "evidence": [
+            "priceTiers: Hobby $0"
+          ]
+        },
+        {
+          "text": "Explain-plan diff visible in the product",
+          "provenance": "hypothesis",
+          "evidence": [
+            "features: Explain plan diff"
+          ]
+        },
+        {
+          "text": "Slack alert examples",
+          "provenance": "hypothesis",
+          "evidence": [
+            "features: Slack alerts when p95 regresses"
+          ]
+        },
+        {
+          "text": "Recommendations from other backend engineers",
+          "provenance": "category-norm",
+          "evidence": [
+            "category: developer tools"
+          ]
+        }
       ],
-      "researchStyle": "Tries the free tier on a real slow endpoint, clicks through query fingerprints and index suggestions, then compares setup and cost against Datadog and pganalyze.",
+      "researchStyle": {
+        "text": "Tries the free tier on a real slow endpoint, clicks through query fingerprints and index suggestions, then compares setup and cost against Datadog and pganalyze.",
+        "provenance": "hypothesis",
+        "evidence": [
+          "competitors: Datadog"
+        ]
+      },
       "brandValues": [
-        "Technical honesty",
-        "Friendly help",
-        "A little nerdy",
-        "Low-ceremony setup"
+        {
+          "text": "Technical honesty",
+          "provenance": "inferred",
+          "evidence": [
+            "brandVoice: technical, friendly, a little nerdy"
+          ]
+        },
+        {
+          "text": "Friendly help",
+          "provenance": "inferred",
+          "evidence": [
+            "brandVoice: technical, friendly, a little nerdy"
+          ]
+        },
+        {
+          "text": "A little nerdy",
+          "provenance": "inferred",
+          "evidence": [
+            "brandVoice: technical, friendly, a little nerdy"
+          ]
+        },
+        {
+          "text": "Low-ceremony setup",
+          "provenance": "inferred",
+          "evidence": [
+            "brandVoice: technical, friendly, a little nerdy"
+          ]
+        }
       ]
     }
   },

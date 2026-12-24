@@ -11,19 +11,25 @@ const answer = JSON.parse(readFileSync(fixture("persona-output.json"), "utf8"));
 const saved = JSON.parse(readFileSync(join(import.meta.dirname, "..", "examples", "tracewell-priya-raman", "v001.json"), "utf8"));
 
 /** The same persona as each schema version saved it. */
-function savedAs(schemaVersion: 1 | 2 | 3 | 4): PersonaVersion {
+function savedAs(schemaVersion: 1 | 2 | 3 | 4 | 5): PersonaVersion {
   const v = structuredClone(saved);
   v.schemaVersion = schemaVersion;
   if (schemaVersion > 1) {
     const { interests, consumption, demographics, segmentation, goals, frustrations } = structuredClone(answer);
     Object.assign(v.persona, { interests, consumption, demographics, segmentation, goals, frustrations });
+    if (schemaVersion < 5) {
+      const plain = (v: unknown): unknown => (Array.isArray(v) ? v.map(plain) : (v as { text: string }).text);
+      const { persona } = v;
+      Object.assign(persona, { goals: plain(goals), frustrations: plain(frustrations) });
+      for (const [k, x] of Object.entries(persona.consumption.preferences)) persona.consumption.preferences[k] = plain(x);
+    }
     if (schemaVersion < 4) for (const k of ["existingVendor", "mustWorkWith", "companySize"]) delete v.persona.segmentation.b2b[k];
   }
   if (schemaVersion > 2) v.persona.personality = assignPersonality(answer.personality);
   if (schemaVersion > 3) v.persona.spending = answer.spending;
   return PersonaVersion.parse(v);
 }
-const all = ([1, 2, 3, 4] as const).map(savedAs);
+const all = ([1, 2, 3, 4, 5] as const).map(savedAs);
 
 describe("report", () => {
   it("has the same ten sections and eight traits for every saved format", () => {
@@ -36,7 +42,7 @@ describe("report", () => {
       expect(new Set(keys).size).toBe(keys.length);
     }
     const absent = all.map((v) => personaSections(v.persona).filter((s) => s.absent).map((s) => s.id));
-    expect(absent).toEqual([["glance", "situation", "forces", "spending", "personality"], ["spending", "personality"], ["spending"], []]);
+    expect(absent).toEqual([["glance", "situation", "forces", "spending", "personality"], ["spending", "personality"], ["spending"], [], []]);
   });
 
   it("says the same in the terminal: every section, row and claim count", () => {
@@ -55,7 +61,12 @@ describe("report", () => {
       }
     }
     expect(backing(all[0]!.persona).total).toBe(0);
-    expect(backing(all[3]!.persona).unlabelled).toEqual(expect.arrayContaining(["Goals", "Frustrations"]));
+    expect(backing(all[3]!.persona).unlabelled).toEqual(expect.arrayContaining(["Goals", "Frustrations", "Pricing", "Deal-breakers"]));
+    // From schema 5 on every claim has a label; what was saved without one is never given one.
+    expect(backing(all[4]!.persona).unlabelled).toEqual([]);
+    const goals = (v: PersonaVersion) => allRows(v.persona).filter((x) => x.list === "goals");
+    expect(goals(all[3]!).map((x) => x.text)).toEqual(goals(all[4]!).map((x) => x.text));
+    expect(goals(all[3]!).every((x) => !x.provenance && !x.evidence)).toBe(true);
   });
 
   it("orders interests and beliefs strongest first and always starts a scale at its low end", () => {

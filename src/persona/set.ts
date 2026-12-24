@@ -26,11 +26,15 @@ type Draft = Omit<PersonaVersion, "personaId">;
 export const DEFAULT_SET_SIZE = 3;
 export const MAX_SET_SIZE = 6;
 
-/** Orders chosen so the first three cells differ on every axis and include a light buyer. */
+/**
+ * Orders chosen so the first three cells differ on every axis and include a light buyer. Spendthrift
+ * goes with early adopters: paired with the late majority it asked for a person who holds off and
+ * buys on impulse, and live personas contradicted themselves.
+ */
 const ADOPTION_ORDER: (typeof ADOPTION)[number][] = ["early-adopter", "early-majority", "late-majority", "innovator", "laggard"];
 const PRICE_ORDER: (typeof PRICE_ORIENTATION)[number][] = ["value-conscious", "price-conscious", "quality-signal", "deal-prone"];
 const USAGE_ORDER: (typeof CATEGORY_USAGE)[number][] = ["heavy", "light", "medium"];
-const STYLE_ORDER: (typeof SPENDING_STYLE)[number][] = ["unconflicted", "tightwad", "spendthrift"];
+const STYLE_ORDER: (typeof SPENDING_STYLE)[number][] = ["spendthrift", "tightwad", "unconflicted"];
 
 export interface SetOptions extends Omit<PersonaRunOptions, "cell" | "set" | "identitySeed"> {
   count?: number;

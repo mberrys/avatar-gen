@@ -103,8 +103,11 @@ const rows = (...input: (Row | false | null | undefined)[]): Row[] => input.filt
 const row = (key: string, label: string, text: string | null | undefined, g?: Grounding, extra: Partial<Row> = {}): Row => ({
   key, label, text: text ?? "", ...(g ? ground(g) : {}), ...extra,
 });
-const listRows = (list: string, label: string, items: readonly string[], g?: Grounding): Row[] =>
-  items.map((text, i) => row(`${list}.${i}`, label, text, g, { list }));
+const listRows = (list: string, label: string, items: readonly string[]): Row[] =>
+  items.map((text, i) => row(`${list}.${i}`, label, text, undefined, { list }));
+/** A list whose items each carry their own label. */
+const claimRows = (list: string, label: string, items: readonly (Grounding & { text: string })[]): Row[] =>
+  items.map((c, i) => row(`${list}.${i}`, label, c.text, c, { list }));
 /** Names of the facts that are null. */
 const missing = (facts: Record<string, unknown>) => Object.keys(facts).filter((k) => facts[k] === null || facts[k] === undefined || facts[k] === "");
 /** Strongest first; equals keep the order they were written in. */
@@ -164,14 +167,14 @@ export function personaSections(p: Persona): Section[] {
       row(`beliefs.${n}`, "", x.statement, x, { list: "beliefs", graphic: { kind: "level", value: x.strength } }))),
 
     section("preferences", rows(
-      row("pref.pricing", "Pricing", pref.pricing, {}),
-      row("pref.pay", "Will pay", pref.willingnessToPay, {}),
-      ...listRows("drivers", "Decides on", pref.decisionDrivers, {}),
-      ...listRows("breakers", "Deal-breakers", pref.dealBreakers, {}),
-      ...listRows("trust", "Trusts", pref.trustSignals, {}),
-      ...listRows("channels", "Channels", pref.channels, {}),
-      row("pref.research", "Research", pref.researchStyle, {}),
-      ...listRows("brand", "Brand values", pref.brandValues, {}),
+      row("pref.pricing", "Pricing", pref.pricing.text, pref.pricing),
+      row("pref.pay", "Will pay", pref.willingnessToPay.text, pref.willingnessToPay),
+      ...claimRows("drivers", "Decides on", pref.decisionDrivers),
+      ...claimRows("breakers", "Deal-breakers", pref.dealBreakers),
+      ...claimRows("trust", "Trusts", pref.trustSignals),
+      ...claimRows("channels", "Channels", pref.channels),
+      row("pref.research", "Research", pref.researchStyle.text, pref.researchStyle),
+      ...claimRows("brand", "Brand values", pref.brandValues),
     )),
 
     s && at
@@ -239,8 +242,8 @@ export function personaSections(p: Persona): Section[] {
       row("about.stage", "Life stage", d.lifeStage, d),
       row("about.setting", "Setting", d.setting, d),
       row("about.claimed", "Seller's audience", p.claimedAudience),
-      ...listRows("goals", "Goals", p.goals, {}),
-      ...listRows("frustrations", "Frustrations", p.frustrations, {}),
+      ...claimRows("goals", "Goals", p.goals),
+      ...claimRows("frustrations", "Frustrations", p.frustrations),
     ), { unknown: missing({ age: d.ageRange, occupation: d.occupation, "life stage": d.lifeStage, setting: d.setting }) }),
 
     section("look", rows(
