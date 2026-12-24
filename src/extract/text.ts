@@ -81,7 +81,7 @@ const USE_CASE_RE = /\b(?:use (?:it|\w+) (?:to|for)|perfect for|great for|ideal 
 
 /** Questions about the product, reviews of its price, and toughness claims use the same words as a buyer's problem. */
 const NOT_A_PROBLEM =
-  /^(?:why|is|which|how|what|does|can|will)\b.*\?$|\b(?:(?:less|more) expensive (?:options?|than)|isn['\u2019]t expensive|get what you pay|annoyance|(?:easily|can) (?:\w+ )?(?:handles?|survives?|withstands?)|built for|rated to)\b/i;
+  /^(?:why|is|which|how|what|does|can|will)\b.*\?$|\b(?:(?:less|more) expensive (?:options?|than)|isn['\u2019]t expensive|get what you pay|annoyance|is it expensive|disappoint\w*|(?:easily|can) (?:\w+ )?(?:handles?|survives?|withstands?)|built for|rated to)\b/i;
 /** Sale banners and billing rules say "save" and "increase" without naming a benefit. */
 const NOT_A_BENEFIT =
   /\bsave (?:up to )?\d+% (?:on|off|with)\b|\bsave up to \d+%$|\b\d+% off\b|\bsave (?:even more )?on\b|\blimited time\b|\bbundle (?:&|and) save\b|\b(?:billing cycle|paid (?:seats?|subscription)|renews? automatically|amount due|refund(?:s|ed)?|invoices?)\b/i;

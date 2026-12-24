@@ -241,7 +241,7 @@ const PAGE_CHROME =
 /** Cart drawers, country pickers and sign-up forms hold short items too. */
 const CHROME_HEADING = /\b(?:cart|bag is empty|country|region|currency|language|shipping to|newsletter|subscribe|sign up|menu|search)\b/i;
 const NOT_A_FEATURE =
-  /[{}]|[$€£¥]\s?\d|^[A-Z]{3} [$€£¥]|\bshop (?:men|women|kids|all|now|for)\b|^(?:notify me|oops|it['\u2019]?s official|where are we|you['\u2019]re now|country of origin|free (?:shipping|returns)|compare |all \w+$|weight:|join\b)|\blog ?in\b|\?$/i;
+  /[{}]|[$€£¥]\s?\d|^[A-Z]{3} [$€£¥]|\bshop (?:men|women|kids|all|now|for)\b|^(?:notify me|oops|it['\u2019]?s official|where are we|you['\u2019]re now|country of origin|free (?:shipping|returns)|compare |all \w+$|weight:|join\b|select (?:a|your) |choosing a selection|the details$|thoughtfully designed$|specs\b|how to |quick links|in stock|visit us|gift cards?$|welcome offer|limited storage)|\b(?:now in stock|highly recommended|club rewards|\d+% off)\b|\blog ?in\b|\?$/i;
 const isFeature = (i: string) => !PAGE_CHROME.test(i) && !NOT_A_FEATURE.test(i) && !USE_LABEL.test(i);
 const PROBLEM_HEADING = /problem|struggle|pain|sound familiar|the old way|tired of/i;
 

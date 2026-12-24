@@ -438,14 +438,14 @@ describe("review fixes", () => {
     expect(findCompetitors("Does Thermo NANO replace Thermo ONE?\nWorth it Compared to Cheaper Thermometers?\nWhich one for Baking vs BBQ?\nAn alternative to Jira.")).toEqual(["Jira"]);
     expect(findSocialProof("Total space used by your workspace.\nFor example, customers can get a refund.\nTrusted by teams at\nLoved by 4,000 teams.")).toEqual(["Loved by 4,000 teams."]);
     expect(findBenefits("Save up to 20% with yearly\nFor a limited time, save even more on select styles.\nSave hours every week, automatically.")).toEqual(["Save hours every week, automatically."]);
-    expect(findProblems("Why is the probe more expensive than others?\nIt can easily survive messy kitchens.\nTired of messy spreadsheets?")).toEqual(["Tired of messy spreadsheets?"]);
+    expect(findProblems("Why is the probe more expensive than others?\nIt can easily survive messy kitchens.\nFor a scale, is it expensive, yes.\nThis expensive hunk of plastic is especially disappointing.\nTired of messy spreadsheets?")).toEqual(["Tired of messy spreadsheets?"]);
     expect(findUseCases("Ideal for wielding in a variety of tasks. Great for organizing.")).toEqual(["organizing"]);
   });
 
   it("takes features from the product, not from the cart drawer or a long sentence", () => {
     const html = `<h2>Your Cart</h2><ul><li>Shop For Home</li><li>Commercial Food</li></ul><h2>Country/Region</h2><ul><li>USD $</li></ul>
       <h2>The pack that has everything you need for the journey, from the gate to the hotel</h2><ul><li>Active Backpack Regular price From $78</li><li>Compare backpacks</li></ul>
-      <h1>Dasher</h1><ul><li>Oops! Something went wrong.</li><li>Best for</li><li>Plush memory foam insole for extra comfort and bounce</li><li>Integrated magnets</li></ul>`;
+      <h1>Dasher</h1><ul><li>Oops! Something went wrong.</li><li>Best for</li><li>Select a size</li><li>In Stock, Ready to Ship</li><li>THE DETAILS</li><li>Plush memory foam insole for extra comfort and bounce</li><li>Integrated magnets</li></ul>`;
     const f = extractFacts([{ id: "file:p", kind: "document", origin: "p", text: "", warnings: [], html }]);
     expect(f.features.map((x) => x.value)).toEqual(["Plush memory foam insole for extra comfort and bounce", "Integrated magnets"]);
   });
