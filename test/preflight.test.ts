@@ -454,6 +454,8 @@ describe("review fixes", () => {
     const zeroCents = "Starter plan\nSubtotal: $0.00/month\nPro $10/month";
     expect(inferPricingModel(zeroCents, findPriceTiers(zeroCents))).toBe("freemium");
     expect(findPriceTiers("Per item $0.50").map((t) => t.price)).toEqual(["$0.50"]);
+    const fees = "$5.00 flat rate shipping\nStandard shipping: $7.95\nFree shipping $98\n$20/month delivery box";
+    expect(findPriceTiers(fees).map((t) => t.price)).toEqual(["$98", "$20"]);
     const box = "Coffee box $20\nDelivered monthly\nAdd to cart";
     expect(inferPricingModel(box, findPriceTiers(box))).toBe("subscription");
     expect(findCompetitors("Built for teams switching from Jira.\nTrello users switch from Trello to Acme.")).toEqual(["Jira", "Trello"]);

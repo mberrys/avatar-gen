@@ -174,6 +174,10 @@ export function findPriceTiers(source: string): PriceTier[] {
       const before = line.slice(Math.max(0, start - 25), start);
       if (/^\s*(?:[kmb]\b|million|billion|raised|saved|in savings|off\b)/i.test(after)) continue;
       if (/\b(?:save[sd]?|saving|about|worth|raised|spent|over|up to|earn(?:ed)?|lost)\s*$/i.test(before)) continue;
+      // A delivery fee is not a price of the product, unlike "Free shipping $98" or "$20/month delivery box".
+      const rest = line.slice((m.index ?? 0) + m[0].length);
+      if (!m[3] && /^\s*(?:flat[- ]rate |standard |express |ground )?(?:shipping|delivery)\b/i.test(rest)) continue;
+      if (/(?<!free )\b(?:shipping|delivery)(?: fee| cost| rate)?(?: is|:| for| from)?\s*$/i.test(before)) continue;
       const name = m[1] && !/\b(only|just|from|starts?|at|for|price)\b/i.test(m[1]) ? clean(m[1]) : undefined;
       const tier: PriceTier = { price };
       if (name) tier.name = name;
