@@ -159,7 +159,7 @@ const PRICE_RE =
 
 /** An empty cart's "Subtotal: $0.00" is not a free plan. */
 const EMPTY_CART =
-  /\b(?:subtotal|(?:cart|estimated|order) total|cart|items?)\W{0,12}(?:US)?[$€£¥]\s?0(?:[.,]00)?(?!\d|\s*(?:\/|per\b|a month))|(?:US)?[$€£¥]\s?0[.,]00\W{0,12}(?=(?:view (?:cart|bag)|check ?out)\b)/gi;
+  /\b(?:subtotal|(?:cart|estimated|order) total|cart|items?)\W{0,12}(?:US)?[$€£¥]\s?0(?:[.,]00)?(?![.,]?\d|\s*(?:\/|per\b|a month))|(?:US)?[$€£¥]\s?0[.,]00\W{0,12}(?=(?:view (?:cart|bag)|check ?out)\b)/gi;
 
 export function findPriceTiers(source: string): PriceTier[] {
   const text = source.replace(EMPTY_CART, " ");
