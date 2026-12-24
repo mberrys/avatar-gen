@@ -84,7 +84,7 @@ const NOT_A_PROBLEM =
   /^(?:why|is|which|how|what|does|can|will)\b.*\b(?:expensive|price|cost)\b.*\?$|\b(?:(?:less|more) expensive (?:options?|than)|isn['\u2019]t expensive|get what you pay|annoyance|is it expensive|disappoint\w*|(?:easily|can) (?:\w+ )?(?:handles?|survives?|withstands?)|built for (?:messy|tough|harsh|busy)|rated to)\b/i;
 /** Sale banners and billing rules say "save" and "increase" without naming a benefit. */
 const NOT_A_BENEFIT =
-  /\bsave (?:up to )?\d+% (?:on|off|with)\b|\bsave up to \d+%$|\b\d+% off\b|\bsave (?:even more )?on\b|\blimited time\b|\bbundle (?:&|and) save\b|\b(?:billing cycle|paid (?:seats?|subscription)|renews? automatically|amount due|refund policy|(?:receive|request|get|eligible for) (?:a )?(?:full |partial )?refund)\b/i;
+  /\b(?:inexcusable|unacceptable|\d+x AAA?)\b|\bsave (?:up to )?\d+% (?:on|off|with)\b|\bsave up to \d+%$|\b\d+% off\b|\bsave (?:even more )?on\b|\blimited time\b|\bbundle (?:&|and) save\b|\b(?:billing cycle|paid (?:seats?|subscription)|renews? automatically|amount due|refund policy|(?:receive|request|get|eligible for) (?:a )?(?:full |partial )?refund)\b/i;
 
 export function findProblems(text: string): string[] {
   return sentences(text).filter((s) => PROBLEM_RE.test(s) && !NOT_A_PROBLEM.test(s) && wordCount(s) <= 30);
