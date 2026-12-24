@@ -161,10 +161,15 @@ const PRICE_RE =
 const EMPTY_CART =
   /\b(?:subtotal|(?:cart|estimated|order) total|cart|items?)\W{0,12}(?:US)?[$€£¥]\s?0(?:[.,]00)?(?![.,]?\d|\s*(?:\/|per\b|a month))|(?:US)?[$€£¥]\s?0[.,]00\W{0,12}(?=(?:view (?:cart|bag)|check ?out)\b)/gi;
 
+const DELIVERY_LINE = /^\s*(?:(?:standard|express|estimated|flat[- ]rate|ground) )?(?:shipping|delivery)(?: fee| cost| rate)?\s*:?\s*$/i;
+
 export function findPriceTiers(source: string): PriceTier[] {
   const text = source.replace(EMPTY_CART, " ");
   const tiers: PriceTier[] = [];
-  for (const line of text.split(/\r?\n/)) {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  for (const [i, line] of lines.entries()) {
+    // A cart lists "Shipping" on one line and its fee alone on the next.
+    if (DELIVERY_LINE.test(lines[i - 1] ?? "") && /^\s*(?:US)?[$€£¥]\s?[\d.,]+\s*$/.test(line)) continue;
     for (const m of line.matchAll(PRICE_RE)) {
       const price = clean(m[2] ?? "");
       if (!price) continue;
@@ -286,10 +291,11 @@ export function findCompetitors(text: string): string[] {
       const before = text.slice(Math.max(0, m.index - 60), m.index).split(/[.!?\n]/).pop()!;
       // "Does Thermapen NANO replace Thermapen ONE?" and "for Baking vs BBQ" compare a brand's own things.
       const question = /^\s*(?:does|do|is|will|can|which|should|how)\b/i.test(before);
-      if (question && before.split(/\s+/).includes(name.split(" ")[0]!)) continue;
+      const compares = question || /^(?:compared|vs?\b|versus)/i.test(m[0]);
+      if (compares && before.split(/\s+/).includes(name.split(" ")[0]!)) continue;
       if (question && /^v/i.test(m[0]) && /\bfor \w+\s*$/.test(before)) continue;
       if (/^(?:cheaper|other|regular|standard|ordinary|conventional|typical)\b/i.test(name)) continue;
-      if (name && !NOT_A_BRAND.test(name) && !/\.\s/.test(name)) out.push(name);
+      if (name.length > 1 && !NOT_A_BRAND.test(name) && !/\.\s/.test(name)) out.push(name);
     }
   }
   return out;

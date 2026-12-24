@@ -456,6 +456,9 @@ describe("review fixes", () => {
     expect(findPriceTiers("Per item $0.50").map((t) => t.price)).toEqual(["$0.50"]);
     const fees = "$5.00 flat rate shipping\nStandard shipping: $7.95\nFree shipping $98\n$20/month delivery box";
     expect(findPriceTiers(fees).map((t) => t.price)).toEqual(["$98", "$20"]);
+    expect(findPriceTiers("Shipping\n$5.00\nSubtotal\n$100").map((t) => t.price)).toEqual(["$100"]);
+    expect(findCompetitors("Based on measured results with Koda 12 compared to Koda 2.")).toEqual([]);
+    expect(findCompetitors("Faster than Jira, compared to I.\nMeasure")).not.toContain("I");
     const box = "Coffee box $20\nDelivered monthly\nAdd to cart";
     expect(inferPricingModel(box, findPriceTiers(box))).toBe("subscription");
     expect(findCompetitors("Built for teams switching from Jira.\nTrello users switch from Trello to Acme.")).toEqual(["Jira", "Trello"]);
@@ -463,7 +466,7 @@ describe("review fixes", () => {
   });
 
   it("takes features from the product, not from the cart drawer or a long sentence", () => {
-    const html = `<h2>Your Cart</h2><ul><li>Shop For Home</li><li>Commercial Food</li></ul><h2>Country/Region</h2><ul><li>USD $</li></ul>
+    const html = `<h2>Your Cart</h2><ul><li>Shop For Home</li><li>Commercial Food</li></ul><h2>Cart (0)</h2><ul><li>Shop Socks</li></ul><h2>Added to Cart</h2><ul><li>Season of Giving</li></ul><h2>Country/Region</h2><ul><li>USD $</li></ul>
       <h2>The pack that has everything you need for the journey, from the gate to the hotel</h2><ul><li>Active Backpack Regular price From $78</li><li>Compare backpacks</li></ul>
       <h1>Dasher</h1><ul><li>Oops! Something went wrong.</li><li>Best for</li><li>Select a size</li><li>In Stock, Ready to Ship</li><li>THE DETAILS</li><li>Plush memory foam insole for extra comfort and bounce</li><li>Integrated magnets</li></ul>`;
     const f = extractFacts([{ id: "file:p", kind: "document", origin: "p", text: "", warnings: [], html }]);
