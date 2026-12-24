@@ -442,6 +442,21 @@ describe("review fixes", () => {
     expect(findUseCases("Ideal for wielding in a variety of tasks. Great for organizing.")).toEqual(["organizing"]);
   });
 
+  it("keeps real facts that look like shop furniture", () => {
+    const html = `<h2>Search features</h2><ul><li>Typo tolerance</li><li>Compare datasets</li><li>Join tables</li></ul><h2>Currency and language support</h2><ul><li>Pay in 30 currencies</li></ul>`;
+    const f = extractFacts([{ id: "file:p", kind: "document", origin: "p", text: "", warnings: [], html }]);
+    expect(f.features.map((x) => x.value)).toEqual(expect.arrayContaining(["Typo tolerance", "Compare datasets", "Join tables"]));
+    expect(findProblems("Why is invoicing so tedious?\nBuilt for teams tired of messy spreadsheets.")).toHaveLength(2);
+    expect(findBenefits("Automatically create your invoices.\nProcess refunds faster.")).toHaveLength(2);
+    expect(findUseCases("Ideal for meditation in small spaces. Ideal for charging phones. Ideal for storing Thermapen.")).toEqual(["meditation", "charging phones"]);
+    const free = "Starter plan\nTotal: $0/month\nPro $10/month";
+    expect(inferPricingModel(free, findPriceTiers(free))).toBe("freemium");
+    const box = "Coffee box $20\nDelivered monthly\nAdd to cart";
+    expect(inferPricingModel(box, findPriceTiers(box))).toBe("subscription");
+    expect(findCompetitors("Built for teams switching from Jira.\nTrello users switch from Trello to Acme.")).toEqual(["Jira", "Trello"]);
+    expect(findSocialProof("Trusted by Microsoft\nTrusted by engineers at\nTrusted by top teams")).toEqual(["Trusted by Microsoft"]);
+  });
+
   it("takes features from the product, not from the cart drawer or a long sentence", () => {
     const html = `<h2>Your Cart</h2><ul><li>Shop For Home</li><li>Commercial Food</li></ul><h2>Country/Region</h2><ul><li>USD $</li></ul>
       <h2>The pack that has everything you need for the journey, from the gate to the hotel</h2><ul><li>Active Backpack Regular price From $78</li><li>Compare backpacks</li></ul>
