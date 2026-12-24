@@ -55,9 +55,10 @@ const DEFAULT_TEMPERATURE = 0.7;
 /**
  * DeepSeek reasons before it answers, and the reasoning counts against max_tokens. With the
  * schema-2 rules it used all of 8,000 on a live run (on.com) before writing any json, so the
- * default leaves room for long reasoning; you pay only for tokens actually generated.
+ * default leaves room for long reasoning. Schema 5 answers took about 25,000 on a good run and two of
+ * three Notion personas hit 32,000, so it is twice that; you pay only for tokens actually generated.
  */
-export const DEFAULT_MAX_TOKENS = 32000;
+export const DEFAULT_MAX_TOKENS = 64000;
 
 export const emptyUsage = (): Usage => ({ promptTokens: 0, completionTokens: 0, calls: 0 });
 

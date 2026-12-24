@@ -84,7 +84,7 @@ describe("persona generation", () => {
     expect(v.product).toEqual({ name: "Tracewell", factsHash: run.report.factsHash });
     expect(v.usage).toEqual({ promptTokens: 100, completionTokens: 50, calls: 1, listCostUsd: 0.001, billing: "go" });
     // Room for DeepSeek's reasoning: 8,000 ran out before any json on a live run.
-    expect(client.bodies[0]).toMatchObject({ response_format: { type: "json_object" }, max_tokens: 32000 });
+    expect(client.bodies[0]).toMatchObject({ response_format: { type: "json_object" }, max_tokens: 64000 });
     const user = client.calls[0]![1]!.content;
     expect(user).toContain("Tracewell");
     expect(user).toContain("skew senior");
@@ -123,7 +123,7 @@ describe("persona generation", () => {
   it("asks once more when the model reasoned without writing an answer, and counts both calls", async () => {
     const v = await generatePersona(fakeChat("", JSON.stringify(PERSONA)).llm, await ready());
     expect(v.usage).toMatchObject({ calls: 2, completionTokens: 100, listCostUsd: 0.002 });
-    expect(v.warnings?.join()).toMatch(/32000 tokens/);
+    expect(v.warnings?.join()).toMatch(/64000 tokens/);
     const err = await generatePersona(fakeChat("", "").llm, await ready()).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PersonaOutputError);
     expect((err as PersonaOutputError).usage.calls).toBe(2);
@@ -570,9 +570,9 @@ describe("spending profile", () => {
     const run = await ready();
     const client = fakeChat(JSON.stringify(FRAME), ...Array.from({ length: 3 }, () => JSON.stringify(PERSONA)));
     const drafts = await generatePersonaSet(client.llm, run, { setId: "set_test" });
-    expect(drafts.map((d) => d.set!.cell.spendingStyle)).toEqual(["unconflicted", "tightwad", "spendthrift"]);
+    expect(drafts.map((d) => d.set!.cell.spendingStyle)).toEqual(["spendthrift", "tightwad", "unconflicted"]);
     expect(client.calls[2]![1]!.content).toContain('spending style "tightwad"');
-    expect(drafts[0]!.warnings?.join("\n") ?? "").not.toMatch(/built for spendingStyle/);
+    expect(drafts[2]!.warnings?.join("\n") ?? "").not.toMatch(/built for spendingStyle/);
     expect(drafts[1]!.warnings?.join("\n")).toMatch(/built for spendingStyle "tightwad" but came out "unconflicted"/);
   });
 
