@@ -14,6 +14,7 @@ import { assemblePersonaAvatar } from "./avatar/assemble.js";
 import { MissingPartsError } from "./avatar/kit.js";
 import { avatarPage, renderStills } from "./avatar/page.js";
 import type { PersonaVersion } from "./persona/schema.js";
+import { withProductBackdrop } from "./web/library.js";
 import { DEFAULT_PORT, startWeb } from "./web/server.js";
 
 const HELP = `avatar-gen — product personas and claymation avatar specs
@@ -241,7 +242,9 @@ async function avatar(ref: string | undefined, values: Values): Promise<number> 
     process.stderr.write("avatar needs a persona folder or version file\n");
     return 64;
   }
-  const v = await loadVersion(ref);
+  // A folder, a folder@version or a version file: the personas saved beside it set the backdrop.
+  const folder = resolve(ref.endsWith(".json") ? dirname(ref) : ref.replace(/@\d+$/, ""));
+  const [v] = (await withProductBackdrop(dirname(folder), [await loadVersion(ref)])) as [PersonaVersion];
   try {
     const built = await assemblePersonaAvatar(v, { idleClipSec: 10 });
     const title = v.persona.name;

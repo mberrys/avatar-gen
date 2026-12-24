@@ -262,9 +262,13 @@ npm run web -- --root personas-on --port 5000
    (until the server is restarted). A run can
    only start from a check that passed, and a double click joins the run under way.
 3. **See them side by side**, with avatars idling, then open one for every field. Each claim shows
-   its label (stated, inferred, category norm, hypothesis) and opens to its evidence.
+   its label (stated, inferred, category norm, hypothesis) and opens to its evidence. "How to read
+   a report" shows every graphic in every state.
 4. **Revise and compare.** A revision re-reads the inputs for free, then writes the next version.
    The comparison matches list items by what they say and marks the words that changed.
+5. **Share a report.** "Save as a file" on a persona, a set or a comparison saves what is on screen
+   as one .html file with its pictures and fonts inside. It opens without the app, holds no script,
+   and prints to PDF.
 
 It uses the same `personas/` folder and the same code as the command line, so the two mix freely.
 Uploads and typed facts are kept in `personas/_inputs/`, because a revision reads them again.
@@ -273,8 +277,17 @@ An avatar whose parts are not modelled yet shows what is missing instead of a pi
 It listens on this computer only and refuses requests from other sites, because it has no sign-in
 and can spend money. Sharing it with a team needs hosting with a sign-in in front, which is not built.
 
-`src/web/fields.ts` lists what a persona shows; the profile, the set and the comparison all draw
-from it, so a new persona field needs one line there.
+### One report format
+
+`src/report/model.ts` lists what a report says: ten sections, always in the same order. The persona,
+set and comparison pages, the saved file and the terminal all read it, so a new persona field needs
+one line there. The kind of value picks the graphic (level, scale, balance or choice), and
+`src/web/client/graphics.ts` draws each graphic once. What an older persona lacks, or the inputs did
+not say, is named and not left out.
+
+Reports on one product share one backdrop, the one its earliest saved persona was given. It is
+applied when shown: the saved files keep the colour the model picked. A request to change the
+backdrop in a revision therefore does not show.
 
 ## Layout
 
@@ -288,7 +301,8 @@ src/
   motion/      which idle clips play and when
   avatar/      kit.ts (parts index), colors.ts, assemble.ts (persona → .glb), rig.ts, clips.ts, motion.ts (pose at time t), page.ts (standalone page, stills)
   viewer/      Three.js player
-  web/         server.ts, runs.ts (checks and paid runs), fields.ts (what a persona shows), diff.ts, client/ (the pages)
+  report/      model.ts (what every report says, and in what order)
+  web/         server.ts, runs.ts (checks and paid runs), library.ts, diff.ts, client/ (the pages)
   pipeline.ts  prepareRun(): intake → facts → preflight
   cli.ts
 test/          vitest suites + fixtures (fake site, metadata, md, pdf, a real persona)

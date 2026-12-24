@@ -1,120 +1,77 @@
-import type { PersonaVersion, Provenance } from "./schema.js";
-import { AXIS_NAMES, axisWord } from "./personality.js";
-import { provenanceMix } from "./validate.js";
+import { ABSENT, FORCES, NOTHING_ON_PAGE, NO_LABEL, PROVENANCE_WORDS, backing, personaSections, type Graphic, type Row, type Section } from "../report/model.js";
+import type { PersonaVersion } from "./schema.js";
 
-const trimDot = (s: string) => s.replace(/\.$/, "");
-const dots = (n: number) => "●".repeat(n) + "○".repeat(5 - n);
-const TAG: Record<Provenance, string> = { stated: "stated", inferred: "inferred", "category-norm": "norm", hypothesis: "HYPOTHESIS" };
-/** Versions from before provenance existed say so, rather than borrowing support they never had. */
-const tag = (p?: Provenance) => `[${p ? TAG[p] : "unlabelled"}]`;
-const orDash = (s: string | null | undefined) => s ?? "—";
+const steps = (n: number, at: number | null) => Array.from({ length: n }, (_, i) => (i === at ? "●" : "○")).join("─");
 
-/** Plain-text view of one persona version for the terminal. */
+/** The graphics of the web pages, in one line of text. The value itself is always beside them. */
+export function graphicText(g: Graphic): string {
+  if (g.kind === "level") return "●".repeat(g.value) + "○".repeat(5 - g.value);
+  if (g.kind === "scale") return `${g.ends[0]} ${steps(g.steps, g.at)} ${g.ends[1]}`;
+  if (g.kind === "balance") return `${g.ends[0]} ${steps(5, g.at)} ${g.ends[1]}`;
+  return `(${[g.main, ...g.also].join(", ")})`;
+}
+
+const tag = (r: Row) => (r.claim ? ` [${r.provenance ? PROVENANCE_WORDS[r.provenance].word : NO_LABEL}]` : "");
+
+function sectionLines(s: Section): string[] {
+  const out = ["", s.title.toUpperCase()];
+  if (s.note) out.push(`  ${s.note}`);
+  if (s.absent) return [...out, `  ${ABSENT}`];
+  if (s.id === "forces") {
+    for (const f of FORCES) {
+      const items = s.rows.filter((r) => r.list === f.list);
+      out.push(`  ${f.label}:`, ...(items.length ? items.map((r) => `    - ${r.text}`) : [`    ${NOTHING_ON_PAGE}`]));
+    }
+    return out;
+  }
+  let group: string | undefined;
+  s.rows.forEach((r, i) => {
+    if (r.group && r.group !== group) out.push(`  ${r.group}:`);
+    group = r.group;
+    // A choice shows the value itself where the value is the choice.
+    const drawn = r.graphic && !(r.graphic.kind === "choice" && r.text.startsWith(r.graphic.main)) ? `  ${graphicText(r.graphic)}` : "";
+    if (!r.label) out.push(`  ${graphicText(r.graphic!)}${tag(r)} ${r.text}`);
+    else if (r.list) {
+      // A list with no labels says so once, not on every line.
+      const bare = r.claim && !r.provenance;
+      if (r.label !== s.rows[i - 1]?.label) out.push(`  ${r.label}${bare ? tag(r) : ""}:`);
+      out.push(`    -${bare ? "" : tag(r)} ${r.text}${drawn}`);
+    } else out.push(`  ${r.label}${tag(r)}: ${r.text}${drawn}`);
+    if (r.detail) out.push(`      ${r.detail}`);
+  });
+  if (s.unknown.length) out.push(`  Not known from the inputs: ${s.unknown.join(", ")}.`);
+  return out;
+}
+
+/** Plain-text report of one persona version for the terminal. */
 export function formatPersona(v: PersonaVersion): string {
   const p = v.persona;
   const a = p.avatar;
-  const c = p.consumption;
-  const s = p.segmentation;
-  const d = p.demographics;
-  const m = p.spending;
-  const t = p.personality;
-  const claims = [...p.interests, ...c.beliefs, ...(s ? [s.situation, s.job, ...s.outcomes, s.involvement, s.risk, s.priceOrientation, s.adoption, s.categoryUsage] : []), ...(m ? [m.purchaseHistory, m.rhythm, m.budget, m.style, ...m.whatWouldChangeIt] : []), ...(t ? [t] : [])];
-  const mix = provenanceMix(claims);
-  const mixLine = Object.entries(mix).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(", ");
-
-  const lines = [
+  const b = backing(p);
+  return [
     `${p.name} · ${p.archetype}  (v${v.version}${v.parentVersion ? ` from v${v.parentVersion}` : ""}, ${v.personaId})`,
     ...(v.set ? [`Persona ${v.set.index + 1} of ${v.set.of} in ${v.set.setId}`] : []),
-    `AI-generated hypothesis: validate before acting. Claims: ${mixLine}.`,
     `“${p.tagline}”`,
     "",
     p.summary,
-    `${orDash(d.ageRange)} · ${orDash(d.occupation)} · ${orDash(d.lifeStage)} · ${orDash(d.setting)} ${tag(d.provenance)}`,
-    ...(p.claimedAudience ? [`Seller's target audience (a claim): ${p.claimedAudience}`] : []),
-  ];
-
-  if (s) {
-    lines.push(
-      "",
-      "BUYING SITUATION",
-      `  ${tag(s.situation.provenance)} ${s.situation.trigger}`,
-      ...[["when", s.situation.when], ["where", s.situation.where], ["with", s.situation.withWhom]]
-        .filter(([, x]) => x)
-        .map(([k, x]) => `    ${k}: ${x}`),
-      `    today: ${s.situation.currentAlternative}`,
-      `  Job ${tag(s.job.provenance)}: ${s.job.verb} ${s.job.object} ${s.job.context} (${s.job.dimension})`,
-      ...s.outcomes.map((o) => `  Outcome ${tag(o.provenance)}: ${o.direction} ${o.metric} ${o.object}${o.addressedBy ? `  ← ${o.addressedBy}` : ""}`),
-      `  Forces (seller's claims): push ${s.forces.push.join("; ") || "—"} | pull ${s.forces.pull.join("; ") || "—"} | anxiety ${s.forces.anxiety.join("; ") || "—"} | habit ${s.forces.habit.join("; ") || "—"}`,
-      `  Involvement ${s.involvement.value} ${tag(s.involvement.provenance)} · risk ${s.risk.value.dominant}${s.risk.value.also.length ? ` (+${s.risk.value.also.join(", ")})` : ""} ${tag(s.risk.provenance)}`,
-      `  Price ${s.priceOrientation.value} ${tag(s.priceOrientation.provenance)} · adoption ${s.adoption.value} ${tag(s.adoption.provenance)} · usage ${s.categoryUsage.value} ${tag(s.categoryUsage.provenance)}`,
-      ...(s.valueEmphasis ?? []).map((x) => `  Value ${tag(x.provenance)}: ${x.value} ← ${x.consequence} ← ${x.attribute}`),
-      ...(s.b2b
-        ? [`  B2B ${tag(s.b2b.provenance)}: ${s.b2b.role}, ${s.b2b.buyClass}, ${s.b2b.buyingGroup}, career risk ${s.b2b.careerRisk}; criteria ${s.b2b.decisionCriteria.join(", ")}`,
-          ...(s.b2b.existingVendor || s.b2b.mustWorkWith?.length || s.b2b.companySize
-            ? [`    vendor today: ${orDash(s.b2b.existingVendor)}; must work with: ${s.b2b.mustWorkWith?.join(", ") || "—"}; company: ${orDash(s.b2b.companySize)}`]
-            : [])]
-        : []),
-    );
-  }
-
-  if (m) {
-    const h = m.purchaseHistory;
-    lines.push(
-      "",
-      "SPENDING (assumptions to check with real customers)",
-      `  Bought before ${tag(h.provenance)}: ${h.boughtBefore}`,
-      ...[["usual price", h.usualPrice], ["how often", h.howOften], ["last bought", h.lastBought]].filter(([, x]) => x).map(([k, x]) => `    ${k}: ${x}`),
-      `  Rhythm ${m.rhythm.value} ${tag(m.rhythm.provenance)} · style ${m.style.value} ${tag(m.style.provenance)}`,
-      `  Budget ${m.budget.level} ${tag(m.budget.provenance)}, ${m.budget.cost === "unknown" ? "cost pattern unknown" : `${m.budget.cost} cost`}: ${m.budget.note}`,
-      ...m.whatWouldChangeIt.map((x) => `  Would change it ${tag(x.provenance)}: ${x.lever}: ${x.change}`),
-    );
-  } else {
-    lines.push("", "SPENDING: none (saved before it was added; revise the persona to fill it)");
-  }
-
-  lines.push(
     "",
-    "Goals: " + p.goals.map(trimDot).join("; "),
-    "Frustrations: " + p.frustrations.map(trimDot).join("; "),
+    "AI-generated hypothesis: validate before acting.",
+    b.total ? `What backs it: ${b.counts.filter((c) => c.n).map((c) => `${c.n} ${PROVENANCE_WORDS[c.provenance].word.toLowerCase()}`).join(", ")}.` : "What backs it: saved before claims were labelled.",
+    ...(b.unlabelled.length ? [`${NO_LABEL}: ${b.unlabelled.join(", ")}.`] : []),
+    ...personaSections(p).flatMap(sectionLines),
     "",
-    "INTERESTS",
-    ...p.interests.map((i) => `  ${dots(i.intensity)} ${tag(i.provenance)} ${i.topic}: ${i.why}`),
-    "",
-    "CONSUMPTION BELIEFS",
-    ...c.beliefs.map((b) => `  ${dots(b.strength)} ${tag(b.provenance)} ${b.statement}`),
-    "",
-    "PREFERENCES",
-    `  Pricing: ${c.preferences.pricing}`,
-    `  Will pay: ${c.preferences.willingnessToPay}`,
-    `  Channels: ${c.preferences.channels.join(", ")}`,
-    `  Decides on: ${c.preferences.decisionDrivers.join(", ")}`,
-    `  Deal-breakers: ${c.preferences.dealBreakers.join(", ")}`,
-    `  Trusts: ${c.preferences.trustSignals.join(", ")}`,
-    `  Research: ${c.preferences.researchStyle}`,
-    `  Brand values: ${c.preferences.brandValues.join(", ")}`,
-    "",
-    ...(t
-      ? [
-          `PERSONALITY TYPE ${tag(t.provenance)}: ${t.type} (${t.name})`,
-          "  Inferred character detail. Not measured, and not a predictor of what this person buys.",
-          ...AXIS_NAMES.map((a) => `  ${t[a].letter} ${axisWord(a, t[a].letter)}, ${t[a].lean} lean: ${t[a].reason}`),
-        ]
-      : ["PERSONALITY TYPE: none (saved before types were added; revise the persona to infer one)"]),
-    "",
-    "AVATAR (claymation spec; identity drawn in code, styling by the model)",
+    "AVATAR SPEC (identity drawn in code, styling by the model)",
     `  ${a.material} ${a.bodyShape} body, ${a.headShape} head, skin ${a.skinTone}, ${a.hair.style} hair ${a.hair.color}, ${a.eyes} eyes, ${a.expression}`,
     ...(a.headCovering !== "none" || a.facialHair !== "none" || a.mobility !== "standing" || a.assistive.length
       ? [`  head covering: ${a.headCovering}; facial hair: ${a.facialHair}; mobility: ${a.mobility}; assistive: ${a.assistive.join(", ") || "none"}`]
       : []),
     `  ${a.outfit.pattern} ${a.outfit.top} ${a.outfit.color}; accessories: ${a.accessories.join(", ") || "none"}; prop: ${a.prop.kind} ${a.prop.color}; pose: ${a.pose}`,
     `  palette ${a.palette.primary} ${a.palette.secondary} ${a.palette.accent} on ${a.palette.background}`,
-    `  ${a.rationale}`,
     "",
     ...(v.warnings?.length ? ["CHECKS", ...v.warnings.map((w) => `  ! ${w}`), ""] : []),
     `Change: ${v.changeNote}`,
     `Model ${v.model}${v.generation ? ` · prompt ${v.generation.promptVersion}` : ""} · facts ${v.product.factsHash} · ${v.usage.calls} call(s) · ${v.usage.promptTokens} in / ${v.usage.completionTokens} out tokens` +
       (v.usage.listCostUsd !== undefined ? ` · list $${v.usage.listCostUsd.toFixed(5)}` : "") +
       (v.usage.billing ? ` (${v.usage.billing})` : ""),
-  );
-  return lines.join("\n");
+  ].join("\n");
 }

@@ -12,6 +12,7 @@ export * from "./persona/store.js";
 export * from "./persona/set.js";
 export * from "./persona/identity.js";
 export * from "./persona/validate.js";
+export * from "./report/model.js";
 export { formatPersona } from "./persona/format.js";
 export { PROMPT_VERSION, framePrompt, generatePrompt, revisePrompt, repairPrompt } from "./persona/prompt.js";
 export * from "./motion/index.js";

@@ -1,5 +1,5 @@
 import type { Persona } from "../persona/schema.js";
-import { personaSections, type Row } from "./fields.js";
+import { personaSections, type Row, type SectionId } from "../report/model.js";
 
 export interface Change {
   kind: "same" | "changed" | "added" | "removed";
@@ -7,8 +7,10 @@ export interface Change {
   after?: Row;
 }
 export interface SectionDiff {
-  id: string;
+  id: SectionId;
   title: string;
+  /** Which versions were saved before this section existed. */
+  absent: { before: boolean; after: boolean };
   changes: Change[];
 }
 export interface Piece {
@@ -32,18 +34,15 @@ export function similarity(a: string, b: string): number {
   return (2 * both) / (x.size + y.size);
 }
 
-const same = (a: Row, b: Row) => a.text === b.text && a.detail === b.detail && a.level === b.level && a.provenance === b.provenance;
+const same = (a: Row, b: Row) => a.text === b.text && a.detail === b.detail && JSON.stringify(a.graphic) === JSON.stringify(b.graphic) && a.provenance === b.provenance;
 const pair = (before: Row, after: Row): Change => ({ kind: same(before, after) ? "same" : "changed", before, after });
 
 /** What differs between two versions, in the order the profile shows it. */
 export function diffPersonas(before: Persona, after: Persona): SectionDiff[] {
-  const a = personaSections(before);
-  const b = personaSections(after);
-  const ids = [...b.map((s) => s.id), ...a.map((s) => s.id).filter((id) => !b.some((s) => s.id === id))];
-  return ids.map((id) => {
-    const old = a.find((s) => s.id === id);
-    const now = b.find((s) => s.id === id);
-    return { id, title: (now ?? old)!.title, changes: diffRows(old?.rows ?? [], now?.rows ?? []) };
+  const was = personaSections(before);
+  return personaSections(after).map((now, i) => {
+    const old = was[i]!;
+    return { id: now.id, title: now.title, absent: { before: !!old.absent, after: !!now.absent }, changes: diffRows(old.rows, now.rows) };
   });
 }
 
