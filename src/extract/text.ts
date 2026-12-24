@@ -79,12 +79,19 @@ const BENEFIT_RE =
   /\b(save[sd]?|faster|easier|effortless\w*|boost\w*|grow\w*|increase[sd]?|reduce[sd]?|cut\b|in (?:minutes|seconds)|instantly|automatically|peace of mind|never (?:miss|lose|forget)|stay (?:on top|organi[sz]ed|in sync)|so you can|more time|less time|10x|2x)\b/i;
 const USE_CASE_RE = /\b(?:use (?:it|\w+) (?:to|for)|perfect for|great for|ideal for|works for)\s+([^.!?\n]{4,80})/gi;
 
+/** Questions about the product, reviews of its price, and toughness claims use the same words as a buyer's problem. */
+const NOT_A_PROBLEM =
+  /^(?:why|is|which|how|what|does|can|will)\b.*\?$|\b(?:(?:less|more) expensive (?:options?|than)|isn['\u2019]t expensive|get what you pay|annoyance|(?:easily|can) (?:\w+ )?(?:handles?|survives?|withstands?)|built for|rated to)\b/i;
+/** Sale banners and billing rules say "save" and "increase" without naming a benefit. */
+const NOT_A_BENEFIT =
+  /\bsave (?:up to )?\d+% (?:on|off|with)\b|\bsave up to \d+%$|\b\d+% off\b|\bsave (?:even more )?on\b|\blimited time\b|\bbundle (?:&|and) save\b|\b(?:billing cycle|paid (?:seats?|subscription)|renews? automatically|amount due|refund(?:s|ed)?|invoices?)\b/i;
+
 export function findProblems(text: string): string[] {
-  return sentences(text).filter((s) => PROBLEM_RE.test(s) && wordCount(s) <= 30);
+  return sentences(text).filter((s) => PROBLEM_RE.test(s) && !NOT_A_PROBLEM.test(s) && wordCount(s) <= 30);
 }
 
 export function findBenefits(text: string): string[] {
-  return sentences(text).filter((s) => BENEFIT_RE.test(s) && wordCount(s) <= 25);
+  return sentences(text).filter((s) => BENEFIT_RE.test(s) && !NOT_A_BENEFIT.test(s) && wordCount(s) <= 25);
 }
 
 export function findUseCases(text: string): string[] {
@@ -95,6 +102,8 @@ export function findUseCases(text: string): string[] {
     if (/^(?:of|my|our|me|us|this|that|it|its|person|someone|anyone|those)\b/i.test(p)) continue;
     if (p && asActivities(p).length) continue; // findActivities lists these one by one
     // "The counter" is a place or a part, while "meditation" is a use. "It" means advice about the product.
+    // "Ideal for wielding in a variety of tasks" and "for storing Thermapen" are about the item, not a use of it.
+    if ((wordCount(p) < 2 && wordCount(m[1]!) > 2) || /^(?:storing|hanging|mounting|cleaning|charging)\b/i.test(p)) continue;
     if ((wordCount(p) < 2 && /^(?:the|an?|your)\s/i.test(m[1]!)) || /\bit\b/i.test(p)) continue;
     if (p && wordCount(p) <= 12 && !ROLE_WORDS.test(p.split(" ")[0] ?? "")) out.push(p);
   }
@@ -126,7 +135,7 @@ function asActivities(phrase: string): string[] {
   });
 }
 
-const USE_LABEL = /^(?:(?:best|great|perfect|ideal|good|made|designed|recommended) for|(?:shop by )?(?:activit(?:y|ies)|occasions?|sports?))\s*:?$/i;
+export const USE_LABEL = /^(?:(?:best|great|perfect|ideal|good|made|designed|recommended) for|(?:shop by )?(?:activit(?:y|ies)|occasions?|sports?))\s*:?$/i;
 
 /** What a product is for, where the page says so outright: "for work and travel", or a "Best for" label over a list. */
 export function findActivities(text: string): string[] {
@@ -148,7 +157,12 @@ export function findActivities(text: string): string[] {
 const PRICE_RE =
   /(?:([A-Z][\w+ ]{1,20}?)\s*[:\-–]?\s*)?((?:US)?[$€£¥]\s?\d{1,3}(?:,\d{3})+(?:\.\d{2})?(?![.,]?\d)|(?:US)?[$€£¥]\s?\d{1,6}(?:[.,]\d{2})?(?![.,]?\d)|\d{1,3}(?:,\d{3})+(?:\.\d{2})?\s?(?:USD|EUR|GBP)|\d{1,6}(?:[.,]\d{2})?\s?(?:USD|EUR|GBP))\s*(?:\/|per\s+|a\s+)?\s*(mo(?:nth)?|yr|year|annum|week|user(?:\/mo(?:nth)?)?|seat(?:\/mo(?:nth)?)?|member|one[- ]time|lifetime)?\b/g;
 
-export function findPriceTiers(text: string): PriceTier[] {
+/** An empty cart's "Subtotal: $0.00" is not a free plan. */
+const EMPTY_CART =
+  /\b(?:(?:sub)?total|cart|items?)\W{0,12}(?:US)?[$€£¥]\s?0(?:[.,]00)?(?!\d)|(?:US)?[$€£¥]\s?0[.,]00\W{0,12}(?=(?:view (?:cart|bag)|check ?out)\b)/gi;
+
+export function findPriceTiers(source: string): PriceTier[] {
+  const text = source.replace(EMPTY_CART, " ");
   const tiers: PriceTier[] = [];
   for (const line of text.split(/\r?\n/)) {
     for (const m of line.matchAll(PRICE_RE)) {
@@ -179,7 +193,9 @@ function normalizePeriod(p: string): string {
 }
 
 export function inferPricingModel(text: string, tiers: PriceTier[]): PricingModel {
-  const t = text.toLowerCase();
+  const t = text.replace(EMPTY_CART, " ").toLowerCase();
+  // A shop page talks of "2.4 pounds per year"; there a period only counts beside a price or a subscription.
+  const shop = /\badd to (?:cart|bag|basket)\b|\bview cart\b|\bcheck ?out\b/.test(t);
   const zeroTier = tiers.some((x) => /^\D*0(?:[.,]00)?\D*$/.test(x.price));
   const hasFree = zeroTier ||
     /\bfree (?:\w+ )?(?:forever|plan|tier|version)\b|\$0\b|\bfree to (?:use|download|play)\b|\b(?:100%|completely|totally) free\b/.test(t);
@@ -187,7 +203,7 @@ export function inferPricingModel(text: string, tiers: PriceTier[]): PricingMode
   const usage = /\bpay[- ]as[- ]you[- ]go\b|\bper (?:request|call|token|gb|api call|1,?000)\b|\busage[- ]based\b|\bmetered\b/.test(t);
   const oneTime = /\bone[- ]time (?:payment|purchase|fee)\b|\blifetime (?:access|deal|license)\b|\bpay once\b/.test(t) ||
     tiers.some((x) => x.period === "one-time");
-  const recurring = /\b(?:per|a|\/)\s?(?:month|mo|year|yr)\b|\bmonthly\b|\bannually\b|\bsubscription\b|\bbilled (?:monthly|yearly|annually)\b/.test(t) ||
+  const recurring = (shop ? /\bsubscription\b|\bbilled (?:monthly|yearly|annually)\b/ : /\b(?:per|a|\/)\s?(?:month|mo|year|yr)\b|\bmonthly\b|\bannually\b|\bsubscription\b|\bbilled (?:monthly|yearly|annually)\b/).test(t) ||
     tiers.some((x) => x.period === "month" || x.period === "year");
   const enterprise = /\bcontact (?:sales|us for pricing)\b|\bcustom pricing\b|\brequest a (?:quote|demo)\b/.test(t);
   const paid = tiers.some((x) => !/^\D*0(?:[.,]00)?\D*$/.test(x.price));
@@ -262,7 +278,11 @@ export function findCompetitors(text: string): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(COMPETITOR_RE)) {
     for (const part of (m[1] ?? "").split(/,\s*|\s+(?:or|and)\s+/)) {
-      const name = clean(part);
+      const name = clean(part).replace(/\.$/, "");
+      const before = text.slice(Math.max(0, m.index - 60), m.index).split(/[.!?\n]/).pop()!;
+      // "Does Thermapen NANO replace Thermapen ONE?" and "for Baking vs BBQ" compare a brand's own things.
+      if (before.split(/\s+/).includes(name.split(" ")[0]!) || /\bfor \w+\s*$/.test(before)) continue;
+      if (/^(?:cheaper|other|regular|standard|ordinary|conventional|typical)\b/i.test(name)) continue;
       if (name && !NOT_A_BRAND.test(name) && !/\.\s/.test(name)) out.push(name);
     }
   }
@@ -270,14 +290,14 @@ export function findCompetitors(text: string): string[] {
 }
 
 const SOCIAL_RE =
-  /\b(trusted by|used by|loved by|join(?:ed)?\s+[\d,.]+[km+]*|[\d,.]+[km+]*\s+(?:users|customers|teams|downloads|reviews)|rated\s+[\d.]+|[\d.]+\s*(?:\/\s*5|stars?)|as seen (?:in|on)|featured (?:in|on))\b/i;
+  /\b(trusted by|used by (?!your\b|our\b|this\b)|loved by|join(?:ed)?\s+[\d,.]+[km+]*|\d[\d,.]*[km+]*\s+(?:users|customers|teams|downloads|reviews)|rated\s+[\d.]+|[\d.]+\s*(?:\/\s*5|stars?)|as seen (?:in|on)|featured (?:in|on))\b/i;
 
 /** Consent and privacy wording that slips past the HTML stripping (text documents, inline banners). */
 // "cookies" alone is not a consent banner: a bakery's reviews talk about cookies too.
 const CONSENT_RE = /\b((?:we|this (?:site|website)|our (?:site|website|partners)) uses? cookies|(?:accept|reject|allow|manage|necessary|essential) (?:all )?cookies|cookies? (?:policy|settings|preferences|notice)|consent|privacy (?:policy|settings|choices)|opt[- ]out|personali[sz]ed ads|third[- ]party partners|profile of your interests)\b/i;
 
 export function findSocialProof(text: string): string[] {
-  return sentences(text).filter((s) => SOCIAL_RE.test(s) && !CONSENT_RE.test(s) && wordCount(s) <= 25);
+  return sentences(text).filter((s) => SOCIAL_RE.test(s) && !/^(?:trusted|used|loved) by (?:[a-z]+ ){0,3}[a-z]+$/i.test(s) && !CONSENT_RE.test(s) && wordCount(s) <= 25);
 }
 
 // ---------- brand voice and category ----------

@@ -3,6 +3,7 @@ import { PricingModel as PricingModelSchema } from "../types.js";
 import { extractHtmlSignals, clean, wordCount, type Section } from "./html.js";
 import {
   ROLE_WORDS,
+  USE_LABEL,
   findActivities,
   findAudience,
   findCatalogUses,
@@ -232,11 +233,16 @@ function pricingFromMetadata(p: unknown): PriceTier[] {
   return out;
 }
 
-const FEATURE_HEADING = /feature|what you get|everything you need|capabilit|how it works|why |tools|what (?:it|we) do|benefits|toolkit|includes/i;
+const FEATURE_HEADING = /\bfeatures?\b|what you get|everything you need|capabilit|how it works|why |tools|what (?:it|we) do|benefits|toolkit|includes/i;
 const USECASE_HEADING = /use cases?|solutions|perfect for|great for|(?<!\b(?:right|best) )for (?:teams|you)\b|ways to use|what (?:people|teams) use it for/i;
 const AUDIENCE_HEADING = /who (?:it'?s|this is|we'?re) for|built for|made for|designed for/i;
 const PAGE_CHROME =
   /^(?:table of contents|reading time|read more|learn more|sign (?:in|up)|log ?in|get started|contact(?: us)?|privacy|terms|cookies?|blog|careers|resources|documentation|related|share this|on this page|skip to|open in |copy (?:link|url|code|page|text|markdown|svg|logo|to|as)\b|shop (?:all|now|by|men|women|kids|the)|you may also like|recently viewed|most relevant|filters?(?:$|:| by| and sort| & sort)|sort(?:$|:| by)|quick (?:view|add|shop)|add to |size guide|(?:customer|community|success) stories)/i;
+/** Cart drawers, country pickers and sign-up forms hold short items too. */
+const CHROME_HEADING = /\b(?:cart|bag is empty|country|region|currency|language|shipping to|newsletter|subscribe|sign up|menu|search)\b/i;
+const NOT_A_FEATURE =
+  /[{}]|[$€£¥]\s?\d|^[A-Z]{3} [$€£¥]|\bshop (?:men|women|kids|all|now|for)\b|^(?:notify me|oops|it['\u2019]?s official|where are we|you['\u2019]re now|country of origin|free (?:shipping|returns)|compare |all \w+$|weight:|join\b)|\blog ?in\b|\?$/i;
+const isFeature = (i: string) => !PAGE_CHROME.test(i) && !NOT_A_FEATURE.test(i) && !USE_LABEL.test(i);
 const PROBLEM_HEADING = /problem|struggle|pain|sound familiar|the old way|tired of/i;
 
 function fromHtml(b: FactBuilder, html: string, src: SourceDoc, scale = 1) {
@@ -306,10 +312,13 @@ function fromSections(b: FactBuilder, sections: Section[], id: string) {
   const { prominent: P, weak: W } = CONFIDENCE;
   let sawFeatureSection = false;
   for (const sec of sections) {
+    if (CHROME_HEADING.test(sec.heading) && wordCount(sec.heading) <= 6) continue;
     const items = sec.items.filter((i) => wordCount(i) >= 2 && wordCount(i) <= 20);
-    if (FEATURE_HEADING.test(sec.heading)) {
-      sawFeatureSection = true;
-      b.list("features", items, id, P);
+    // A long sentence that happens to say "everything you need" heads whatever comes next.
+    if (FEATURE_HEADING.test(sec.heading) && wordCount(sec.heading) <= 12) {
+      const features = items.filter(isFeature);
+      if (features.length) sawFeatureSection = true;
+      b.list("features", features, id, P);
     }
     if (USECASE_HEADING.test(sec.heading)) b.list("useCases", items.filter((i) => !PAGE_CHROME.test(i)), id, P);
     if (AUDIENCE_HEADING.test(sec.heading)) {
@@ -322,10 +331,10 @@ function fromSections(b: FactBuilder, sections: Section[], id: string) {
   if (!sawFeatureSection) {
     // Fallback: short card titles anywhere on the page usually name features.
     const cards = sections
-      .filter((s) => !/pric|plans?\b|faq|question/i.test(s.heading))
+      .filter((s) => !/pric|plans?\b|faq|question/i.test(s.heading) && !CHROME_HEADING.test(s.heading))
       .flatMap((s) => s.items)
-      .filter((i) => wordCount(i) >= 2 && wordCount(i) <= 8 && !/[$€£¥]\s?\d/.test(i) && !PAGE_CHROME.test(i));
-    b.list("features", cards.slice(0, 12), id, W);
+      .filter((i) => wordCount(i) >= 2 && wordCount(i) <= 12 && isFeature(i));
+    b.list("features", [...new Set(cards)].slice(0, 12), id, W);
   }
 }
 
