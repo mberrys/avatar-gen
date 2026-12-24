@@ -200,6 +200,19 @@ describe("web server", () => {
     put("late", 3, "#111111", "On");
     put("early", 1, "#eeeeee", "On");
     put("other", 2, "#777777", "Tracewell");
+    // A product first named by a revision takes the backdrop of that version.
+    const later = (version: number, background: string) => {
+      const v = structuredClone(example(1));
+      Object.assign(v, { version, parentVersion: version === 1 ? null : version - 1, createdAt: `2026-12-1${version}T00:00:00.000Z` });
+      v.product.name = version === 1 ? undefined : "Named later";
+      v.persona.avatar.palette.background = background;
+      return JSON.stringify(v);
+    };
+    cpSync(join(w.root, "other"), join(w.root, "named-later"), { recursive: true });
+    ["#aaaaaa", "#bbbbbb", "#cccccc"].forEach((c, i) => writeFileSync(join(w.root, "named-later", `v00${i + 1}.json`), later(i + 1, c)));
+    const revised = (await w.get("/api/personas/named-later")).body;
+    expect(revised.map((v: any) => v.persona.avatar.palette.background)).toEqual(["#aaaaaa", "#bbbbbb", "#bbbbbb"]);
+    rmSync(join(w.root, "named-later"), { recursive: true });
     const library = (await w.get("/api/library")).body;
     const shown = Object.fromEntries(library.personas.map((p: any) => [p.latest.personaId, p.latest.persona.avatar.palette.background]));
     expect(shown).toEqual({ late: "#eeeeee", early: "#eeeeee", other: "#777777" });
@@ -353,8 +366,13 @@ describe("comparing versions", () => {
   it("finds nothing between a version and itself, and keeps every row between two", () => {
     expect(diffPersonas(after, after).flatMap((s) => s.changes).every((c) => c.kind === "same")).toBe(true);
     const changes = diffPersonas(before, after).flatMap((s) => s.changes);
-    expect(changes.filter((c) => c.before)).toHaveLength(allRows(before).length);
-    expect(changes.filter((c) => c.after)).toHaveLength(allRows(after).length);
+    expect(changes.filter((c) => c.before)).toHaveLength(allRows(before).length + 1);
+    expect(changes.filter((c) => c.after)).toHaveLength(allRows(after).length + 1);
+  });
+
+  it("reports a version that changed only the summary", () => {
+    const changed = diffPersonas(after, { ...after, summary: "Someone else." }).flatMap((s) => s.changes).filter((c) => c.kind !== "same");
+    expect(changed.map((c) => c.after!.text)).toEqual(["Someone else."]);
   });
 
   it("matches list items by what they say, not where they stand", () => {

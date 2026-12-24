@@ -57,9 +57,11 @@ function changeRow(c: Change): HTMLElement {
   const { before: b, after: a } = c;
   const words = a && b ? diffWords(b.text, a.text) : null;
   const detail = a?.detail && b?.detail ? diffWords(b.detail, a.detail) : null;
+  // "No label" on both sides is no news. On one side it is.
+  const labelled = !!(a?.provenance || b?.provenance);
   const side = (r: Row | undefined, text: Piece[] | undefined, more: Piece[] | undefined, none: string) =>
     r
-      ? h("div", {}, h("p", {}, text ? pieces(text) : r.text), r.detail && h("p", { class: "detail" }, more ? pieces(more) : r.detail), r.provenance && mark(r.provenance))
+      ? h("div", {}, h("p", {}, text ? pieces(text) : r.text), r.detail && h("p", { class: "detail" }, more ? pieces(more) : r.detail), labelled && r.claim && mark(r.provenance))
       : h("div", { class: "none" }, h("p", {}, none));
   const label = (a ?? b)!.label;
   return h(

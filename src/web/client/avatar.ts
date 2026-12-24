@@ -83,7 +83,7 @@ export function still(v: PersonaVersion): HTMLElement {
   const seen = new IntersectionObserver((entries) => {
     if (!entries.some((e) => e.isIntersecting)) return;
     seen.disconnect();
-    const key = `${v.personaId}@${v.version}`;
+    const key = `${v.personaId}@${v.version}${v.persona.avatar.palette.background}`;
     let url = stills.get(key);
     if (!url) {
       url = queue.then(() => photograph(v));

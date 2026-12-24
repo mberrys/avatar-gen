@@ -8,7 +8,7 @@ import { formatReport } from "./preflight/format.js";
 import { ConfigError, GuardedLlm, OpencodeClient, PreflightBlockedError, loadLlmConfig } from "./llm/opencode.js";
 import { DEFAULT_MAX_TOKENS, PersonaOutputError, revisePersona, type PersonaRunOptions } from "./persona/generate.js";
 import { DEFAULT_SET_SIZE, MAX_SET_SIZE, PersonaSetError, generatePersonaSet } from "./persona/set.js";
-import { DEFAULT_PERSONA_ROOT, loadVersion, newPersonaId, saveVersion } from "./persona/store.js";
+import { DEFAULT_PERSONA_ROOT, loadVersion, newPersonaId, personaFolder, saveVersion } from "./persona/store.js";
 import { formatPersona } from "./persona/format.js";
 import { assemblePersonaAvatar } from "./avatar/assemble.js";
 import { MissingPartsError } from "./avatar/kit.js";
@@ -243,7 +243,7 @@ async function avatar(ref: string | undefined, values: Values): Promise<number> 
     return 64;
   }
   // A folder, a folder@version or a version file: the personas saved beside it set the backdrop.
-  const folder = resolve(ref.endsWith(".json") ? dirname(ref) : ref.replace(/@\d+$/, ""));
+  const folder = resolve(personaFolder(ref));
   const [v] = (await withProductBackdrop(dirname(folder), [await loadVersion(ref)])) as [PersonaVersion];
   try {
     const built = await assemblePersonaAvatar(v, { idleClipSec: 10 });

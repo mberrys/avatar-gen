@@ -31,7 +31,8 @@ async function reportFile(report: HTMLElement): Promise<string> {
   const pictures = photographs([...report.querySelectorAll("canvas")]);
   copy.querySelectorAll("canvas").forEach((c, i) => {
     const src = pictures[i];
-    c.replaceWith(src ? h("img", { src, alt: c.getAttribute("aria-label") ?? "" }) : "");
+    if (!src) throw new Error("an avatar is still loading. Try again in a moment.");
+    c.replaceWith(h("img", { src, alt: c.getAttribute("aria-label") ?? "" }));
   });
   copy.querySelectorAll(".app-only, dialog, button, .diff:not(.all) .same").forEach((e) => e.remove());
   // A menu shows its choice as text, and a link into the app has nowhere to go.

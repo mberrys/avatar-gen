@@ -37,12 +37,16 @@ export function similarity(a: string, b: string): number {
 const same = (a: Row, b: Row) => a.text === b.text && a.detail === b.detail && JSON.stringify(a.graphic) === JSON.stringify(b.graphic) && a.provenance === b.provenance;
 const pair = (before: Row, after: Row): Change => ({ kind: same(before, after) ? "same" : "changed", before, after });
 
+const summary = (p: Persona): Row => ({ key: "about.summary", label: "Summary", text: p.summary });
+
 /** What differs between two versions, in the order the profile shows it. */
 export function diffPersonas(before: Persona, after: Persona): SectionDiff[] {
   const was = personaSections(before);
   return personaSections(after).map((now, i) => {
     const old = was[i]!;
-    return { id: now.id, title: now.title, absent: { before: !!old.absent, after: !!now.absent }, changes: diffRows(old.rows, now.rows) };
+    // A report opens with the summary, outside its sections. A comparison has no such place for it.
+    const [a, b] = now.id === "about" ? [[summary(before), ...old.rows], [summary(after), ...now.rows]] : [old.rows, now.rows];
+    return { id: now.id, title: now.title, absent: { before: !!old.absent, after: !!now.absent }, changes: diffRows(a!, b!) };
   });
 }
 

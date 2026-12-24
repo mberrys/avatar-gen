@@ -52,7 +52,8 @@ export async function withProductBackdrop(root: string, versions: PersonaVersion
 const product = (v: PersonaVersion) => v.product.name?.trim().toLowerCase();
 
 function dress(versions: PersonaVersion[], all: PersonaVersion[][]): PersonaVersion[] {
-  const firsts = all.map((x) => x[0]!).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.personaId.localeCompare(b.personaId));
+  // Every version, because a revision can be the first to name the product.
+  const firsts = all.flat().sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.personaId.localeCompare(b.personaId) || a.version - b.version);
   return versions.map((v) => {
     const background = product(v) && firsts.find((f) => product(f) === product(v))?.persona.avatar.palette.background;
     if (!background) return v;

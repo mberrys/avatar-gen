@@ -11,7 +11,7 @@ import { Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TO
 import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
 import { checkFrame, checkPersona } from "../src/persona/validate.js";
 import { PersonaSetError, contrastCells, generatePersonaSet } from "../src/persona/set.js";
-import { loadVersion, newPersonaId, saveVersion } from "../src/persona/store.js";
+import { loadVersion, newPersonaId, personaFolder, saveVersion } from "../src/persona/store.js";
 import { ABSENT } from "../src/report/model.js";
 import { formatPersona } from "../src/persona/format.js";
 import { PERSONALITY_TYPES, assignPersonality } from "../src/persona/personality.js";
@@ -617,6 +617,7 @@ describe("persona store", () => {
     expect((await loadVersion(join(root, id))).version).toBe(2);
     expect((await loadVersion(`${join(root, id)}@1`)).version).toBe(1);
     expect((await loadVersion(p1)).version).toBe(1);
+    for (const ref of ["a/late.json", "a/late.json@1", "a/late.json/v001.json"]) expect(personaFolder(ref)).toBe("a/late.json");
     expect(newPersonaId(root, "Tracewell", first.persona.name)).toBe(`${id}-2`);
     expect(JSON.parse(await readFile(p1, "utf8")).persona.name).toBe(first.persona.name);
     const text = formatPersona(v2);

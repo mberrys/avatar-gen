@@ -27,7 +27,9 @@ export const set: Page = async (_alive, setId) => {
     if (!all.length) return h("p", { class: "note" }, want.section === "forces" ? "Nothing on the page" : "Unknown");
     const shown = all.slice(0, want.max);
     const rest = all.length - shown.length;
-    return h("div", {}, h("ul", { class: "cells" }, shown.map((r) => h("li", {}, item(r, want.section === "glance" || want.section === "personality")))), want.max !== undefined && rest > 0 && h("p", { class: "note" }, `and ${rest} more`));
+    // A list with no labels says so once, as on the persona page.
+    const bare = shown[0]!.claim && !shown.some((r) => r.provenance);
+    return h("div", {}, h("ul", { class: "cells" }, shown.map((r) => h("li", {}, item(r, want.section === "glance" || want.section === "personality")))), bare && backing(shown[0]!), want.max !== undefined && rest > 0 && h("p", { class: "note" }, `and ${rest} more`));
   };
   let last: SectionId | undefined;
   const body = SET_ROWS.flatMap((want) => {

@@ -245,7 +245,7 @@ dialog form > .hint { margin-top: 16px; }
 .change .mark { display: flex; margin-top: 4px; }
 .change mark { color: inherit; border-radius: 4px; padding: 0 2px; background: var(--was); text-decoration: line-through; text-decoration-color: #a42a1c80; }
 .change > div:nth-last-child(2) mark { background: var(--is); text-decoration: none; }
-.change .none { color: var(--soft); font-style: italic; }
+.change > .none { color: var(--soft); font-style: italic; }
 .change.added > div:nth-last-child(2), .change.removed > div:nth-last-child(3) { border-radius: 10px; padding: 6px 12px; margin-inline: -12px; }
 .change.added > div:nth-last-child(2) { background: var(--is); }
 .change.removed > div:nth-last-child(3) { background: var(--was); }
