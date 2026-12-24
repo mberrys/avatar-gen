@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { GuardedLlm, PreflightBlockedError, chatTimeoutMs, type ChatMessage } from "../src/llm/opencode.js";
-import { PersonaOutputError, generatePersona, revisePersona, settleSpending } from "../src/persona/generate.js";
+import { PersonaOutputError, generatePersona, revisePersona, settleSpending, settleWillingness } from "../src/persona/generate.js";
 import { PROMPT_VERSION, framePrompt } from "../src/persona/prompt.js";
 import { Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type PersonaVersion } from "../src/persona/schema.js";
 import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
@@ -513,25 +513,33 @@ describe("spending profile", () => {
     const run = await ready();
     const p = structuredClone(PERSONA);
     Object.assign(p.consumption.preferences.willingnessToPay, { provenance: "stated", evidence: ["priceTiers: Team $49"] });
-    const r = settleSpending(p, run.facts, false);
+    const r = settleWillingness(p, run.facts, false);
     expect(r.value.consumption.preferences.willingnessToPay).toMatchObject({ provenance: "inferred", text: p.consumption.preferences.willingnessToPay.text });
     expect(r.warnings.join()).toMatch(/no one said what they would pay/);
     p.consumption.preferences.willingnessToPay.evidence = ["request: they pay $49 today"];
-    expect(settleSpending(p, run.facts, true).value.consumption.preferences.willingnessToPay.provenance).toBe("stated");
+    expect(settleWillingness(p, run.facts, true).value.consumption.preferences.willingnessToPay.provenance).toBe("stated");
+    // Settled before the checks, so a label code can correct never costs a repair call.
+    p.consumption.preferences.willingnessToPay.evidence = ["category: developer tools"];
+    const client = fakeChat(JSON.stringify(p));
+    const v = await generatePersona(client.llm, run, { identitySeed: 1 });
+    expect(client.fetchImpl).toHaveBeenCalledTimes(1);
+    expect(v.persona.consumption.preferences.willingnessToPay.provenance).toBe("inferred");
+    expect(v.warnings?.join()).toMatch(/no one said what they would pay/);
   });
 
   it("notes texts well over their target and levels that all look alike, without failing the answer", async () => {
     const run = await ready();
     const p = structuredClone(PERSONA);
     const notes = () => checkPersona(p, run.facts).warnings.join("\n");
+    p.consumption.beliefs[1]!.strength = 2;
     p.consumption.beliefs[0]!.statement = Array(25).fill("word").join(" ");
     expect(notes()).not.toMatch(/consumption\.beliefs\.0 \(/);
     p.consumption.beliefs[0]!.statement += " more";
     expect(notes()).toMatch(/consumption\.beliefs\.0 \(26 words, target 20\)/);
     expect(notes()).not.toMatch(/what matters most/);
     p.interests.forEach((x, i) => (x.intensity = 3 + (i % 2)));
-    p.consumption.beliefs.forEach((x) => (x.strength = 4));
-    expect(notes()).toMatch(/levels are all 3 or 4/);
+    expect(notes()).toMatch(/interest levels are all 3 or 4/);
+    expect(notes()).not.toMatch(/belief levels/);
     expect(checkPersona(p, run.facts).errors).toEqual([]);
   });
 

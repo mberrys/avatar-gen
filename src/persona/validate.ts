@@ -262,9 +262,11 @@ export function checkPersona(o: PersonaOutput, facts: ProductFacts, opts: CheckO
   const long = longTexts(o);
   if (long.length) warnings.push(`longer than the report's targets: ${long.join(", ")}`);
   // Bars that all look alike tell the reader nothing about what matters most.
-  const levels = [...o.interests.map((i) => i.intensity), ...o.consumption.beliefs.map((b) => b.strength)];
-  if (Math.max(...levels) - Math.min(...levels) < 2) {
-    warnings.push(`interest and belief levels are all ${[...new Set(levels)].sort().join(" or ")}, so they do not show what matters most`);
+  const lists = { interest: o.interests.map((x) => x.intensity), belief: o.consumption.beliefs.map((x) => x.strength) };
+  for (const [name, levels] of Object.entries(lists)) {
+    if (Math.max(...levels) - Math.min(...levels) < 2) {
+      warnings.push(`${name} levels are all ${[...new Set(levels)].sort().join(" or ")}, so they do not show what matters most`);
+    }
   }
 
   const badKeys: { path: string; e: string }[] = [];

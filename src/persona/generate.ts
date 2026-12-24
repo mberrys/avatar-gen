@@ -215,19 +215,29 @@ export function settleSpending(out: PersonaOutput, facts: ProductFacts, hasReque
     warnings.push(`spending.budget: the facts state no price, so "${spending.budget.level}" was set to "unknown"`);
     spending.budget = { ...spending.budget, level: "unknown" };
   }
-  // A page states prices, never what this person would pay, so that is read from the prices at best.
+  return { value: { ...out, spending }, warnings };
+}
+
+/**
+ * A page states prices, never what this person would pay, so that is read from the prices at best.
+ * Applied before the checks too: they would otherwise spend a repair call on a label code can settle.
+ */
+export function settleWillingness(out: PersonaOutput, facts: ProductFacts, hasRequest: boolean): { value: PersonaOutput; warnings: string[] } {
   const pay = out.consumption.preferences.willingnessToPay;
-  if (pay.provenance !== "stated" || citesAny(pay.evidence, SPENDING_BACKING.budget, facts, hasRequest)) return { value: { ...out, spending }, warnings };
-  warnings.push(`consumption.preferences.willingnessToPay: no one said what they would pay, relabelled "inferred" (the model said "stated")`);
+  if (pay.provenance !== "stated" || citesAny(pay.evidence, SPENDING_BACKING.budget, facts, hasRequest)) return { value: out, warnings: [] };
   const preferences = { ...out.consumption.preferences, willingnessToPay: { ...pay, provenance: "inferred" as const } };
-  return { value: { ...out, spending, consumption: { ...out.consumption, preferences } }, warnings };
+  return {
+    value: { ...out, consumption: { ...out.consumption, preferences } },
+    warnings: [`consumption.preferences.willingnessToPay: no one said what they would pay, relabelled "inferred" (the model said "stated")`],
+  };
 }
 
 /** The labels code decides, applied to an answer that passed the checks. */
 function settle(called: Called<PersonaOutput>, cell: ContrastCell | undefined, facts: ProductFacts, hasRequest: boolean): Called<PersonaOutput> {
   const axes = relabelCellAxes(called.value, cell);
   const spending = settleSpending(axes.value, facts, hasRequest, cell);
-  return { ...called, value: spending.value, warnings: [...called.warnings, ...axes.warnings, ...spending.warnings] };
+  const pay = settleWillingness(spending.value, facts, hasRequest);
+  return { ...called, value: pay.value, warnings: [...called.warnings, ...axes.warnings, ...spending.warnings, ...pay.warnings] };
 }
 
 /** The model's persona plus the identity drawn in code: the only place the two meet. */
@@ -238,7 +248,8 @@ export function assemblePersona(out: PersonaOutput, draw: Pick<IdentityDraw, "na
 
 function personaCall(llm: Llm, run: Run, prompt: PromptSpec, opts: PersonaRunOptions, check: Omit<CheckOptions, "request" | "cell"> = {}) {
   const checkOpts: CheckOptions = { ...check, request: opts.request, cell: !!opts.cell || !!opts.keepCell };
-  return callChecked(llm, run, prompt, PersonaOutput, (o) => checkPersona(o, run.facts, checkOpts), opts);
+  const hasRequest = !!opts.request || !!check.priorRequests?.length;
+  return callChecked(llm, run, prompt, PersonaOutput, (o) => checkPersona(settleWillingness(o, run.facts, hasRequest).value, run.facts, checkOpts), opts);
 }
 
 /** Candidate buying situations for a set: one call, checked for identity words and evidence keys. */
