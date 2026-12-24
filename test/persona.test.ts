@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { GuardedLlm, PreflightBlockedError, chatTimeoutMs, type ChatMessage } from "../src/llm/opencode.js";
-import { PersonaOutputError, generatePersona, revisePersona, settleSpending } from "../src/persona/generate.js";
+import { PersonaOutputError, generatePersona, revisePersona, settleSpending, settleWillingness } from "../src/persona/generate.js";
 import { PROMPT_VERSION, framePrompt } from "../src/persona/prompt.js";
 import { Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type PersonaVersion } from "../src/persona/schema.js";
 import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
@@ -74,7 +74,7 @@ describe("persona generation", () => {
     const run = await ready();
     const client = fakeChat(JSON.stringify(PERSONA));
     const v = await generatePersona(client.llm, run, { request: "skew senior", identitySeed: 7 });
-    expect(v).toMatchObject({ schemaVersion: 4, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
+    expect(v).toMatchObject({ schemaVersion: 5, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
     expect(v.generation).toMatchObject({ promptVersion: PROMPT_VERSION, identitySeed: 7 });
     // Identity comes from the seeded draw, styling from the model.
     const draw = drawIdentity(7);
@@ -84,7 +84,7 @@ describe("persona generation", () => {
     expect(v.product).toEqual({ name: "Tracewell", factsHash: run.report.factsHash });
     expect(v.usage).toEqual({ promptTokens: 100, completionTokens: 50, calls: 1, listCostUsd: 0.001, billing: "go" });
     // Room for DeepSeek's reasoning: 8,000 ran out before any json on a live run.
-    expect(client.bodies[0]).toMatchObject({ response_format: { type: "json_object" }, max_tokens: 32000 });
+    expect(client.bodies[0]).toMatchObject({ response_format: { type: "json_object" }, max_tokens: 64000 });
     const user = client.calls[0]![1]!.content;
     expect(user).toContain("Tracewell");
     expect(user).toContain("skew senior");
@@ -123,7 +123,7 @@ describe("persona generation", () => {
   it("asks once more when the model reasoned without writing an answer, and counts both calls", async () => {
     const v = await generatePersona(fakeChat("", JSON.stringify(PERSONA)).llm, await ready());
     expect(v.usage).toMatchObject({ calls: 2, completionTokens: 100, listCostUsd: 0.002 });
-    expect(v.warnings?.join()).toMatch(/32000 tokens/);
+    expect(v.warnings?.join()).toMatch(/64000 tokens/);
     const err = await generatePersona(fakeChat("", "").llm, await ready()).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PersonaOutputError);
     expect((err as PersonaOutputError).usage.calls).toBe(2);
@@ -164,7 +164,7 @@ describe("persona generation", () => {
     expect(legacy.schemaVersion).toBe(1);
     const client = fakeChat(JSON.stringify({ ...PERSONA, changeNote: "Added segmentation." }));
     const v = await revisePersona(client.llm, run, legacy);
-    expect(v.schemaVersion).toBe(4);
+    expect(v.schemaVersion).toBe(5);
     expect(v.persona.personality?.type).toBe("ISTP");
     expect(v.persona.name).toBe("Priya Raman");
     expect(v.persona.avatar.headCovering).toBe("hijab");
@@ -501,13 +501,60 @@ describe("spending profile", () => {
     expect(r.value.spending.budget.level).toBe("unknown");
     expect(r.warnings.join()).toMatch(/state no price/);
     const paid = structuredClone(PERSONA);
-    paid.consumption.preferences.willingnessToPay = "Would pay $37 a month";
+    paid.consumption.preferences.willingnessToPay.text = "Would pay $37 a month";
     expect(checkPersona(paid, unpriced).warnings.join("\n")).toMatch(/willingnessToPay: "\$37" is not a price in the facts/);
     // A tier without an amount is not a stated price either.
     const quote = { ...unpriced, priceTiers: [{ value: { name: "Enterprise", price: "Contact sales" }, sources: ["x"], confidence: 1 }] };
     expect(settleSpending(PERSONA, quote, false).value.spending.budget.level).toBe("unknown");
-    paid.consumption.preferences.willingnessToPay = "Would pay 37 USD monthly";
+    paid.consumption.preferences.willingnessToPay.text = "Would pay 37 USD monthly";
     expect(checkPersona(paid, quote).warnings.join("\n")).toMatch(/willingnessToPay: "37 USD" is not a price/);
+  });
+
+  it("checks the label of every goal, frustration and preference", async () => {
+    const run = await ready();
+    expect(checkPersona(PERSONA, run.facts).errors).toEqual([]);
+    const bad = structuredClone(PERSONA);
+    bad.goals[1]!.evidence = ["website: says so"];
+    Object.assign(bad.consumption.preferences.dealBreakers[0]!, { provenance: "stated", evidence: ["category: developer tools"] });
+    const errors = checkPersona(bad, run.facts).errors.join("\n");
+    expect(errors).toMatch(/goals\.1: "website: says so"/);
+    expect(errors).toMatch(/preferences\.dealBreakers\.0: "stated" needs a product fact/);
+    // Plain text, as saved before schema 5, is not a valid new answer.
+    expect(PersonaOutput.safeParse({ ...PERSONA, goals: PERSONA.goals.map((g) => g.text) }).success).toBe(false);
+  });
+
+  it("never calls willingness to pay stated unless a customer or the request said it", async () => {
+    const run = await ready();
+    const p = structuredClone(PERSONA);
+    Object.assign(p.consumption.preferences.willingnessToPay, { provenance: "stated", evidence: ["priceTiers: Team $49"] });
+    const r = settleWillingness(p, run.facts, false);
+    expect(r.value.consumption.preferences.willingnessToPay).toMatchObject({ provenance: "inferred", text: p.consumption.preferences.willingnessToPay.text });
+    expect(r.warnings.join()).toMatch(/no one said what they would pay/);
+    p.consumption.preferences.willingnessToPay.evidence = ["request: they pay $49 today"];
+    expect(settleWillingness(p, run.facts, true).value.consumption.preferences.willingnessToPay.provenance).toBe("stated");
+    // Settled before the checks, so a label code can correct never costs a repair call.
+    p.consumption.preferences.willingnessToPay.evidence = ["category: developer tools"];
+    const client = fakeChat(JSON.stringify(p));
+    const v = await generatePersona(client.llm, run, { identitySeed: 1 });
+    expect(client.fetchImpl).toHaveBeenCalledTimes(1);
+    expect(v.persona.consumption.preferences.willingnessToPay.provenance).toBe("inferred");
+    expect(v.warnings?.join()).toMatch(/no one said what they would pay/);
+  });
+
+  it("notes texts well over their target and levels that all look alike, without failing the answer", async () => {
+    const run = await ready();
+    const p = structuredClone(PERSONA);
+    const notes = () => checkPersona(p, run.facts).warnings.join("\n");
+    p.consumption.beliefs[1]!.strength = 2;
+    p.consumption.beliefs[0]!.statement = Array(25).fill("word").join(" ");
+    expect(notes()).not.toMatch(/consumption\.beliefs\.0 \(/);
+    p.consumption.beliefs[0]!.statement += " more";
+    expect(notes()).toMatch(/consumption\.beliefs\.0 \(26 words, target 20\)/);
+    expect(notes()).not.toMatch(/what matters most/);
+    p.interests.forEach((x, i) => (x.intensity = 3 + (i % 2)));
+    expect(notes()).toMatch(/interest levels are all 3 or 4/);
+    expect(notes()).not.toMatch(/belief levels/);
+    expect(checkPersona(p, run.facts).errors).toEqual([]);
   });
 
   it("compares prices by currency and amount, whatever their format", async () => {
@@ -545,9 +592,9 @@ describe("spending profile", () => {
     const run = await ready();
     const client = fakeChat(JSON.stringify(FRAME), ...Array.from({ length: 3 }, () => JSON.stringify(PERSONA)));
     const drafts = await generatePersonaSet(client.llm, run, { setId: "set_test" });
-    expect(drafts.map((d) => d.set!.cell.spendingStyle)).toEqual(["unconflicted", "tightwad", "spendthrift"]);
+    expect(drafts.map((d) => d.set!.cell.spendingStyle)).toEqual(["spendthrift", "tightwad", "unconflicted"]);
     expect(client.calls[2]![1]!.content).toContain('spending style "tightwad"');
-    expect(drafts[0]!.warnings?.join("\n") ?? "").not.toMatch(/built for spendingStyle/);
+    expect(drafts[2]!.warnings?.join("\n") ?? "").not.toMatch(/built for spendingStyle/);
     expect(drafts[1]!.warnings?.join("\n")).toMatch(/built for spendingStyle "tightwad" but came out "unconflicted"/);
   });
 

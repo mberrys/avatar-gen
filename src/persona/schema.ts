@@ -30,6 +30,15 @@ const Tri = z.enum(["low", "medium", "high"]);
 const Grounded = { provenance: Provenance, evidence: Evidence };
 const graded = <T extends z.ZodType>(value: T) => z.object({ value, ...Grounded });
 
+/** One labelled statement: a goal, a frustration or a preference. */
+export const Claim = z.object({ text: z.string().min(2), ...Grounded });
+export type Claim = z.infer<typeof Claim>;
+/** A claim as stored. Versions before schema 5 saved plain text, which loads without a label: none is made up for it. */
+const StoredClaim = z.preprocess(
+  (v) => (typeof v === "string" ? { text: v } : v),
+  z.object({ text: z.string(), provenance: Provenance.optional(), evidence: Evidence.optional() }),
+);
+
 export const Interest = z.object({
   topic: z.string().min(2),
   /** Must say how the interest connects to the job or the buying situation. */
@@ -44,20 +53,23 @@ export const Belief = z.object({
   ...Grounded,
 });
 
+const preferences = <T extends z.ZodType>(claim: T) =>
+  z.object({
+    pricing: claim,
+    /** Relative to the stated price tiers; never an invented number. */
+    willingnessToPay: claim,
+    channels: z.array(claim).min(1).max(6),
+    decisionDrivers: z.array(claim).min(2).max(6),
+    dealBreakers: z.array(claim).min(1).max(5),
+    trustSignals: z.array(claim).min(1).max(5),
+    researchStyle: claim,
+    /** The brand's personality as its copy signals it: a property of the product, not the person. */
+    brandValues: z.array(claim).min(1).max(5),
+  });
+
 export const ConsumptionProfile = z.object({
   beliefs: z.array(Belief).min(3).max(8),
-  preferences: z.object({
-    pricing: z.string().min(3),
-    /** Relative to the stated price tiers; never an invented number. */
-    willingnessToPay: z.string().min(3),
-    channels: z.array(z.string()).min(1).max(6),
-    decisionDrivers: z.array(z.string()).min(2).max(6),
-    dealBreakers: z.array(z.string()).min(1).max(5),
-    trustSignals: z.array(z.string()).min(1).max(5),
-    researchStyle: z.string().min(3),
-    /** The brand's personality as its copy signals it: a property of the product, not the person. */
-    brandValues: z.array(z.string()).min(1).max(5),
-  }),
+  preferences: preferences(Claim),
 });
 
 /* ---------- segmentation: the persona's core, independent of identity ---------- */
@@ -337,8 +349,8 @@ export const PersonaOutput = z.object({
   tagline: z.string().min(5),
   summary: z.string().min(30),
   demographics: Demographics,
-  goals: z.array(z.string()).min(2).max(6),
-  frustrations: z.array(z.string()).min(2).max(6),
+  goals: z.array(Claim).min(2).max(6),
+  frustrations: z.array(Claim).min(2).max(6),
   interests: z.array(Interest).min(3).max(8),
   consumption: ConsumptionProfile,
   /** After every behavioural field, so it is read off them and cannot steer them. */
@@ -349,8 +361,8 @@ export type PersonaOutput = z.infer<typeof PersonaOutput>;
 
 /**
  * A stored persona. Versions saved before schema 2 lack segmentation and provenance,
- * those before schema 3 lack a personality type, and those before schema 4 lack spending,
- * so these load as absent here; new versions always carry them (PersonaOutput checks).
+ * those before schema 3 lack a personality type, those before schema 4 lack spending, and
+ * those before schema 5 lack labels on goals, frustrations and preferences, so these load as absent here; new versions always carry them (PersonaOutput checks).
  */
 export const Persona = z.object({
   /** Chosen in code together with the identity parts. */
@@ -362,11 +374,12 @@ export const Persona = z.object({
   tagline: z.string().min(5),
   summary: z.string().min(30),
   demographics: Demographics.partial({ provenance: true, evidence: true }),
-  goals: z.array(z.string()).min(2).max(6),
-  frustrations: z.array(z.string()).min(2).max(6),
+  goals: z.array(StoredClaim).min(2).max(6),
+  frustrations: z.array(StoredClaim).min(2).max(6),
   interests: z.array(Interest.partial({ provenance: true })).min(3).max(10),
   consumption: ConsumptionProfile.extend({
     beliefs: z.array(Belief.partial({ provenance: true })).min(3).max(8),
+    preferences: preferences(StoredClaim),
   }),
   personality: Personality.optional(),
   /** Identity draw merged with the model's styling. */
@@ -387,7 +400,7 @@ export const ContrastCell = z.object({
 export type ContrastCell = z.infer<typeof ContrastCell>;
 
 /** Current persona schema version; files without one are 1. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 /** A saved version of a persona, with everything needed to trace and reproduce it. */
 export const PersonaVersion = z.object({

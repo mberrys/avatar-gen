@@ -127,7 +127,13 @@ reproduce averages but flatten segments and stereotype identity. So:
   [docs/persona-plan.md](docs/persona-plan.md).
 - **Every claim says how it is supported**: `stated`, `inferred`,
   `category-norm` or `hypothesis`, with evidence that must cite a product fact
-  key. `show` prints the mix and labels the persona an AI-generated hypothesis.
+  key. That includes each goal, frustration and preference (schema 5). `show`
+  prints the mix and labels the persona an AI-generated hypothesis.
+- **Levels and lengths are set for reading.** The prompt says what each step
+  from 1 to 5 means and asks for the range, and gives every text a target length
+  (`LENGTHS` in `src/persona/validate.ts`). A text more than a quarter over its target, or
+  levels that all sit side by side, is noted with the version and never cut or
+  sent back.
 - **Identity never reaches the text model.** Name, skin tone, hair, head
   covering, facial hair, body, mobility and assistive devices are drawn in
   code from a seed (`src/persona/identity.ts`) and merged in after the call.
@@ -169,7 +175,8 @@ usage. Earlier versions are never overwritten. Versions saved before schema 2
 still load; their claims show as `[unlabelled]`, and revising one fills in
 segmentation and provenance. Versions before schema 3 have no personality type;
 revising one infers it. Versions before schema 4 have no `spending` block;
-revising one fills it.
+revising one fills it. Versions before schema 5 have no labels on goals,
+frustrations and preferences; they show "No label" until revised.
 
 See `examples/tracewell-priya-raman/` for a real v1 and v2 from schema 1. Each
 took one call, about 2–4k input and 5k output tokens (list price ≈
