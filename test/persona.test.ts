@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
+import { preflight } from "../src/preflight/index.js";
 import { GuardedLlm, PreflightBlockedError, chatTimeoutMs, type ChatMessage } from "../src/llm/opencode.js";
-import { PersonaOutputError, generatePersona, revisePersona, settleSpending, settleWillingness } from "../src/persona/generate.js";
+import { PersonaOutputError, dropOwnerMarks, generatePersona, revisePersona, settleSpending, settleWillingness } from "../src/persona/generate.js";
 import { PROMPT_VERSION, framePrompt } from "../src/persona/prompt.js";
 import { Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type PersonaVersion } from "../src/persona/schema.js";
 import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
@@ -274,6 +275,26 @@ describe("identity stays out of the text model", () => {
 });
 
 describe("persona content checks", () => {
+  it("takes the plan and product marks out of the text but leaves them in the evidence", async () => {
+    const run = await ready();
+    const fact = (value: string, of: object) => ({ value, sources: ["url:x"], confidence: 0.7, ...of });
+    const facts = { ...run.facts, features: [...run.facts.features, fact("Audit log", { plan: "Enterprise" }), fact("Half-second readings", { products: ["QuickTemp® ONE"] })] };
+    const o = structuredClone(OUTPUT);
+    const [first, second] = o.segmentation.outcomes;
+    Object.assign(first!, { addressedBy: "Audit log [Enterprise plan]", evidence: ["features: Audit log [Enterprise plan]"] });
+    Object.assign(second!, { addressedBy: "Half-second readings [QuickTemp® ONE]" });
+    o.summary = `${o.summary} They keep [their own] notes.`;
+    const r = dropOwnerMarks(o, facts);
+    expect(r.segmentation.outcomes[0]).toMatchObject({ addressedBy: "Audit log", evidence: ["features: Audit log [Enterprise plan]"] });
+    expect(r.segmentation.outcomes[1]!.addressedBy).toBe("Half-second readings");
+    // Only the marks the prompt itself added come off.
+    expect(r.summary).toBe(o.summary);
+    expect(dropOwnerMarks(o, run.facts)).toEqual(o);
+
+    const v = await generatePersona(fakeChat(JSON.stringify(o)).llm, { ...run, facts, report: preflight(facts, {}) }, { identitySeed: 1 });
+    expect(v.persona.segmentation.outcomes[0]!.addressedBy).toBe("Audit log");
+  });
+
   it("notes a job and outcomes that rest on facts about different products", async () => {
     const run = await ready();
     const fact = (value: string, ...products: string[]) => ({ value, sources: ["url:x"], confidence: 0.7, products });

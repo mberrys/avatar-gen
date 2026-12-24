@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { z } from "zod";
 import { EmptyAnswerError, type ChatResult, type GuardedLlm, type PromptSpec } from "../llm/opencode.js";
 import type { PreparedRun } from "../pipeline.js";
+import { ownerMarks } from "../preflight/index.js";
 import { drawIdentity, identityOf, situationOnFoot, type IdentityDraw } from "./identity.js";
 import { assignPersonality } from "./personality.js";
 import { PROMPT_VERSION, framePrompt, generatePrompt, repairPrompt, revisePrompt } from "./prompt.js";
@@ -233,8 +234,24 @@ export function settleWillingness(out: PersonaOutput, facts: ProductFacts, hasRe
 }
 
 /** The labels code decides, applied to an answer that passed the checks. */
+/**
+ * The brackets on a fact ("Audit log [Enterprise plan]") are for the model to read and for the evidence to
+ * cite. The prompt says so, but the model still copies them into text people read, so they come off here.
+ */
+export function dropOwnerMarks(out: PersonaOutput, facts: ProductFacts): PersonaOutput {
+  const marks = ownerMarks(facts);
+  if (!marks.length) return out;
+  const clean = (v: unknown): unknown => {
+    if (typeof v === "string") return marks.reduce((t, m) => t.replaceAll(m, ""), v);
+    if (Array.isArray(v)) return v.map(clean);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "evidence" ? x : clean(x)]));
+    return v;
+  };
+  return clean(out) as PersonaOutput;
+}
+
 function settle(called: Called<PersonaOutput>, cell: ContrastCell | undefined, facts: ProductFacts, hasRequest: boolean): Called<PersonaOutput> {
-  const axes = relabelCellAxes(called.value, cell);
+  const axes = relabelCellAxes(dropOwnerMarks(called.value, facts), cell);
   const spending = settleSpending(axes.value, facts, hasRequest, cell);
   const pay = settleWillingness(spending.value, facts, hasRequest);
   return { ...called, value: pay.value, warnings: [...called.warnings, ...axes.warnings, ...spending.warnings, ...pay.warnings] };

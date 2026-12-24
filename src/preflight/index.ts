@@ -126,14 +126,23 @@ export function preflight(
   };
 }
 
+/** " [Business plan]" for a fact that only some plans or products have, "" for one that holds for all. */
+function ownerMark(f: Pick<Fact<unknown>, "plan" | "products">): string {
+  const of = [f.plan && `${f.plan} plan`, f.products?.join("; ")].filter(Boolean).join(", ");
+  return of ? ` [${of}]` : "";
+}
+
+/** Every mark factsForPrompt puts after a fact, longest first. */
+export function ownerMarks(f: ProductFacts): string[] {
+  const all = Object.values(f).flatMap((v) => (Array.isArray(v) ? v : []) as Partial<Fact<unknown>>[]).map(ownerMark);
+  return [...new Set(all.filter(Boolean))].sort((a, b) => b.length - a.length);
+}
+
 /** The slice of facts a persona prompt would carry (no provenance noise). */
 export function factsForPrompt(f: ProductFacts) {
   // The mark after a fact says which plan has it or which product it is about; a bare fact holds for all.
   const v = <T>(x: Fact<T>[]) =>
-    x.map((i) => {
-      const of = [i.plan && `${i.plan} plan`, i.products?.join("; ")].filter(Boolean).join(", ");
-      return of && typeof i.value === "string" ? `${i.value} [${of}]` : i.value;
-    });
+    x.map((i) => (typeof i.value === "string" ? `${i.value}${ownerMark(i)}` : i.value));
   return {
     name: f.name?.value,
     tagline: f.tagline?.value,
