@@ -13,8 +13,8 @@ import { ADOPTION, CATEGORY_USAGE, PRICE_ORIENTATION, SPENDING_STYLE, type Contr
  * A set of contrasting personas instead of one "most likely buyer".
  *
  * One frame call lists the product's distinct buying situations; code then assigns each
- * persona a different situation and a different adoption stage, price orientation,
- * category usage and spending style, and makes one persona call per cell. Diversity comes from explicit
+ * persona a different situation and a different adoption stage, price orientation and
+ * spending style, and a category usage level that the situation allows, and makes one persona call per cell. Diversity comes from explicit
  * behavioural axes, which the research favours over temperature or identity (one call
  * asked for several personas flattens them toward a stereotype).
  */
@@ -74,15 +74,37 @@ export class PersonaSetError extends Error {
   }
 }
 
+/**
+ * One usage level per situation. A level the situation rules out comes last (a live "light" user
+ * checked temperatures all through service), then a set needs a light buyer, then levels that
+ * differ, then the usual order. Tries every combination: at most 3^6.
+ */
+function assignUsage(fits: (typeof CATEGORY_USAGE)[number][][]): (typeof CATEGORY_USAGE)[number][] {
+  const n = USAGE_ORDER.length;
+  let best: (typeof CATEGORY_USAGE)[number][] = [];
+  let lowest = Infinity;
+  for (let c = 0; c < n ** fits.length; c++) {
+    const pick = fits.map((_, i) => USAGE_ORDER[Math.floor(c / n ** i) % n]!);
+    const cost =
+      1000 * pick.filter((u, i) => !fits[i]!.includes(u)).length +
+      100 * (pick.includes("light") ? 0 : 1) +
+      10 * (n - new Set(pick).size) +
+      pick.filter((u, i) => u !== USAGE_ORDER[i % n]).length;
+    if (cost < lowest) [best, lowest] = [pick, cost];
+  }
+  return best;
+}
+
 /** Contrast cells for `count` personas over the framed situations. */
 export function contrastCells(frame: FrameOutput, count: number): ContrastCell[] {
+  const usage = assignUsage(Array.from({ length: count }, (_, i) => frame.situations[i % frame.situations.length]!.usage));
   return Array.from({ length: count }, (_, i) => {
     const s = frame.situations[i % frame.situations.length]!;
     return {
       situation: `${s.label}: ${s.trigger} (today: ${s.currentAlternative})`,
       adoption: ADOPTION_ORDER[i % ADOPTION_ORDER.length]!,
       priceOrientation: PRICE_ORDER[i % PRICE_ORDER.length]!,
-      categoryUsage: USAGE_ORDER[i % USAGE_ORDER.length]!,
+      categoryUsage: usage[i]!,
       spendingStyle: STYLE_ORDER[i % STYLE_ORDER.length]!,
     };
   });

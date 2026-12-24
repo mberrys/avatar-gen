@@ -7,7 +7,7 @@ import { prepareRun } from "../src/pipeline.js";
 import { GuardedLlm, PreflightBlockedError, chatTimeoutMs, type ChatMessage } from "../src/llm/opencode.js";
 import { PersonaOutputError, generatePersona, revisePersona, settleSpending, settleWillingness } from "../src/persona/generate.js";
 import { PROMPT_VERSION, framePrompt } from "../src/persona/prompt.js";
-import { Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type PersonaVersion } from "../src/persona/schema.js";
+import { FrameOutput, Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type PersonaVersion } from "../src/persona/schema.js";
 import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
 import { checkFrame, checkPersona } from "../src/persona/validate.js";
 import { PersonaSetError, contrastCells, generatePersonaSet } from "../src/persona/set.js";
@@ -21,7 +21,7 @@ import { fixture } from "./helpers.js";
 const LEGACY = Persona.parse(JSON.parse(readFileSync(fixture("persona.json"), "utf8")));
 /** A schema-2 model answer for the same fixtures. */
 const OUTPUT = PersonaOutput.parse(JSON.parse(readFileSync(fixture("persona-output.json"), "utf8")));
-const FRAME = JSON.parse(readFileSync(fixture("frame-output.json"), "utf8"));
+const FRAME = FrameOutput.parse(JSON.parse(readFileSync(fixture("frame-output.json"), "utf8")));
 const PERSONA = OUTPUT;
 
 const ready = () =>
@@ -609,6 +609,22 @@ describe("spending profile", () => {
 });
 
 describe("persona sets", () => {
+  it("gives each situation a usage level it allows", () => {
+    const levels = (...usage: ("light" | "medium" | "heavy")[][]) =>
+      contrastCells({ ...FRAME, situations: usage.map((u, i) => ({ ...FRAME.situations[i % 4]!, usage: u })) }, usage.length).map((c) => c.categoryUsage);
+    const any = ["light", "medium", "heavy"] as const;
+    // Nothing ruled out: the usual order.
+    expect(levels([...any], [...any], [...any])).toEqual(["heavy", "light", "medium"]);
+    // The live clash: temperature checks all through service came out light, guessing doneness heavy.
+    expect(levels(["light", "medium"], ["medium", "heavy"], ["light", "medium"])).toEqual(["light", "heavy", "medium"]);
+    // A light buyer is kept when only one situation allows it, and fit wins when none does.
+    expect(levels(["heavy"], ["heavy"], ["light", "medium"])).toEqual(["heavy", "heavy", "light"]);
+    expect(levels(["heavy"], ["heavy"], ["medium", "heavy"])).toEqual(["heavy", "heavy", "medium"]);
+    // An answer without the levels still works.
+    const { usage: _, ...bare } = FRAME.situations[0]!;
+    expect(FrameOutput.parse({ ...FRAME, situations: [bare, bare] }).situations[0]!.usage).toEqual(["light", "medium", "heavy"]);
+  });
+
   it("frames situations once, then builds one persona per contrast cell", async () => {
     const run = await ready();
     const client = fakeChat(JSON.stringify(FRAME), JSON.stringify(PERSONA), JSON.stringify(PERSONA), JSON.stringify(PERSONA));
