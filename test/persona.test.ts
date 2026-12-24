@@ -803,11 +803,11 @@ describe("review fixes", () => {
     for (const text of [
       "on self-hosted CI runners", "after a price hike", "walking a new hire through the codebase", "as AWS bills keep climbing",
       "to jog their memory", "when training runs on GPUs fail", "during daily runs of the pipeline", "while watching football",
-      "to play wheelchair basketball", "as cloud costs keep climbing",
+      "to play wheelchair basketball", "as cloud costs keep climbing", "before the daily walk-through with the team", "a weekend walkthrough",
     ]) expect(at(text), text).toBe(false);
     for (const text of [
       "before a half marathon", "for new runners", "when they go for a run", "on trail runs", "while hiking",
-      "to run long distances", "to finish a first 5k",
+      "on longer daily walks", "Walk daily routes", "for light workouts and casual jogs", "to run long distances", "to finish a first 5k",
     ]) {
       expect(at(text), text).toBe(true);
     }
