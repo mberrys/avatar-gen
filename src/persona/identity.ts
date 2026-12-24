@@ -57,6 +57,8 @@ const ON_FOOT = new RegExp(
     "(?:go(?:es|ing)?|went)\\s+(?:out\\s+)?for\\s+a\\s+(?:run|jog|walk|hike)",
     "jogging", "(?:5k|10k)\\s+(?:race|races|training|plan)", "(?:first|a|their|next)\\s+(?:5k|10k)",
     "runs?\\s+(?:long|longer|farther|further)\\s+distances?", "run\\s+(?:a|their\\s+first|a\\s+first)\\s+(?:5k|10k|race)", "(?:half[- ])?marathons?", "hik(?:er|ers|ing)", "(?:brisk|city|power|dog)\\s+walk(?:s|ing)?",
+    "(?:daily|long|longer|evening|morning|weekend|neighbou?rhood)\\s+(?:walks|walk(?!\\s*-?\\s*through)|walking|jogs?|jogging)", "(?:casual|light|easy)\\s+jogs?",
+    "walk(?:s|ing)?\\s+(?:(?:a|the|their)\\s+)?(?:daily|long|longer)\\s+(?:routes?|distances?|miles|walks?)", "walk(?:s|ing)?\\s+(?:to\\s+work|the\\s+dog|for\\s+(?:hours|miles))",
     "walking\\s+(?:shoes?|boots?|routine|tour)", "(?:rock|indoor)\\s+climbing", "bouldering",
     "dance\\s+(?:class|classes|lessons?)", "dancing", "skiing", "skiers?",
     "play(?:s|ing)?\\s+(?:tennis|football|soccer|basketball|pickleball|padel)",

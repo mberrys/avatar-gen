@@ -2,8 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../src/pipeline.js";
 import { extractFacts } from "../src/extract/facts.js";
 import { extractHtmlSignals, htmlToText } from "../src/extract/html.js";
-import { findActivities, findAudience, findCatalogUses, findPlatforms, findProblems, findUseCases, findSocialProof } from "../src/extract/text.js";
-import { findPriceTiers } from "../src/extract/text.js";
+import { findActivities, findAudience, findBenefits, findCatalogUses, findCompetitors, findPlatforms, findPriceTiers, findProblems, inferPricingModel, findUseCases, findSocialProof } from "../src/extract/text.js";
 import { discoverSubpages, fetchPage, intakeUrl } from "../src/intake/url.js";
 import { intake } from "../src/intake/index.js";
 import { intakeMetadata } from "../src/intake/files.js";
@@ -427,6 +426,51 @@ describe("review fixes", () => {
     const text = "Made for athletes. Bags for commuting.\nMen – Commute, padded straps\nWomen – Commute, lightweight shell";
     const facts = extractFacts([{ id: "file:p", kind: "text", origin: "p", text, warnings: [] }]);
     expect(facts.useCases.map((u) => u.value)).toEqual(["Commuting"]);
+  });
+
+  it("does not read a shop's cart, forms and sale banners as facts", () => {
+    const cart = "Add to cart\nSubtotal: $0.00 View Cart (0) Checkout\nAmericans eat 2.4 pounds per year\nProbe $107.00";
+    const tiers = findPriceTiers(cart);
+    expect(tiers.map((t) => t.price)).toEqual(["$107.00"]);
+    expect(inferPricingModel(cart, tiers)).toBe("unknown");
+    expect(findPriceTiers("0 Items\n$0.00\nCheck Out")).toEqual([]);
+    expect(inferPricingModel("Free $0 per month. Pro $10 per month.", findPriceTiers("Free $0 per month. Pro $10 per month."))).toBe("freemium");
+    expect(findCompetitors("Does Thermo NANO replace Thermo ONE?\nWorth it Compared to Cheaper Thermometers?\nWhich one for Baking vs BBQ?\nAn alternative to Jira.")).toEqual(["Jira"]);
+    expect(findSocialProof("Total space used by your workspace.\nFor example, customers can get a refund.\nTrusted by teams at\nLoved by 4,000 teams.")).toEqual(["Loved by 4,000 teams."]);
+    expect(findBenefits("Save up to 20% with yearly\nFor a limited time, save even more on select styles.\nSave hours every week, automatically.")).toEqual(["Save hours every week, automatically."]);
+    expect(findProblems("Why is the probe more expensive than others?\nIt can easily survive messy kitchens.\nFor a scale, is it expensive, yes.\nThis expensive hunk of plastic is especially disappointing.\nTired of messy spreadsheets?")).toEqual(["Tired of messy spreadsheets?"]);
+    expect(findUseCases("Ideal for wielding in a variety of tasks. Great for organizing.")).toEqual(["organizing"]);
+  });
+
+  it("keeps real facts that look like shop furniture", () => {
+    const html = `<h2>Search features</h2><ul><li>Typo tolerance</li><li>Compare datasets</li><li>Join tables</li></ul><h2>Currency and language support</h2><ul><li>Pay in 30 currencies</li></ul>`;
+    const f = extractFacts([{ id: "file:p", kind: "document", origin: "p", text: "", warnings: [], html }]);
+    expect(f.features.map((x) => x.value)).toEqual(expect.arrayContaining(["Typo tolerance", "Compare datasets", "Join tables"]));
+    expect(findProblems("Why is invoicing so tedious?\nBuilt for teams tired of messy spreadsheets.")).toHaveLength(2);
+    expect(findBenefits("Automatically create your invoices.\nProcess refunds faster.")).toHaveLength(2);
+    expect(findUseCases("Ideal for meditation in small spaces. Ideal for charging phones. Ideal for storing Thermapen.")).toEqual(["meditation", "charging phones"]);
+    const free = "Starter plan\nTotal: $0/month\nPro $10/month";
+    expect(inferPricingModel(free, findPriceTiers(free))).toBe("freemium");
+    const zeroCents = "Starter plan\nSubtotal: $0.00/month\nPro $10/month";
+    expect(inferPricingModel(zeroCents, findPriceTiers(zeroCents))).toBe("freemium");
+    expect(findPriceTiers("Per item $0.50").map((t) => t.price)).toEqual(["$0.50"]);
+    const fees = "$5.00 flat rate shipping\nStandard shipping: $7.95\nFree shipping $98\n$20/month delivery box";
+    expect(findPriceTiers(fees).map((t) => t.price)).toEqual(["$98", "$20"]);
+    expect(findPriceTiers("Shipping\n$5.00\nSubtotal\n$100").map((t) => t.price)).toEqual(["$100"]);
+    expect(findCompetitors("Based on measured results with Koda 12 compared to Koda 2.")).toEqual([]);
+    expect(findCompetitors("Faster than Jira, compared to I.\nMeasure")).not.toContain("I");
+    const box = "Coffee box $20\nDelivered monthly\nAdd to cart";
+    expect(inferPricingModel(box, findPriceTiers(box))).toBe("subscription");
+    expect(findCompetitors("Built for teams switching from Jira.\nTrello users switch from Trello to Acme.")).toEqual(["Jira", "Trello"]);
+    expect(findSocialProof("Trusted by Microsoft\nTrusted by engineers at\nTrusted by top teams")).toEqual(["Trusted by Microsoft"]);
+  });
+
+  it("takes features from the product, not from the cart drawer or a long sentence", () => {
+    const html = `<h2>Your Cart</h2><ul><li>Shop For Home</li><li>Commercial Food</li></ul><h2>Cart (0)</h2><ul><li>Shop Socks</li></ul><h2>Added to Cart</h2><ul><li>Season of Giving</li></ul><h2>Country/Region</h2><ul><li>USD $</li></ul>
+      <h2>The pack that has everything you need for the journey, from the gate to the hotel</h2><ul><li>Active Backpack Regular price From $78</li><li>Compare backpacks</li></ul>
+      <h1>Dasher</h1><ul><li>Oops! Something went wrong.</li><li>Best for</li><li>Select a size</li><li>In Stock, Ready to Ship</li><li>THE DETAILS</li><li>Plush memory foam insole for extra comfort and bounce</li><li>Integrated magnets</li></ul>`;
+    const f = extractFacts([{ id: "file:p", kind: "document", origin: "p", text: "", warnings: [], html }]);
+    expect(f.features.map((x) => x.value)).toEqual(["Plush memory foam insole for extra comfort and bounce", "Integrated magnets"]);
   });
 
   it("names a shop after itself, not after a product on its shelf", () => {
