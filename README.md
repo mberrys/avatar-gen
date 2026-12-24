@@ -151,7 +151,7 @@ reproduce averages but flatten segments and stereotype identity. So:
 - **A set, not one "most likely buyer".** `persona` makes `--count`
   contrasting personas (default 3): one call lists the product's buying
   situations, then code gives each persona a different situation, adoption
-  stage, price orientation, usage level and spending style (one is always a light buyer), and
+  stage, price orientation, usage level and spending style (the usage level is one the situation allows, with a light buyer whenever a situation does), and
   makes one call per persona. That is 4 calls for 3 personas, each with at most
   one repair. `--count 1` is a single persona in one call.
 - Left out on purpose: Big Five, VALS, generation labels, numeric willingness

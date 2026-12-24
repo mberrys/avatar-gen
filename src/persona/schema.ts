@@ -465,6 +465,8 @@ export const FrameOutput = z.object({
         label: z.string().min(3),
         trigger: z.string().min(5),
         currentAlternative: z.string().min(2),
+        /** The category usage levels that make sense here; all of them when the model leaves it out. */
+        usage: z.array(z.enum(CATEGORY_USAGE)).min(1).max(3).default([...CATEGORY_USAGE]),
         provenance: Provenance,
         evidence: Evidence,
       }),

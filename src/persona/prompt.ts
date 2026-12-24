@@ -20,7 +20,7 @@ import { LENGTHS } from "./validate.js";
  */
 
 /** Bump when the rules change, so saved versions say which rules made them. */
-export const PROMPT_VERSION = "persona-2.15";
+export const PROMPT_VERSION = "persona-2.16";
 
 /** JSON Schema of the model's persona output, shown so its answer parses first time. */
 export const PERSONA_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(PersonaOutput));
@@ -32,6 +32,8 @@ const PROVENANCE_RULES = `- Every claim has a provenance and evidence. Each evid
     "category-norm" = true of buyers in this category generally, not of this brand; cite "category: ...".
     "hypothesis" = a plausible guess the team should test with real customers; still cite the nearest fact.
   Use the weakest label that is honest. Never label a guess "stated".`;
+
+const USAGE_RULES = `Category usage is how much someone uses products of this category today: "light" now and then or not at all, "medium" regularly, "heavy" most days or as part of their work. It must fit the situation. Someone who meets the need every day with a product of this kind is not light; someone who makes do without such a product, or meets the need a few times a year, is not heavy.`;
 
 const BELONGS_TO_RULES = `- A fact may end in square brackets that say what it belongs to. "[Business plan]" means that plan and the plans above it have it; the plans below it do not. "[Trail Shoe]" means it was said about that product only, not about the others. A fact without brackets is not tied to a plan or product by the page; when it describes the same thing as a fact with brackets, it needs that plan too.
 - One persona is choosing one product. Do not give one product the uses, features or price of another, unless the persona is buying both and the text says so. Keep the brackets when you cite a fact in "evidence" and leave them out everywhere else.`;
@@ -49,6 +51,7 @@ ${BELONGS_TO_RULES}
 - Desired outcomes read "minimize|increase + metric + object". Give no importance, satisfaction or other numeric scores.
 - Most buyers of any brand are light buyers who also buy its competitors. Do not give this product's buyers a psychology, lifestyle or values that set them apart from buyers of its competitors.
 - Involvement, risk, price orientation, adoption and category usage are category-level priors: label them "category-norm" or "hypothesis" unless a fact states them.
+- ${USAGE_RULES}
 - Spending holds what predicts buying best: what this person bought before and what they can spend. The product facts rarely show either, so treat them as assumptions the team will check.
     purchaseHistory: what they paid for this job before, consistent with the situation's current alternative. Label it "hypothesis" unless competitors, customerEvidence or the team's request says it. Use null for anything you would only be making up.
     budget: tight, comfortable or ample relative to the stated price, or "unknown" when the facts state no price. Label it "hypothesis" unless customerEvidence or the request says it. Never infer it from a job title, age or life stage alone, nor from the spending style: a tightwad can have ample money and a spendthrift very little. When nothing but the style points either way, use "unknown".
@@ -84,6 +87,7 @@ Rules:
 - Name the product category in buyers' words.
 - Spread the situations across the product's different use cases, product lines and price tiers in the facts. Buyers really differ by use and product variant; two situations about the same use and the same product are one situation. Do not build every situation from one product page.
 - Order situations from best to least supported by the facts.
+- "usage" lists every category usage level that fits the situation, judged from the trigger and what they use today. ${USAGE_RULES} List all that fit, often two; leave out a level only when it would contradict the situation.
 ${PROVENANCE_RULES}
 ${BELONGS_TO_RULES}
 - Each situation is about one product. When it comes from a fact with brackets, name that product or plan in the label or the trigger.
