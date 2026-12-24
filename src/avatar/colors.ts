@@ -96,6 +96,8 @@ export function claySkin(tone: string): string {
 export function slotColors(spec: AvatarSpec): Record<string, string | null> {
   const top = spec.outfit.color;
   const skin = claySkin(spec.skinTone);
+  // The tee under an apron: pale, unless the apron is.
+  const shirt = contrast(top, "#f3efe8") < 1.6 ? "#5b6b8c" : "#f3efe8";
   const wears = (a: AvatarSpec["accessories"][number]) => spec.accessories.includes(a);
   return {
     ...faceColors(skin, isDyed(spec.hair.color) ? shade(spec.hair.color, 0.35) : spec.hair.color, spec.palette),
@@ -121,6 +123,8 @@ export function slotColors(spec: AvatarSpec): Record<string, string | null> {
     top,
     top85: shade(top, 0.85),
     top45: shade(top, 0.45),
+    shirt,
+    shirt85: shade(shirt, 0.85),
     primary: spec.palette.primary,
     secondary: spec.palette.secondary,
     secondary85: shade(spec.palette.secondary, 0.85),

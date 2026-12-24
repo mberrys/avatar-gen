@@ -550,7 +550,7 @@
         "round",
         "square"
       ],
-      "triangles": 12274,
+      "triangles": 16300,
       "slots": [
         "hair",
         "hair_fade"
@@ -650,6 +650,30 @@
         "tire"
       ]
     },
+    "outfit/apron": {
+      "file": "outfit-apron.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 31690,
+      "slots": [
+        "pants",
+        "secondary",
+        "shirt",
+        "shirt85",
+        "skin",
+        "sole",
+        "top",
+        "top85",
+        "zip"
+      ]
+    },
     "outfit/hoodie": {
       "file": "outfit-hoodie.glb",
       "fits": [
@@ -692,6 +716,27 @@
         "top45",
         "top85",
         "zip"
+      ]
+    },
+    "outfit/sweater": {
+      "file": "outfit-sweater.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 32128,
+      "slots": [
+        "pants",
+        "secondary",
+        "skin",
+        "sole",
+        "top",
+        "top85"
       ]
     },
     "outfit/tee": {

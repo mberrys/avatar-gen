@@ -328,13 +328,52 @@ def chest_pocket(b):
           "top85", 0.012, 0.022)
 
 
+def wrap(b, rows, color, out, thick=0.03, hang=None, cols=33):
+    """Cloth wrapped round the front of the body. `rows` is (height, half-angle in degrees), top to bottom.
+    Below the height `hang` it falls straight instead of following the body under."""
+    def at(z, a, o):
+        k = lambda axis: b.r(z, axis) if hang is None or z > hang else max(b.r(z, axis), b.r(hang, axis))  # noqa: E731
+        return Vector(((k("x") + o) * math.sin(a), -(k("y") + o) * math.cos(a), z))
+
+    n, verts, faces = len(rows) * cols, [], []
+    for front in (True, False):
+        for z, deg in rows:
+            for c in range(cols):
+                t = 2 * c / (cols - 1) - 1
+                verts.append(at(z, math.radians(deg) * t, (out(z) if callable(out) else out) + (thick * (1 - abs(t) ** 12) if front else -0.012)))
+    for i in range(len(rows) - 1):
+        for c in range(cols - 1):
+            q = (i * cols + c, i * cols + c + 1, (i + 1) * cols + c + 1, (i + 1) * cols + c)
+            faces += [tuple(reversed(q)), tuple(k + n for k in q)]
+    rim = [c for c in range(cols)] + [i * cols + cols - 1 for i in range(1, len(rows))]
+    rim += [(len(rows) - 1) * cols + c for c in range(cols - 2, -1, -1)] + [i * cols for i in range(len(rows) - 2, 0, -1)]
+    faces += [(rim[i], rim[(i + 1) % len(rim)], rim[(i + 1) % len(rim)] + n, rim[i] + n) for i in range(len(rim))]
+    me = bpy.data.meshes.new("wrap")
+    me.from_pydata(verts, [], faces)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("wrap", me)
+    bpy.context.collection.objects.link(o)
+    return finish(o, color, 0.3, 1.0)
+
+
+def round_body(b, deg, z, out):  # a point on the body, deg from straight ahead
+    a = math.radians(deg)
+    return Vector(((b.r(z, "x") + out) * math.sin(a), -(b.r(z, "y") + out) * math.cos(a), z))
+
+
 def outfit(top, shape):
     b = Body(shape)
     P, r = PART, b.r
     z = b.z
+    cloth = "shirt" if top == "apron" else "top"  # what the arms wear
+    cuff = "shirt85" if top == "apron" else "top85"
 
     on("torso", b.pivot)
-    taper(blob((0, 0, z), (b.bx, b.by, b.bz), "top", seg=ROUND, lumps=0.7, keep=1.0), b)
+    taper(blob((0, 0, z), (b.bx, b.by, b.bz), cloth, seg=ROUND, lumps=0.7, keep=1.0), b)
     ring_z = z + b.bz * 0.76
     ring = r(ring_z, "x") * 1.02
     hem_z = z - b.bz * 0.71
@@ -364,6 +403,61 @@ def outfit(top, shape):
         for s in (1, -1):
             x = b.bx / 0.55
             tube([b.front(0.21 * x * s, z - 0.02, 0.012), b.front(0.27 * x * s, z - b.bz * 0.36, 0.012)], 0.022, "top45", sides=8)
+    elif top == "sweater":  # a chunky knit: thick ribbed collar and hem, a cable down the front
+        neck_z = lambda y: z + b.bz * 0.84 + 0.24 * y  # noqa: E731
+        shell(b, 1.03, Vector((0, 0, neck_z(0))), Vector((0, -0.24, 1)), "skin")
+        ring_around(b, neck_z, 0.072, "top85", 0.004)
+        waist = z - b.bz * 0.62
+        shell(b, 1.02, Vector((0, 0, waist)), Vector((0, 0, -1)), "pants")
+        ring_around(b, lambda y: waist, 0.058, "top85", 0.022)
+        ribs = 44
+        for i in range(ribs):
+            d = 360 * i / ribs
+            tube([round_body(b, d, waist + 0.045, 0.066), round_body(b, d, waist, 0.080), round_body(b, d, waist - 0.045, 0.066)],
+                 0.0135, "top85", sides=6, steps=2)
+        high, low = z + b.bz * 0.54, waist + 0.085
+        for k in range(3):  # a three-strand plait, each strand passing over and under
+            pts = []
+            for i in range(43):
+                q = 2 * math.pi * (i / 42 * 2 + k / 3)
+                pts.append(b.front(0.066 * math.sin(q), high + (low - high) * i / 42, 0.016 + 0.017 * math.cos(2 * q)))
+            tube(pts, 0.036, "top", sides=8, steps=2)
+        for s in (1, -1):
+            for x in (0.15, 0.225):
+                x *= b.bx / 0.55
+                tube([b.front(x * s, high - 0.02 - 0.25 * (x - 0.1) + (low - high) * i / 8 * 0.97, 0.011) for i in range(9)],
+                     0.016, "top85", sides=8)
+    elif top == "apron":  # a bib apron over a tee
+        neck_z = lambda y: z + b.bz * 0.80 + 0.30 * y  # noqa: E731
+        shell(b, 1.03, Vector((0, 0, neck_z(0))), Vector((0, -0.30, 1)), "skin")
+        ring_around(b, neck_z, 0.036, "shirt85", 0.01)
+        waist = z - b.bz * 0.50
+        shell(b, 1.03, Vector((0, 0, waist)), Vector((0, 0, -1)), "pants")
+        shell(b, 1.065, Vector((0, 0, waist - 0.02)), Vector((0, 0, 1)), "shirt", top=z + b.bz * 0.25)
+        ring_around(b, lambda y: waist - 0.02, 0.034, "shirt85", 0.03)
+        bib, belt, hem = z + b.bz * 0.50, z - b.bz * 0.12, z - b.bz * 0.74
+        rows = [(bib + (belt - bib) * k, 30 + 10 * k + 34 * k ** 5) for k in (0, 0.12, 0.25, 0.4, 0.55, 0.7, 0.8, 0.9, 1)]
+        rows += [(belt + (hem - belt) * k, 74 + 6 * min(1, k * 4)) for k in (0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1)]
+        # Close to the chest, so a lanyard and backpack straps lie over the bib; fuller over the shirt's hem.
+        chest = z + b.bz * 0.25
+        wrap(b, rows, "top", lambda h: 0.004 + 0.042 * max(0.0, min(1.0, (chest - h) / (chest - waist))), 0.022, hang=belt - 0.05)
+        tube([round_body(b, d, bib, 0.018) for d in range(-29, 30, 6)], 0.022, "top85", sides=10)  # hems
+        for s in (1, -1):  # a halter over the shoulders, meeting behind the neck
+            strap = [(27, 0.49), (31, 0.60), (42, 0.70), (62, 0.78), (90, 0.82), (125, 0.84), (155, 0.84), (180, 0.84)]
+            tube([round_body(b, d * s, z + b.bz * h, 0.018 if d < 40 else 0.028) for d, h in strap], 0.026, "top85", sides=10)
+            blob(round_body(b, 25 * s, bib - 0.055, 0.032), (0.022, 0.014, 0.022), "zip", lumps=0, seg=12)
+        tube([round_body(b, d, belt, 0.022 if d in (70, 290) else 0.036) for d in range(70, 291, 10)], 0.022, "top85", sides=10)  # ties
+        lo = belt - b.bz * 0.14
+        pocket = [(lo + 0.0, 24), (lo - 0.02, 25), (lo - 0.09, 25), (lo - 0.15, 24), (lo - 0.175, 20)]
+        wrap(b, pocket, "top85", 0.052, thick=0.022, hang=belt - 0.05, cols=21)
+        on("torso~!bag", b.pivot)  # the bow would poke through a backpack
+        knot_at = round_body(b, 180, belt, 0.075)
+        blob(knot_at, (0.04, 0.035, 0.04), "top85", lumps=0, seg=16)
+        for s in (1, -1):
+            loop = [(0, 0, 0), (0.07, 0.02, 0.055), (0.15, 0.015, 0.045), (0.16, 0.01, -0.01), (0.09, 0.015, -0.025), (0, 0, 0)]
+            tube([knot_at + Vector((x * s, y, h)) for x, y, h in loop], 0.02, "top85", sides=8)
+            tube([knot_at, knot_at + Vector((0.05 * s, 0.03, -0.08)), knot_at + Vector((0.075 * s, 0.02, -0.18))], 0.02, "top85", sides=8)
+        on("torso", b.pivot)
     else:  # tee: an open crew neck, a shirt that stops above the hips, trousers below
         neck_z = lambda y: z + b.bz * 0.80 + 0.30 * y  # noqa: E731  lower in front
         shell(b, 1.03, Vector((0, 0, neck_z(0))), Vector((0, -0.30, 1)), "skin")
@@ -374,28 +468,28 @@ def outfit(top, shape):
         ring_around(b, lambda y: waist - 0.02, 0.034, "top85", 0.03)
         chest_pocket(b)
 
-    sleeved = top != "tee"
+    sleeved = top not in ("tee", "apron")
     for s, S in SIDES:
         sh, a = b.shoulder[s], b.arm
         # Two rigid segments that meet inside one round elbow. Baked hanging straight down from their joint.
         el, ha = sh - Vector((0, 0, UPPER)), sh - Vector((0, 0, UPPER + FORE))
         up_r, el_r, wr_r = 0.135 * a, 0.122 * a, 0.112 * a
         on("torso", b.pivot)  # flesh between neck and arm, so the arm grows out of the body
-        blob(sh + Vector((-0.09 * s, 0.01, -0.015)), (0.17 * a, 0.15 * a, 0.15 * a), "top", lumps=0.4, seg=28, keep=1.0)
+        blob(sh + Vector((-0.09 * s, 0.01, -0.015)), (0.17 * a, 0.15 * a, 0.15 * a), cloth, lumps=0.4, seg=28, keep=1.0)
         on(f"upperarm_{S}", sh)
         P.socket(f"upperarm_{S}", sh - b.pivot)
         if sleeved:
-            tube([sh, sh.lerp(el, 0.5), el], [up_r, up_r * 0.98, el_r], "top", lumps=0.5, sides=20, steps=5)
+            tube([sh, sh.lerp(el, 0.5), el], [up_r, up_r * 0.98, el_r], cloth, lumps=0.5, sides=20, steps=5)
         else:
-            tube([sh, sh.lerp(el, 0.4), sh.lerp(el, 0.62)], [up_r, up_r * 1.0, up_r * 0.98], "top", lumps=0.5,
+            tube([sh, sh.lerp(el, 0.4), sh.lerp(el, 0.62)], [up_r, up_r * 1.0, up_r * 0.98], cloth, lumps=0.5,
                  sides=20, steps=5)
-            torus(sh.lerp(el, 0.80), up_r * 0.86, 0.034, "top85", lumps=0.3, seg=28)
+            torus(sh.lerp(el, 0.80), up_r * 0.86, 0.034, cuff, lumps=0.3, seg=28)
             tube([sh.lerp(el, 0.5), el], [0.105 * a, 0.1 * a], "skin", lumps=0.4, sides=18, steps=5)
         on(f"forearm_{S}", el)
         if sleeved:
-            tube([el, el.lerp(ha, 0.4), el.lerp(ha, 0.72)], [el_r, el_r * 0.97, wr_r], "top", lumps=0.5, sides=20,
+            tube([el, el.lerp(ha, 0.4), el.lerp(ha, 0.72)], [el_r, el_r * 0.97, wr_r], cloth, lumps=0.5, sides=20,
                  steps=5)
-            torus(el.lerp(ha, 0.76), 0.098 * a, 0.04, "top85", lumps=0.3, seg=28)
+            torus(el.lerp(ha, 0.76), 0.098 * a, 0.04, cuff, lumps=0.3, seg=28)
         else:
             tube([el, el.lerp(ha, 0.5), el.lerp(ha, 0.9)], [0.1 * a, 0.097 * a, 0.088 * a], "skin", lumps=0.4, sides=18,
                  steps=5)
@@ -746,18 +840,21 @@ def hair(style, shape):
             blob(h.c + Vector((x, y, z * h.hz / 0.59)), (r, r * 0.9, r * 0.6), "hair")
     elif style == "mohawk":
         cap_mass(h, "head", 1.022, 0.10, 0.55, color="hair_fade", lumps=0)  # close-cropped sides
-        on("hair_top", NECK)
-        for row, side in ((0, 0.0), (1, 1.0), (1, -1.0)):  # thick swept-back locks from forehead to nape
-            for i in range(9 - row):
-                t = (i + row * 0.5) / 8
-                e = math.radians(50 + 142 * t)
-                up = Vector((0, -math.cos(e), math.sin(e)))
-                back = Vector((0, math.sin(e), math.cos(e)))
-                p = h.c + Vector((side * 0.085, up.y * h.hy, up.z * h.hz))
-                tall = (0.15 + 0.17 * math.sin(math.pi * min(1, 0.22 + t * 0.85))) * (1 - 0.22 * row)
-                lean = Vector((side * 0.03, 0, 0))
-                tube([p - up * 0.05, p + up * tall * 0.45 + back * 0.02 + lean, p + up * tall * 0.85 + back * 0.09 + lean * 1.6,
-                      p + up * tall + back * 0.17 + lean * 1.4], [0.115, 0.125, 0.095, 0.045], "hair", lumps=0.6, sides=14, keep=0.6)
+        for node in ("hair_top~!kippah", "hair_top~kippah"):  # a kippah lies on the head, in a gap of the crest
+            on(node, NECK)
+            for row, side in ((0, 0.0), (1, 1.0), (1, -1.0)):  # thick swept-back locks from forehead to nape
+                for i in range(9 - row):
+                    t = (i + row * 0.5) / 8
+                    e = math.radians(50 + 142 * t)
+                    if node.endswith("~kippah") and abs(math.degrees(e) - 113) < 42:
+                        continue
+                    up = Vector((0, -math.cos(e), math.sin(e)))
+                    back = Vector((0, math.sin(e), math.cos(e)))
+                    p = h.c + Vector((side * 0.085, up.y * h.hy, up.z * h.hz))
+                    tall = (0.15 + 0.17 * math.sin(math.pi * min(1, 0.22 + t * 0.85))) * (1 - 0.22 * row)
+                    lean = Vector((side * 0.03, 0, 0))
+                    tube([p - up * 0.05, p + up * tall * 0.45 + back * 0.02 + lean, p + up * tall * 0.85 + back * 0.09 + lean * 1.6,
+                          p + up * tall + back * 0.17 + lean * 1.4], [0.115, 0.125, 0.095, 0.045], "hair", lumps=0.6, sides=14, keep=0.6)
     elif style == "bob":
         # Thick locks from a side part to the jaw, over a solid mass.
         cap_mass(h, "hair_top", 1.12, 0.07, 0.66, lumps=0.8)
@@ -1852,7 +1949,7 @@ def thumb(_, __):
 # ---------------------------------------------------------------- what to bake
 HEADS, BODIES, ANY = tuple(HEAD), tuple(BODY), ("any",)
 JOBS = (
-    [("outfit", t, outfit, BODIES) for t in ("hoodie", "tee", "jacket")]
+    [("outfit", t, outfit, BODIES) for t in ("hoodie", "tee", "jacket", "sweater", "apron")]
     + [("head", "base", head, HEADS)]
     + [("hair", s, hair, HEADS) for s in ("bald", "short", "mohawk", "bob", "puffs", "long", "locs", "cornrows", "high-top-fade")]
     + [("hair", "buzz", buzz, HEADS), ("hair", "curly", curly, HEADS), ("hair", "coily", coily, HEADS),
