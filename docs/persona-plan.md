@@ -22,6 +22,7 @@ The ranking is a judgement across studies that use different measures. Nobody ha
 | `spending.whatWouldChangeIt` | Changes in price, availability, proof, compatibility or the product that could alter the decision | Usually `inferred` from page facts |
 | `segmentation.b2b` | Adds existing vendor, systems it must work with, and company size | As the rest of `b2b` |
 | `consumption.beliefs` | Unchanged in shape. Each belief is about this category or a close alternative, not life in general | As before |
+| `goals`, `frustrations`, `consumption.preferences` | Each item now carries its own label and evidence (schema 5) | Any. `willingnessToPay` is `inferred` at best, unless customer evidence or the request says it |
 | `personality` | The 16-type personality | Always `hypothesis` |
 
 Code, not the model, has the last word on the labels for history, budget and style. It relabels them without a paid call and saves a note with the version.
@@ -43,4 +44,5 @@ Metadata can carry `customerEvidence`: short notes such as typical order value, 
 1. **Done:** the fields, rules and optional customer evidence above (schema 4).
 2. **Done: two live sets.** The first made three On personas (prompt `persona-2.10`, $0.04, no repairs). No price was invented and every guess was labelled as one. Two of three budgets were read off the spending style, and one spendthrift was written as a careful planner, so prompt `persona-2.11` separates budget from style and asks for the style to show. A second On set confirmed it: no budget cited the style as its reason, two of three came out `unknown`, and the tightwad and spendthrift both read that way ($0.10, at a higher reported rate per token). Purchase history mostly repeated the current alternative, because the page says nothing about past buying; customer evidence is what would fill it.
 3. **Input check:** a product with no listed price can now run (Michael, December 2026). The check still asks for a price, and the budget stays `unknown` without one. The research also suggests requiring a product category; that is not done.
-4. **Check against real customers:** compare a few personas with what the team knows, and record how often each label turns out right.
+4. **Built, not yet run live:** labels on goals, frustrations and preferences, length targets, and meanings for levels 1 to 5 (schema 5, prompt `persona-2.12`). In 34 saved On personas, 93% of the interest and belief levels were a 3 or a 4. A live set should show labels that fit, a wider spread and no more repair calls than before.
+5. **Check against real customers:** compare a few personas with what the team knows, and record how often each label turns out right.

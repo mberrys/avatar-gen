@@ -214,7 +214,12 @@ export function settleSpending(out: PersonaOutput, facts: ProductFacts, hasReque
     warnings.push(`spending.budget: the facts state no price, so "${spending.budget.level}" was set to "unknown"`);
     spending.budget = { ...spending.budget, level: "unknown" };
   }
-  return { value: { ...out, spending }, warnings };
+  // A page states prices, never what this person would pay, so that is read from the prices at best.
+  const pay = out.consumption.preferences.willingnessToPay;
+  if (pay.provenance !== "stated" || citesAny(pay.evidence, SPENDING_BACKING.budget, facts, hasRequest)) return { value: { ...out, spending }, warnings };
+  warnings.push(`consumption.preferences.willingnessToPay: no one said what they would pay, relabelled "inferred" (the model said "stated")`);
+  const preferences = { ...out.consumption.preferences, willingnessToPay: { ...pay, provenance: "inferred" as const } };
+  return { value: { ...out, spending, consumption: { ...out.consumption, preferences } }, warnings };
 }
 
 /** The labels code decides, applied to an answer that passed the checks. */

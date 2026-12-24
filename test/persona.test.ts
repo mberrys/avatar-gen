@@ -74,7 +74,7 @@ describe("persona generation", () => {
     const run = await ready();
     const client = fakeChat(JSON.stringify(PERSONA));
     const v = await generatePersona(client.llm, run, { request: "skew senior", identitySeed: 7 });
-    expect(v).toMatchObject({ schemaVersion: 4, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
+    expect(v).toMatchObject({ schemaVersion: 5, version: 1, parentVersion: null, kind: "generate", request: "skew senior" });
     expect(v.generation).toMatchObject({ promptVersion: PROMPT_VERSION, identitySeed: 7 });
     // Identity comes from the seeded draw, styling from the model.
     const draw = drawIdentity(7);
@@ -164,7 +164,7 @@ describe("persona generation", () => {
     expect(legacy.schemaVersion).toBe(1);
     const client = fakeChat(JSON.stringify({ ...PERSONA, changeNote: "Added segmentation." }));
     const v = await revisePersona(client.llm, run, legacy);
-    expect(v.schemaVersion).toBe(4);
+    expect(v.schemaVersion).toBe(5);
     expect(v.persona.personality?.type).toBe("ISTP");
     expect(v.persona.name).toBe("Priya Raman");
     expect(v.persona.avatar.headCovering).toBe("hijab");
@@ -487,13 +487,52 @@ describe("spending profile", () => {
     expect(r.value.spending.budget.level).toBe("unknown");
     expect(r.warnings.join()).toMatch(/state no price/);
     const paid = structuredClone(PERSONA);
-    paid.consumption.preferences.willingnessToPay = "Would pay $37 a month";
+    paid.consumption.preferences.willingnessToPay.text = "Would pay $37 a month";
     expect(checkPersona(paid, unpriced).warnings.join("\n")).toMatch(/willingnessToPay: "\$37" is not a price in the facts/);
     // A tier without an amount is not a stated price either.
     const quote = { ...unpriced, priceTiers: [{ value: { name: "Enterprise", price: "Contact sales" }, sources: ["x"], confidence: 1 }] };
     expect(settleSpending(PERSONA, quote, false).value.spending.budget.level).toBe("unknown");
-    paid.consumption.preferences.willingnessToPay = "Would pay 37 USD monthly";
+    paid.consumption.preferences.willingnessToPay.text = "Would pay 37 USD monthly";
     expect(checkPersona(paid, quote).warnings.join("\n")).toMatch(/willingnessToPay: "37 USD" is not a price/);
+  });
+
+  it("checks the label of every goal, frustration and preference", async () => {
+    const run = await ready();
+    expect(checkPersona(PERSONA, run.facts).errors).toEqual([]);
+    const bad = structuredClone(PERSONA);
+    bad.goals[1]!.evidence = ["website: says so"];
+    Object.assign(bad.consumption.preferences.dealBreakers[0]!, { provenance: "stated", evidence: ["category: developer tools"] });
+    const errors = checkPersona(bad, run.facts).errors.join("\n");
+    expect(errors).toMatch(/goals\.1: "website: says so"/);
+    expect(errors).toMatch(/preferences\.dealBreakers\.0: "stated" needs a product fact/);
+    // Plain text, as saved before schema 5, is not a valid new answer.
+    expect(PersonaOutput.safeParse({ ...PERSONA, goals: PERSONA.goals.map((g) => g.text) }).success).toBe(false);
+  });
+
+  it("never calls willingness to pay stated unless a customer or the request said it", async () => {
+    const run = await ready();
+    const p = structuredClone(PERSONA);
+    Object.assign(p.consumption.preferences.willingnessToPay, { provenance: "stated", evidence: ["priceTiers: Team $49"] });
+    const r = settleSpending(p, run.facts, false);
+    expect(r.value.consumption.preferences.willingnessToPay).toMatchObject({ provenance: "inferred", text: p.consumption.preferences.willingnessToPay.text });
+    expect(r.warnings.join()).toMatch(/no one said what they would pay/);
+    p.consumption.preferences.willingnessToPay.evidence = ["request: they pay $49 today"];
+    expect(settleSpending(p, run.facts, true).value.consumption.preferences.willingnessToPay.provenance).toBe("stated");
+  });
+
+  it("notes texts well over their target and levels that all look alike, without failing the answer", async () => {
+    const run = await ready();
+    const p = structuredClone(PERSONA);
+    const notes = () => checkPersona(p, run.facts).warnings.join("\n");
+    p.consumption.beliefs[0]!.statement = Array(25).fill("word").join(" ");
+    expect(notes()).not.toMatch(/consumption\.beliefs\.0 \(/);
+    p.consumption.beliefs[0]!.statement += " more";
+    expect(notes()).toMatch(/consumption\.beliefs\.0 \(26 words, target 20\)/);
+    expect(notes()).not.toMatch(/what matters most/);
+    p.interests.forEach((x, i) => (x.intensity = 3 + (i % 2)));
+    p.consumption.beliefs.forEach((x) => (x.strength = 4));
+    expect(notes()).toMatch(/levels are all 3 or 4/);
+    expect(checkPersona(p, run.facts).errors).toEqual([]);
   });
 
   it("compares prices by currency and amount, whatever their format", async () => {
