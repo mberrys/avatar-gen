@@ -281,14 +281,16 @@ npm run web                        # http://localhost:4173
 npm run web -- --root personas-on --port 5000
 ```
 
-1. **Check a product page.** Free. It says what it found and what is missing, and has a field for
-   each missing fact. If a plain read says too little, it reads the page again in headless Chromium
+1. **Check a product page.** Free. It says what it found and asks first for the facts a run needs,
+   each marked "Needed"; the ones that only sharpen the personas are folded away. If a plain read says too little, it reads the page again in headless Chromium
    (Playwright), and remembers that for later revisions. Documents and customer notes can be added.
 2. **Make a set.** The only buttons that spend money are "Make 3 personas", "Make the missing
    personas" and "Make version 2". They say how many model calls they take, with a cost estimate from your saved runs. If the
    model fails on one persona the others are still made, and a button makes only what is missing
    (until the server is restarted). A run can
-   only start from a check that passed, and a double click joins the run under way.
+   only start from a check that passed, and a double click joins the run under way. A run of several
+   personas shows the model calls used so far and has "Stop after this persona": the one being
+   written is finished and saved, and the rest can be made later with the same button.
 3. **See them side by side**, with avatars idling, then open one for every field. Each claim shows
    its label (stated, inferred, category norm, hypothesis) and opens to its evidence. "How to read
    a report" shows every graphic in every state. Every persona of a set fits the page with the
@@ -300,7 +302,8 @@ npm run web -- --root personas-on --port 5000
    The comparison matches list items by what they say and marks the words that changed.
 5. **Share a report.** "Save as a file" on a persona, a set or a comparison saves what is on screen
    as one .html file with its pictures and fonts inside. It opens without the app, holds no script,
-   and prints to PDF.
+   and prints to PDF. Printing from the app works too: each live avatar stands as a picture while
+   the page prints.
 
 It uses the same `personas/` folder and the same code as the command line, so the two mix freely.
 Uploads and typed facts are kept in `personas/_inputs/`, because a revision reads them again.
