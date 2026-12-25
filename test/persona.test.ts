@@ -940,6 +940,17 @@ describe("review fixes", () => {
     }
   });
 
+  it("reads a job that is itself walking as on foot, whatever the wording", () => {
+    const seg = PERSONA.segmentation;
+    const job = (verb: string, object: string) => situationOnFoot({ ...seg, job: { ...seg.job, verb, object, context: "when needed" } });
+    expect(job("walk", "longer paved routes in comfort")).toBe(true);
+    expect(job("Walk", "through a wet city without slipping")).toBe(true);
+    expect(job("hike", "over loose ground")).toBe(true);
+    expect(job("walk", "new hires through the codebase")).toBe(false);
+    expect(job("Walk", "a large customer through the audit log")).toBe(false);
+    expect(job("run", "database migrations safely")).toBe(false);
+  });
+
   it("changes only mobility for an on-foot job: canes stay", () => {
     for (let i = 0; i < 5000; i++) {
       const a = drawIdentity(i).identity, b = drawIdentity(i, { onFoot: true }).identity;

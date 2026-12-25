@@ -57,8 +57,8 @@ const ON_FOOT = new RegExp(
     "(?:go(?:es|ing)?|went)\\s+(?:out\\s+)?for\\s+a\\s+(?:run|jog|walk|hike)",
     "jogging", "(?:5k|10k)\\s+(?:race|races|training|plan)", "(?:first|a|their|next)\\s+(?:5k|10k)",
     "runs?\\s+(?:long|longer|farther|further)\\s+distances?", "run\\s+(?:a|their\\s+first|a\\s+first)\\s+(?:5k|10k|race)", "(?:half[- ])?marathons?", "hik(?:er|ers|ing)", "(?:brisk|city|power|dog)\\s+walk(?:s|ing)?",
-    "(?:daily|long|longer|evening|morning|weekend|neighbou?rhood)\\s+(?:walks|walk(?!\\s*-?\\s*through)|walking|jogs?|jogging)", "(?:casual|light|easy|short|weekly)\\s+jogs?",
-    "walk(?:s|ing)?\\s+(?:(?:a|the|their)\\s+)?(?:daily|long|longer)\\s+(?:routes?|distances?|miles|walks?)", "walk(?:s|ing)?\\s+(?:to\\s+work|the\\s+dog|for\\s+(?:hours|miles))",
+    "(?:daily|regular|long|longer|evening|morning|weekend|neighbou?rhood)\\s+(?:walks|walk(?!\\s*-?\\s*through)|walking|jogs?|jogging)", "(?:casual|light|easy|short|weekly)\\s+jogs?",
+    "walk(?:s|ing)?\\s+(?:(?:a|the|their)\\s+)?(?:daily|long|longer)\\s+(?:routes?|distances?|miles|walks?)", "walk(?:s|ing)?\\s+(?:to\\s+work|the\\s+dog|for\\s+(?:hours|miles|longer))",
     "walking\\s+(?:shoes?|boots?|routine|tour|days?)",
     "(?:days?|hours|miles)\\s+(?:of\\s+)?(?:(?:standing|sightseeing)\\s+(?:and|or)\\s+)?walking(?!\\s+(?:\\S+\\s+){0,3}through)",
     "walk(?:s|ed|ing)?\\s+(?:all|full|whole|most)\\s+days?", "more\\s+walking(?!\\s+(?:\\S+\\s+){0,3}through)", "walk(?:ing)?\\s+and\\s+stand(?:ing)?", "(?:day|trail|mountain|weekend)\\s+hikes?", "on\\s+foot",
@@ -72,10 +72,16 @@ const ON_FOOT = new RegExp(
   "i",
 );
 
+/** The job itself is to walk, hike or jog, however the rest is worded; "walk new hires through the tool" is not. */
+const FOOT_VERB = /^(?:walk|hike|jog)\b/i;
+const EXPLAINS = /^walk\s+(?:\S+\s+){0,4}?(?:hires?|customers?|clients?|users?|buyers?|teams?|teammates?|colleagues?|people|someone|stakeholders?|students?|others)\b.*\bthrough\b/i;
+
 /** Whether the persona's situation or job is done on foot. Reads only the model's segmentation. */
 export function situationOnFoot(seg: Pick<Segmentation, "situation" | "job">): boolean {
   const { trigger, when, where, currentAlternative } = seg.situation;
   const { verb, object, context } = seg.job;
+  const task = `${verb} ${object}`;
+  if (FOOT_VERB.test(task) && !EXPLAINS.test(`${task} ${context}`)) return true;
   return ON_FOOT.test([trigger, when, where, currentAlternative, verb, object, context].filter(Boolean).join(" "));
 }
 
