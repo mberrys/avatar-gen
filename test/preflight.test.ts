@@ -354,6 +354,17 @@ describe("review fixes", () => {
     expect(await visit([])).toEqual(pages);
   });
 
+  it("gives no page's place to a shelf that cannot be read", async () => {
+    const fetchImpl = async (url: string) => {
+      const path = new URL(url).pathname;
+      if (path === "/collections/best-sellers") return new Response("", { status: 500 });
+      return new Response(path === "/" ? linkPage(["/collections/all", "/collections/best-sellers", "/pricing"]) : "Plans", { status: 200, headers: { "content-type": "text/html" } });
+    };
+    const docs = await intakeUrl("https://site.test/", { fetchImpl, maxExtraPages: 1 });
+    expect(docs.map((d) => new URL(d.origin).pathname)).toEqual(["/", "/pricing", "/collections/best-sellers"]);
+    expect(docs[2]!.warnings[0]).toMatch(/could not fetch/);
+  });
+
   it("keeps the order pages were chosen in, so a shelf's menus come after the products", async () => {
     const pages: Record<string, string[]> = { "/": ["/collections/all", "/collections/best-sellers", "/products/x", "/products/y", "/products/z"], "/collections/best-sellers": ["/products/b", "/products/a"] };
     const fetchImpl = async (url: string) => new Response(linkPage(pages[new URL(url).pathname] ?? []), { status: 200, headers: { "content-type": "text/html" } });
@@ -496,7 +507,7 @@ describe("review fixes", () => {
 
   it("falls back to the featured products when a shop's shelf cannot be read", async () => {
     const home = ["/shop/a", "/shop/b", "/products/p", "/products/q", "/products/r", "/products/s"];
-    expect(await readSite("/", { "/": home })).toEqual(["/products/p", "/products/q", "/products/r", "/shop/a"]);
+    expect(await readSite("/", { "/": home })).toEqual(["/products/p", "/products/q", "/products/r", "/products/s", "/shop/a"]);
   });
 
   it("leaves a software site's product pages as they were", async () => {

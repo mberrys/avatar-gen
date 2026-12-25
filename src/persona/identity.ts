@@ -61,7 +61,7 @@ const ON_FOOT = new RegExp(
     "walk(?:s|ing)?\\s+(?:(?:a|the|their)\\s+)?(?:daily|long|longer)\\s+(?:routes?|distances?|miles|walks?)", "walk(?:s|ing)?\\s+(?:to\\s+work|the\\s+dog|for\\s+(?:hours|miles))",
     "walking\\s+(?:shoes?|boots?|routine|tour|days?)",
     "(?:days?|hours|miles)\\s+(?:of\\s+)?(?:(?:standing|sightseeing)\\s+(?:and|or)\\s+)?walking(?!\\s+(?:\\S+\\s+){0,3}through)",
-    "walk(?:s|ed|ing)?\\s+(?:all|full|whole|most)\\s+days?", "more\\s+walking", "walk(?:ing)?\\s+and\\s+stand(?:ing)?", "(?:day|trail|mountain|weekend)\\s+hikes?", "on\\s+foot",
+    "walk(?:s|ed|ing)?\\s+(?:all|full|whole|most)\\s+days?", "more\\s+walking(?!\\s+(?:\\S+\\s+){0,3}through)", "walk(?:ing)?\\s+and\\s+stand(?:ing)?", "(?:day|trail|mountain|weekend)\\s+hikes?", "on\\s+foot",
     // Not "think on their feet" or "back on their feet".
     "(?:days?|hours|shifts?|time)\\s+(?:spent\\s+)?on\\s+(?:their|your)\\s+feet", "(?:rock|indoor)\\s+climbing", "bouldering",
     "dance\\s+(?:class|classes|lessons?)", "dancing", "skiing", "skiers?",

@@ -114,7 +114,7 @@ const MAX_COVERED = 30;
 
 /** `covered` holds the situations of the product's saved personas, so a new set looks for others. */
 export function framePrompt(count: number, request?: string, covered: string[] = []): PromptSpec {
-  const done = [...new Set(covered)].slice(-MAX_COVERED);
+  const done = [...new Set(covered.slice(-MAX_COVERED))];
   const others = done.length
     ? `\n\nThe team already has personas for the situations below. They are planning notes, not product facts: never cite them as evidence. List situations that are not on this list; the same use of the same product in other words is the same situation. Look at uses, products, plans and features in the facts that the list leaves out. Only when the facts support too few others, fill up with situations from the list, placed last.\n${done.map((s) => `- ${s}`).join("\n")}`
     : "";

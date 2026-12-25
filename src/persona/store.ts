@@ -91,10 +91,11 @@ export async function savedCells(root: string, productName: string | undefined):
   return all
     .filter((v): v is PersonaVersion => !!v && product(v.product.name) === product(productName))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.personaId.localeCompare(b.personaId))
-    .flatMap(({ persona: { segmentation: s, spending }, set }) =>
+    .flatMap(({ persona: { segmentation: s, spending }, set, version }) =>
       s
         ? [{
-            situation: set?.cell.situation ?? `${s.situation.trigger} (today: ${s.situation.currentAlternative})`,
+            // A revision can move the persona to another situation, but keeps the cell it was first built for.
+            situation: (version === 1 && set?.cell.situation) || `${s.situation.trigger} (today: ${s.situation.currentAlternative})`,
             adoption: s.adoption.value,
             priceOrientation: s.priceOrientation.value,
             categoryUsage: s.categoryUsage.value,

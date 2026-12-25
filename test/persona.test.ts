@@ -727,6 +727,19 @@ describe("persona sets", () => {
     expect(await savedCells(root, undefined)).toEqual([]);
     expect(await savedCells(join(root, "none"), "Tracewell")).toEqual([]);
 
+    // A revision that moved to another situation counts as that one.
+    const moved = structuredClone(await loadVersion(join(root, newPersonaId(join(root, "none"), drafts[0]!.product.name, drafts[0]!.persona.name))));
+    Object.assign(moved, { version: 2, parentVersion: 1, kind: "revise" });
+    moved.persona.segmentation!.situation.trigger = "The yearly contract is up";
+    await saveVersion(root, moved);
+    const now = (await savedCells(root, "Tracewell")).map((c) => c.situation).join();
+    expect(now).toContain("The yearly contract is up");
+    expect(now).not.toContain(moved.set!.cell.situation);
+    // The newest 30 are listed, also when one of them repeats an older one.
+    const long = framePrompt(3, undefined, ["A1", ...Array.from({ length: 30 }, (_, i) => `B${i}`), "A1"]).task;
+    expect(long).toContain("- A1\n");
+    expect(long).not.toContain("- B0\n");
+
     const second = fakeChat(...answers());
     await generatePersonaSet(second.llm, run, { setId: "two", existing });
     const task = second.calls[0]![1]!.content;
@@ -915,7 +928,7 @@ describe("review fixes", () => {
       "on self-hosted CI runners", "after a price hike", "walking a new hire through the codebase", "as AWS bills keep climbing",
       "to jog their memory", "when training runs on GPUs fail", "during daily runs of the pipeline", "while watching football",
       "to play wheelchair basketball", "as cloud costs keep climbing", "before the daily walk-through with the team", "a weekend walkthrough",
-      "when they must think on their feet", "to get the business back on its feet", "after two price hikes", "days of walking new hires through the codebase",
+      "when they must think on their feet", "to get the business back on its feet", "after two price hikes", "days of walking new hires through the codebase", "needs more walking through the onboarding process",
     ]) expect(at(text), text).toBe(false);
     for (const text of [
       "before a half marathon", "for new runners", "when they go for a run", "on trail runs", "while hiking",

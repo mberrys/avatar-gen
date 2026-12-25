@@ -52,7 +52,8 @@ export async function intakeUrl(url: string, opts: UrlIntakeOptions = {}): Promi
       if (found.length > range.length) [shelf, range] = [again, found];
     }
     const links = range.length >= 2 ? range : discoverSubpages(first.html, first.origin).filter((l) => l !== shelfUrl);
-    docs.push(...(await Promise.all(links.slice(0, shelf ? max - 1 : max).map(read))));
+    // A shelf that failed or came back empty gives the reader nothing, so it takes no page's place.
+    docs.push(...(await Promise.all(links.slice(0, shelf?.text.trim() ? max - 1 : max).map(read))));
     // Last, so that the shelf's menus never crowd out what the product pages say.
     if (shelf) docs.push(shelf);
   }
