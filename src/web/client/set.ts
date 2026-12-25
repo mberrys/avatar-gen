@@ -94,12 +94,15 @@ export const set: Page = async (_alive, setId) => {
   let before: number[] | null = null;
   const all = () => ((before = shown), (shown = people.map((_, i) => i)), apply());
   const back = () => before && ((shown = before), (before = null), apply());
-  narrow.addEventListener("change", fit);
-  addEventListener("beforeprint", all);
-  addEventListener("afterprint", back);
-  // Leaving the page takes its listeners along.
-  const gone = () => (narrow.removeEventListener("change", fit), removeEventListener("beforeprint", all), removeEventListener("afterprint", back), removeEventListener("hashchange", gone));
-  addEventListener("hashchange", gone);
+  // A page that has left the screen takes its listeners along the next time one of them is called.
+  const live = (run: () => unknown) => () => (shownOnce && !page.isConnected ? gone() : run());
+  let shownOnce = false;
+  const onFit = live(fit), onAll = live(all), onBack = live(back);
+  const gone = () => (narrow.removeEventListener("change", onFit), removeEventListener("beforeprint", onAll), removeEventListener("afterprint", onBack));
+  narrow.addEventListener("change", onFit);
+  addEventListener("beforeprint", onAll);
+  addEventListener("afterprint", onBack);
+  queueMicrotask(() => requestAnimationFrame(() => (shownOnce = true)));
   fit();
   return page;
 };
