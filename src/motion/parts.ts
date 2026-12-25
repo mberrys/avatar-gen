@@ -149,6 +149,8 @@ const PROPS: Record<AvatarSpec["prop"]["kind"], PropEntry> = {
 export function partsFor(spec: AvatarSpec): PartManifest[] {
   const covering = HEAD_COVERINGS[spec.headCovering];
   const prop = PROPS[spec.prop.kind];
+  // A cap is not worn over a turban or headwrap (partsNeeded in src/avatar/kit.ts), so nobody reaches for its brim.
+  const worn = [...new Set(spec.accessories)].filter((a) => a !== "cap" || !["turban", "headwrap"].includes(spec.headCovering));
   const propEntry = prop.heldInPose && spec.pose !== prop.heldInPose ? prop.idle! : prop.held;
   return [
     { part: `body/${spec.bodyShape}`, tags: [`body:${spec.bodyShape}`] },
@@ -163,7 +165,7 @@ export function partsFor(spec: AvatarSpec): PartManifest[] {
     { part: `pose/${spec.pose}`, tags: [`pose:${spec.pose}`], holds: POSES[spec.pose] },
     { part: `mobility/${spec.mobility}`, ...MOBILITY[spec.mobility] },
     ...[...new Set(spec.assistive)].map((a) => ({ part: `assistive/${a}`, ...ASSISTIVE[a] })),
-    ...[...new Set(spec.accessories)].map((a) => ({ part: `accessory/${a}`, ...ACCESSORIES[a] })),
+    ...worn.map((a) => ({ part: `accessory/${a}`, ...ACCESSORIES[a] })),
     { part: `prop/${spec.prop.kind}`, ...propEntry },
   ];
 }

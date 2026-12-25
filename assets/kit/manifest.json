@@ -67,6 +67,41 @@
         "white"
       ]
     },
+    "accessory/scarf": {
+      "file": "accessory-scarf.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 29304,
+      "slots": [
+        "scarf",
+        "scarf85"
+      ]
+    },
+    "accessory/tote-bag": {
+      "file": "accessory-tote-bag.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 14448,
+      "slots": [
+        "primary",
+        "tote",
+        "tote85"
+      ]
+    },
     "accessory/watch": {
       "file": "accessory-watch.glb",
       "fits": [
@@ -323,6 +358,22 @@
         "eye",
         "eye_ring",
         "glint"
+      ]
+    },
+    "eyes/sleepy": {
+      "file": "eyes-sleepy.glb",
+      "fits": [
+        "egg",
+        "oval",
+        "round",
+        "square"
+      ],
+      "triangles": 3336,
+      "slots": [
+        "eye",
+        "eye_ring",
+        "glint",
+        "skin"
       ]
     },
     "eyes/sparkle": {
@@ -674,6 +725,31 @@
         "zip"
       ]
     },
+    "outfit/blazer": {
+      "file": "outfit-blazer.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 44922,
+      "slots": [
+        "pants",
+        "secondary",
+        "shirt",
+        "shirt85",
+        "skin",
+        "sole",
+        "top",
+        "top45",
+        "top85",
+        "zip"
+      ]
+    },
     "outfit/hoodie": {
       "file": "outfit-hoodie.glb",
       "fits": [
@@ -714,6 +790,28 @@
         "sole",
         "top",
         "top45",
+        "top85",
+        "zip"
+      ]
+    },
+    "outfit/shirt": {
+      "file": "outfit-shirt.glb",
+      "fits": [
+        "bean",
+        "broad",
+        "fat",
+        "pear",
+        "round",
+        "stocky",
+        "tall"
+      ],
+      "triangles": 27662,
+      "slots": [
+        "pants",
+        "secondary",
+        "skin",
+        "sole",
+        "top",
         "top85",
         "zip"
       ]
@@ -770,6 +868,23 @@
         "grip"
       ]
     },
+    "prop/camera": {
+      "file": "prop-camera.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 7356,
+      "slots": [
+        "accent",
+        "dark",
+        "glint",
+        "grip",
+        "lens",
+        "metal",
+        "prop",
+        "white"
+      ]
+    },
     "prop/chart-board": {
       "file": "prop-chart-board.glb",
       "fits": [
@@ -783,6 +898,20 @@
         "prop",
         "secondary",
         "white"
+      ]
+    },
+    "prop/coffee-mug": {
+      "file": "prop-coffee-mug.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 4050,
+      "slots": [
+        "coffee",
+        "grip",
+        "print",
+        "prop",
+        "prop85"
       ]
     },
     "prop/laptop": {
@@ -850,6 +979,35 @@
         "prop",
         "prop85",
         "white"
+      ]
+    },
+    "prop/tablet": {
+      "file": "prop-tablet.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 3930,
+      "slots": [
+        "dark",
+        "grip",
+        "primary",
+        "prop",
+        "prop85",
+        "screen",
+        "secondary",
+        "white"
+      ]
+    },
+    "prop/wrench": {
+      "file": "prop-wrench.glb",
+      "fits": [
+        "any"
+      ],
+      "triangles": 4248,
+      "slots": [
+        "grip",
+        "metal",
+        "prop"
       ]
     }
   }

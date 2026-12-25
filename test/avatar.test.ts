@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { NodeIO } from "@gltf-transform/core";
 import { KHRMeshQuantization } from "@gltf-transform/extensions";
 import { Vector3 } from "three";
@@ -21,10 +21,7 @@ const PRIYA = S.PersonaVersion.parse(JSON.parse(readFileSync("examples/tracewell
 const SPEC = PRIYA.persona.avatar;
 const io = new NodeIO().registerExtensions([KHRMeshQuantization]);
 
-let kit: KitManifest;
-beforeAll(async () => {
-  kit = await loadManifest();
-});
+const kit: KitManifest = await loadManifest();
 
 /** Random avatars from the options the kit has built, seeded. */
 function buildable(n: number): AvatarSpec[] {
@@ -39,7 +36,7 @@ function buildable(n: number): AvatarSpec[] {
     hair: { style: pick(built("hair", S.HAIR_STYLES)), color: "#4a3223" },
     eyes: pick(built("eyes", S.EYE_STYLES)),
     expression: pick(S.EXPRESSIONS),
-    outfit: { top: pick(built("outfit", S.TOPS)), color: "#3860be", pattern: "plain" as const },
+    outfit: { top: pick(built("outfit", S.TOPS)), color: "#3860be", pattern: r() < 0.3 ? ("stripes" as const) : ("plain" as const) },
     accessories: built("accessory", S.ACCESSORIES).filter(() => r() < 0.4).slice(0, 3),
     prop: { kind: pick(["none" as const, ...built("prop", S.PROPS)]), color: "#2d2d3a" },
     pose: pick(S.POSES),
@@ -144,8 +141,8 @@ describe("assembly", () => {
   });
 
   it("names every part it lacks instead of drawing something else", async () => {
-    const spec: AvatarSpec = { ...SPEC, eyes: "sleepy", outfit: { ...SPEC.outfit, top: "blazer" }, prop: { kind: "rocket", color: "#e4572e" } };
-    expect(missingParts(spec, kit)).toEqual(["outfit/blazer", "eyes/sleepy", "prop/rocket"]);
+    const spec: AvatarSpec = { ...SPEC, accessories: ["earrings"], outfit: { ...SPEC.outfit, top: "overalls", pattern: "dots" }, prop: { kind: "rocket", color: "#e4572e" } };
+    expect(missingParts(spec, kit)).toEqual(["outfit/overalls", "pattern/dots", "accessory/earrings", "prop/rocket"]);
     await expect(assembleAvatar(spec, { personaId: "x" })).rejects.toThrow(MissingPartsError);
     // A covering hides the hair, so its absence from the kit no longer matters.
     const { "hair/bun": _bun, ...parts } = kit.parts;
@@ -161,6 +158,31 @@ describe("assembly", () => {
       ...S.FACIAL_HAIR.filter((x) => x !== "none").map((x) => `facial-hair/${x}`),
     ];
     for (const id of looks) expect(kit.parts[id]?.fits.slice().sort(), id).toEqual([...S.HEAD_SHAPES].sort());
+  });
+
+  it.each(S.TOPS.filter((t) => `outfit/${t}` in kit.parts))("cuts stripes into the %s without changing its shape", async (top) => {
+    const areas = async (over: Partial<AvatarSpec["outfit"]>) => {
+      const { glb } = await assembleAvatar({ ...SPEC, accessories: [], outfit: { ...SPEC.outfit, ...over } }, { personaId: "x" });
+      const area: Record<string, number> = {};
+      for (const node of (await io.readBinary(glb)).getRoot().listNodes()) {
+        for (const prim of node.getMesh()?.listPrimitives() ?? []) {
+          const slot = prim.getMaterial()!.getName();
+          const [at, index] = [prim.getAttribute("POSITION")!, prim.getIndices()!];
+          const s = new Vector3(...node.getScale());
+          for (let i = 0; i < index.getCount(); i += 3) {
+            const [a, b, c] = [0, 1, 2].map((k) => new Vector3(...(at.getElement(index.getScalar(i + k), []) as [number, number, number])).multiply(s)) as [Vector3, Vector3, Vector3];
+            area[slot] = (area[slot] ?? 0) + b.sub(a).cross(c.sub(a)).length() / 2;
+          }
+        }
+      }
+      return area;
+    };
+    const [plain, striped] = [await areas({ top, pattern: "plain" }), await areas({ top, pattern: "stripes" })];
+    expect(plain.stripe, top).toBeUndefined();
+    expect(striped.top! + striped.stripe!, top).toBeCloseTo(plain.top!, 2);
+    const share = striped.stripe! / plain.top!;
+    expect(share, top).toBeGreaterThan(top === "blazer" ? 0.05 : 0.2);
+    expect(share, top).toBeLessThan(0.5);
   });
 
   it("fits head coverings and hair to what else is worn", async () => {
@@ -341,6 +363,15 @@ describe("clearance", () => {
     const lens = await names({ ...thinking, prop: { kind: "magnifier", color: "#d9812e" } });
     expect(lens.leaves).toContain("hand_R:prop/magnifier");
     expect(lens.extras.rig.hands.R).toBe("view_R");
+
+    // Bigger things stay down in front, and the free hand does the thinking.
+    const mug = await names({ ...thinking, prop: { kind: "coffee-mug", color: "#d9812e" } });
+    expect(mug.extras.rig.hands).toEqual({ L: "chin_L", R: "front_R" });
+    expect((await names({ ...plain, prop: { kind: "tablet", color: "#2d2d3a" } })).extras.rig.hands).toEqual({ L: "book_L", R: "book_R" });
+    // A tote hangs from the shoulder, or from the handle of a wheelchair.
+    const tote = { ...plain, accessories: ["tote-bag" as const] };
+    expect((await names(tote)).leaves).toContain("torso:accessory/tote-bag");
+    expect((await names({ ...tote, mobility: "wheelchair" })).leaves).toContain("root:accessory/tote-bag");
 
     const ids = long.extras.program.events.map((e) => e.id);
     expect(ids).toContain("hair_tuck"); // with the free hand

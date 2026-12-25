@@ -284,17 +284,9 @@ def ring_around(b, height, r, color, out):
     tube(pts, r, color, lumps=0.4, sides=12, steps=3)
 
 
-def patch(b, outline, color, out=0.012, thick=0.03):
-    """A soft slab of cloth laid on the front of the body; `outline` is its half-width at each height, top to bottom."""
-    rows, cols = len(outline), 13
-    verts, faces = [], []
-    for layer in (out + thick, -0.03):
-        for x0, w, zz in outline:
-            for c in range(cols):
-                x = x0 + w * (2 * c / (cols - 1) - 1)
-                edge = layer if layer < 0 else out + thick * (1 - abs(2 * c / (cols - 1) - 1) ** 6)
-                verts.append(b.front(x, zz, edge))
-    n = rows * cols
+def sheet(front, back, rows, cols, color, lumps=0.0):
+    """A closed slab between two grids of points, given row by row."""
+    n, faces = rows * cols, []
     for i in range(rows - 1):
         for c in range(cols - 1):
             q = (i * cols + c, i * cols + c + 1, (i + 1) * cols + c + 1, (i + 1) * cols + c)
@@ -302,16 +294,27 @@ def patch(b, outline, color, out=0.012, thick=0.03):
     rim = [c for c in range(cols)] + [i * cols + cols - 1 for i in range(1, rows)]
     rim += [(rows - 1) * cols + c for c in range(cols - 2, -1, -1)] + [i * cols for i in range(rows - 2, 0, -1)]
     faces += [(rim[i], rim[(i + 1) % len(rim)], rim[(i + 1) % len(rim)] + n, rim[i] + n) for i in range(len(rim))]
-    me = bpy.data.meshes.new("patch")
-    me.from_pydata(verts, [], faces)
+    me = bpy.data.meshes.new("sheet")
+    me.from_pydata(front + back, [], faces)
     bm = bmesh.new()
     bm.from_mesh(me)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(me)
     bm.free()
-    o = bpy.data.objects.new("patch", me)
+    o = bpy.data.objects.new("sheet", me)
     bpy.context.collection.objects.link(o)
-    return finish(o, color, 0.0, 1.0)
+    return finish(o, color, lumps, 1.0)
+
+
+def patch(b, outline, color, out=0.012, thick=0.03):
+    """A soft slab of cloth laid on the front of the body; `outline` is its half-width at each height, top to bottom."""
+    cols, front, back = 13, [], []
+    for x0, w, zz in outline:
+        for c in range(cols):
+            t = 2 * c / (cols - 1) - 1
+            front.append(b.front(x0 + w * t, zz, out + thick * (1 - abs(t) ** 6)))
+            back.append(b.front(x0 + w * t, zz, -0.03))
+    return sheet(front, back, len(outline), cols, color)
 
 
 def kangaroo_pocket(b):
@@ -335,29 +338,43 @@ def wrap(b, rows, color, out, thick=0.03, hang=None, cols=33):
         k = lambda axis: b.r(z, axis) if hang is None or z > hang else max(b.r(z, axis), b.r(hang, axis))  # noqa: E731
         return Vector(((k("x") + o) * math.sin(a), -(k("y") + o) * math.cos(a), z))
 
-    n, verts, faces = len(rows) * cols, [], []
-    for front in (True, False):
-        for z, deg in rows:
-            for c in range(cols):
-                t = 2 * c / (cols - 1) - 1
-                verts.append(at(z, math.radians(deg) * t, (out(z) if callable(out) else out) + (thick * (1 - abs(t) ** 12) if front else -0.012)))
-    for i in range(len(rows) - 1):
-        for c in range(cols - 1):
-            q = (i * cols + c, i * cols + c + 1, (i + 1) * cols + c + 1, (i + 1) * cols + c)
-            faces += [tuple(reversed(q)), tuple(k + n for k in q)]
-    rim = [c for c in range(cols)] + [i * cols + cols - 1 for i in range(1, len(rows))]
-    rim += [(len(rows) - 1) * cols + c for c in range(cols - 2, -1, -1)] + [i * cols for i in range(len(rows) - 2, 0, -1)]
-    faces += [(rim[i], rim[(i + 1) % len(rim)], rim[(i + 1) % len(rim)] + n, rim[i] + n) for i in range(len(rim))]
-    me = bpy.data.meshes.new("wrap")
-    me.from_pydata(verts, [], faces)
-    bm = bmesh.new()
-    bm.from_mesh(me)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(me)
-    bm.free()
-    o = bpy.data.objects.new("wrap", me)
-    bpy.context.collection.objects.link(o)
-    return finish(o, color, 0.3, 1.0)
+    front, back = [], []
+    for z, deg in rows:
+        for c in range(cols):
+            t = 2 * c / (cols - 1) - 1
+            a = math.radians(deg) * t
+            o = out(z) if callable(out) else out
+            front.append(at(z, a, o + thick * (1 - abs(t) ** 12)))
+            back.append(at(z, a, o - 0.012))
+    return sheet(front, back, len(rows), cols, color, 0.3)
+
+
+EDGE = 0.024  # how far in from its edge a piece of cloth rounds off
+
+
+def cloth(b, at, rows, cols, color, out, thick, hang=None, under=-0.012, lumps=0.2):
+    """Cloth of any outline laid on the body: at(u, v) gives (degrees from straight ahead, height) across and down it.
+    Below the height `hang` it falls straight instead of following the body under."""
+    around = lambda deg, z: round_body(b, deg, z, 0.0)  # noqa: E731
+    span = [around(*at(k / 24, 0.5)) for k in range(25)]
+    wide = sum((q - p).length for p, q in zip(span, span[1:]))
+    long = (around(*at(0.5, 1)) - around(*at(0.5, 0))).length
+
+    def grid(count, size):  # even, with a few more lines near the ends, where the edge rounds off
+        near = [min(0.3, k / size) for k in (0.0, 0.004, 0.011, EDGE)]
+        return near + [near[-1] + (1 - 2 * near[-1]) * k / (count - 1) for k in range(1, count - 1)] + [1 - k for k in reversed(near)]
+
+    us, vs, front, back = grid(cols, wide), grid(rows, long), [], []
+    rows, cols = len(vs), len(us)
+    for v in vs:
+        for u in us:
+            deg, z = at(u, v)
+            a, high = math.radians(deg), z if hang is None else max(z, hang)
+            inside = min(1.0, min(u, 1 - u) * wide / EDGE, min(v, 1 - v) * long / EDGE)
+            soft = math.sqrt(1 - (1 - inside) ** 2)
+            for side, o in ((front, out + thick * soft), (back, under)):
+                side.append(Vector(((b.r(high, "x") + o) * math.sin(a), -(b.r(high, "y") + o) * math.cos(a), z)))
+    return sheet(front, back, rows, cols, color, lumps)
 
 
 def round_body(b, deg, z, out):  # a point on the body, deg from straight ahead
@@ -365,15 +382,96 @@ def round_body(b, deg, z, out):  # a point on the body, deg from straight ahead
     return Vector(((b.r(z, "x") + out) * math.sin(a), -(b.r(z, "y") + out) * math.cos(a), z))
 
 
+def neck_line(b, height, tilt):
+    """The height of a neckline `deg` from straight ahead: `height` of the body at the sides, lower in front."""
+    def at(deg):
+        z = b.z + b.bz * height
+        for _ in range(20):
+            z = b.z + b.bz * height - tilt * b.r(z, "y") * math.cos(math.radians(deg))
+        return z
+    return at
+
+
+def shirt_collar(b, neck, color, edge, out=0.02, thick=0.030):
+    """A turned-down collar: a leaf on each side, meeting behind and coming to a point in front."""
+    for s in (1, -1):
+        def at(u, v):
+            tip = math.exp(-(u * 180 / 26) ** 2)  # the point
+            deg = 5 + 175 * u + 15 * v * tip
+            return deg * s, neck(deg) + 0.045 - (0.085 + 0.075 * tip) * v
+        cloth(b, at, 7, 41, color, out, thick, under=0.0, lumps=0.1)
+    tube([round_body(b, d, neck(d) + 0.035, out + 0.2 * thick) for d in range(8, 353, 8)], 0.8 * thick, edge, sides=10, steps=2)  # the fold
+
+
+def buttons(b, spots, r, color, out):
+    for deg, z in spots:
+        p = round_body(b, deg, z, out)
+        blob(p, (r, r, 0.010), color, lumps=0, normal=round_body(b, deg, z, 1.0) - round_body(b, deg, z, 0.0), seg=16)
+
+
+def blazer(b):
+    """A single-breasted jacket, open to the first button over a shirt, with notched lapels."""
+    z, bz = b.z, b.bz
+    neck = neck_line(b, 0.80, 0.30)
+    shell(b, 1.03, Vector((0, 0, z + bz * 0.80)), Vector((0, -0.30, 1)), "skin")
+    waist = z - bz * 0.50
+    shell(b, 1.03, Vector((0, 0, waist)), Vector((0, 0, -1)), "pants")
+    tube([round_body(b, 0, neck(0) - 0.03 + (z - bz * 0.05 - neck(0)) * k / 6, 0.006) for k in range(7)], 0.022, "shirt85", sides=8)
+    buttons(b, [(0, z + bz * h) for h in (0.40, 0.22)], 0.017, "zip", 0.026)
+    shirt_collar(b, neck, "shirt", "shirt85", out=0.002, thick=0.020)
+
+    def gap(h):  # half the opening at a height of the body, in degrees
+        if h > -0.04:
+            return 0.6 + 38 * ((h + 0.04) / 0.84) ** 0.85
+        return 0.6 + 17 * (max(0.0, -0.24 - h) / 0.34) ** 1.6
+
+    def coat(u, v):
+        h = 0.80 - 1.40 * v
+        a = gap(h)
+        deg = a + (360 - 2 * a) * u
+        return deg, z + bz * h - 0.30 * b.by * 0.55 * math.cos(math.radians(deg)) * max(0.0, (h - 0.2) / 0.6)
+
+    cloth(b, coat, 29, 89, "top", 0.008, 0.024, hang=z - bz * 0.22, lumps=0.3)
+
+    def front_edge(drop):  # where the collar, `drop` below the neckline, meets the opening
+        deg = 25.0
+        for _ in range(40):
+            deg += 0.5 * (gap((neck(deg) + 0.015 - drop - z) / bz) - deg)
+        return deg
+
+    notch = (neck(front_edge(0.17)) + 0.015 - 0.17 - z) / bz - 0.015
+    for s in (1, -1):
+        def lapel(u, v):
+            h = notch + (-0.02 - notch) * v
+            wide = 25 * (1 - v) ** 0.8
+            return (gap(h) - 1 + (wide + 1.5) * u) * s, z + bz * (h + 0.04 * u * (1 - v))
+
+        cloth(b, lapel, 17, 11, "top85", 0.030, 0.022, under=0.01, lumps=0.1)
+
+        def collar(u, v):  # from the notch up and round to the nape
+            deg = front_edge(0.17 * v) - 1
+            deg += (180 - deg) * u
+            low = 0.17 - 0.05 * min(1.0, 2 * u)
+            return deg * s, neck(deg) + 0.015 - low * v + 0.02 * u
+
+        cloth(b, collar, 7, 33, "top85", 0.030, 0.026, under=0.01, lumps=0.1)
+
+        def flap(u, v):
+            return (35 + 27 * u) * s, z - bz * (0.24 + 0.115 * v)
+
+        cloth(b, flap, 6, 11, "top85", 0.030, 0.020, under=0.01, hang=z - bz * 0.22, lumps=0)
+    buttons(b, [(5.5, z - bz * 0.07), (5.5, z - bz * 0.23)], 0.026, "top45", 0.036)
+
+
 def outfit(top, shape):
     b = Body(shape)
     P, r = PART, b.r
     z = b.z
-    cloth = "shirt" if top == "apron" else "top"  # what the arms wear
-    cuff = "shirt85" if top == "apron" else "top85"
+    sleeve = "shirt" if top == "apron" else "top"  # what the arms wear
+    cuff = {"apron": "shirt85", "blazer": "shirt"}.get(top, "top85")
 
     on("torso", b.pivot)
-    taper(blob((0, 0, z), (b.bx, b.by, b.bz), cloth, seg=ROUND, lumps=0.7, keep=1.0), b)
+    taper(blob((0, 0, z), (b.bx, b.by, b.bz), "shirt" if top == "blazer" else sleeve, seg=ROUND, lumps=0.7, keep=1.0), b)
     ring_z = z + b.bz * 0.76
     ring = r(ring_z, "x") * 1.02
     hem_z = z - b.bz * 0.71
@@ -458,6 +556,30 @@ def outfit(top, shape):
             tube([knot_at + Vector((x * s, y, h)) for x, y, h in loop], 0.02, "top85", sides=8)
             tube([knot_at, knot_at + Vector((0.05 * s, 0.03, -0.08)), knot_at + Vector((0.075 * s, 0.02, -0.18))], 0.02, "top85", sides=8)
         on("torso", b.pivot)
+    elif top == "shirt":  # buttoned, with a turned-down collar
+        neck = neck_line(b, 0.80, 0.30)
+        shell(b, 1.03, Vector((0, 0, z + b.bz * 0.80)), Vector((0, -0.30, 1)), "skin")
+        waist = z - b.bz * 0.50
+        shell(b, 1.03, Vector((0, 0, waist)), Vector((0, 0, -1)), "pants")
+        shell(b, 1.065, Vector((0, 0, waist - 0.02)), Vector((0, 0, 1)), "top", top=z + b.bz * 0.25)
+        ring_around(b, lambda y: waist - 0.02, 0.026, "top85", 0.03)
+        loose = lambda q: 0.065 * b.by * max(0.0, min(1.0, (z + b.bz * 0.25 - q) / (b.bz * 0.75)))  # noqa: E731  the shell's own slack
+        high, low = neck(0) + 0.01, waist - 0.02
+        front, back = [], []
+        for i in range(17):
+            q = high + (low - high) * i / 16
+            for c in range(9):
+                t = c / 4 - 1
+                front.append(b.front(0.042 * t, q, loose(q) + 0.008 + 0.014 * (1 - t ** 6)))
+                back.append(b.front(0.042 * t, q, -0.02))
+        sheet(front, back, 17, 9, "top85")
+        for k in range(5):
+            q = high - 0.07 + (low + 0.05 - high + 0.07) * k / 4
+            blob(b.front(0, q, loose(q) + 0.024), (0.019, 0.010, 0.019), "zip", lumps=0, seg=16)
+        shirt_collar(b, neck, "top", "top85")
+        chest_pocket(b)
+    elif top == "blazer":
+        blazer(b)
     else:  # tee: an open crew neck, a shirt that stops above the hips, trousers below
         neck_z = lambda y: z + b.bz * 0.80 + 0.30 * y  # noqa: E731  lower in front
         shell(b, 1.03, Vector((0, 0, neck_z(0))), Vector((0, -0.30, 1)), "skin")
@@ -475,19 +597,19 @@ def outfit(top, shape):
         el, ha = sh - Vector((0, 0, UPPER)), sh - Vector((0, 0, UPPER + FORE))
         up_r, el_r, wr_r = 0.135 * a, 0.122 * a, 0.112 * a
         on("torso", b.pivot)  # flesh between neck and arm, so the arm grows out of the body
-        blob(sh + Vector((-0.09 * s, 0.01, -0.015)), (0.17 * a, 0.15 * a, 0.15 * a), cloth, lumps=0.4, seg=28, keep=1.0)
+        blob(sh + Vector((-0.09 * s, 0.01, -0.015)), (0.17 * a, 0.15 * a, 0.15 * a), sleeve, lumps=0.4, seg=28, keep=1.0)
         on(f"upperarm_{S}", sh)
         P.socket(f"upperarm_{S}", sh - b.pivot)
         if sleeved:
-            tube([sh, sh.lerp(el, 0.5), el], [up_r, up_r * 0.98, el_r], cloth, lumps=0.5, sides=20, steps=5)
+            tube([sh, sh.lerp(el, 0.5), el], [up_r, up_r * 0.98, el_r], sleeve, lumps=0.5, sides=20, steps=5)
         else:
-            tube([sh, sh.lerp(el, 0.4), sh.lerp(el, 0.62)], [up_r, up_r * 1.0, up_r * 0.98], cloth, lumps=0.5,
+            tube([sh, sh.lerp(el, 0.4), sh.lerp(el, 0.62)], [up_r, up_r * 1.0, up_r * 0.98], sleeve, lumps=0.5,
                  sides=20, steps=5)
             torus(sh.lerp(el, 0.80), up_r * 0.86, 0.034, cuff, lumps=0.3, seg=28)
             tube([sh.lerp(el, 0.5), el], [0.105 * a, 0.1 * a], "skin", lumps=0.4, sides=18, steps=5)
         on(f"forearm_{S}", el)
         if sleeved:
-            tube([el, el.lerp(ha, 0.4), el.lerp(ha, 0.72)], [el_r, el_r * 0.97, wr_r], cloth, lumps=0.5, sides=20,
+            tube([el, el.lerp(ha, 0.4), el.lerp(ha, 0.72)], [el_r, el_r * 0.97, wr_r], sleeve, lumps=0.5, sides=20,
                  steps=5)
             torus(el.lerp(ha, 0.76), 0.098 * a, 0.04, cuff, lumps=0.3, seg=28)
         else:
@@ -664,6 +786,30 @@ def star(loc, size, normal):
     return finish(o, "glint", 0, 1.0)
 
 
+def eyelid(h, p, s):
+    """A heavy lid over the top of an eye at `p`, falling a little towards the temple, with a dark lash line."""
+    ex, ey, ez = 0.076, 0.047, 0.092
+    slope = math.radians(9 * s)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=1)
+    o = bpy.context.object
+    o.data.transform(Matrix.Diagonal((ex, ey, ez, 1)))
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, 0.024),
+                           plane_no=(math.sin(slope), 0, math.cos(slope)), clear_inner=True)
+    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+    bm.to_mesh(o.data)
+    bm.free()
+    o.location = p
+    finish(o, "skin", 0, 1.0)
+    lash = []
+    for k in range(13):
+        a = math.radians(-76 + 152 * k / 12)
+        x = ex * math.sin(a)
+        lash.append(p + Vector((x, -ey * math.cos(a) * 0.99, 0.022 + 0.007 * math.cos(a) - x * math.tan(slope))))
+    tube(lash, [0.006, 0.011, 0.012, 0.011, 0.006], "eye", sides=8, steps=2)
+
+
 def eyes(style, shape):
     h, P = get_head(shape), PART
     wide = style in ("round", "sparkle")
@@ -674,10 +820,14 @@ def eyes(style, shape):
         on(f"eye_{S}", p)
         P.socket(f"eye_{S}", p - h.c)
         blob(p, (ex, ey, ez), "eye", lumps=0, seg=24)
+        if style == "sleepy":
+            eyelid(h, p, s)
         if style == "sparkle":  # a four-pointed star and two dots of light
             star(p + Vector((0.016, -0.030, 0.026)), 0.043, h.normal(EYE_X * s, 0))
             for x, y, z, r in ((-0.030, -0.030, -0.034, 0.014), (0.026, -0.027, -0.050, 0.009)):
                 blob(p + Vector((x, y, z)), (r, 0.008, r), "glint", lumps=0, seg=10)
+        elif style == "sleepy":
+            blob(p + Vector((0.020, -0.032, -0.012)), (0.015, 0.010, 0.015), "glint", lumps=0, seg=12)
         else:
             blob(p + Vector((0.022, -0.03, 0.03)), (0.02 * big, 0.012, 0.02 * big), "glint", lumps=0, seg=14)
         if style == "round":
@@ -1820,6 +1970,93 @@ def watch(_, __):
     blob(n * (R + 0.034), (0.045, 0.045, 0.014), "dark", lumps=0, normal=n, seg=20)
 
 
+def scarf(_, shape):
+    """Wound twice round the neck, one long end and one short one hanging in front. Wider over a hood."""
+    b = Body(shape)
+    for node, extra in (("torso~!hood", 0.0), ("torso~hood", 0.085)):
+        on(node, b.pivot)
+        for h, out, r, tilt, turn, color in ((0.66, 0.045, 0.098, 0.05, 25, "scarf"), (0.80, 0.090, 0.088, 0.07, -30, "scarf")):
+            pts = []
+            for i in range(37):
+                d = 10 * i + 180
+                z = b.z + b.bz * h - tilt * math.cos(math.radians(d - turn)) + 0.012 * math.sin(math.radians(3 * d))
+                behind = max(0.0, -math.cos(math.radians(d))) if extra else 0.0  # over the hood that lies there
+                pts.append(round_body(b, d, z + 0.05 * behind, out + extra + 0.13 * behind ** 2))
+            tube(pts, [r * (1 + 0.07 * math.sin(i * 2.1)) for i in range(19)], color, lumps=0.5, sides=18, steps=2)
+            for k in (-0.5, 0.45):  # creases along the folds
+                crease = [p + (p - Vector((0, 0, p.z))).normalized() * r * math.cos(k) * 0.97 + Vector((0, 0, r * math.sin(k))) for p in pts]
+                tube(crease, 0.011, "scarf85", sides=6, steps=2)
+        for x, low, out in ((0.075, 0.02, 0.055), (0.185, -0.30, 0.030)):
+            top = b.z + b.bz * 0.62
+            end = b.z + b.bz * low
+            lean = 0.05 if low < 0 else -0.05
+
+            def at(t, z, o):
+                k = (top - z) / (top - end)
+                return b.front(x + lean * k + (0.082 + 0.018 * k) * t, z, o + extra * max(0.0, 1 - 1.3 * k))
+
+            rows, cols = 21, 13
+            spots = [(2 * c / (cols - 1) - 1, top + (end - top) * i / (rows - 1)) for i in range(rows) for c in range(cols)]
+            sheet([at(t, z, out + 0.036 * (1 - t ** 6)) for t, z in spots], [at(t, z, out - 0.02) for t, z in spots], rows, cols, "scarf", 0.2)
+            for z in (end + 0.045, end + 0.095):
+                tube([at(t / 4, z, out + 0.034 - 0.012 * (t / 4) ** 6) for t in range(-4, 5)], 0.014, "scarf85", sides=8, steps=2)
+            for t in (-0.86, -0.52, -0.17, 0.17, 0.52, 0.86):  # fringe
+                tube([at(t, end + 0.01, out + 0.012), at(t, end - 0.055, out + 0.012)], [0.016, 0.011], "scarf85", sides=6, steps=2)
+        blob(round_body(b, 15, b.z + b.bz * 0.60, 0.075 + extra), (0.105, 0.075, 0.085), "scarf", lumps=0.4, seg=24)
+
+
+def tote_bag(_, shape):
+    """A canvas shopper on the left shoulder; on a wheelchair it hangs from the left push handle."""
+    b, P = Body(shape), PART
+    thick, half, tall = 0.080, 0.195, 0.215
+
+    def bag(c, yaw):
+        M = Matrix.Rotation(math.radians(yaw), 3, "Z")
+        o = blob(c, (thick, half, tall), "tote", rot=(0, 0, math.radians(yaw)), seg=48, lumps=0.4, keep=1.0)
+        for v in o.data.vertices:  # flat sides, square bottom, pulled in a little at the opening
+            n = Vector((v.co.x / thick, v.co.y / half, v.co.z / tall))
+            v.co *= (abs(n.x) ** 4 + abs(n.y) ** 4 + abs(n.z) ** 4) ** (-1 / 4)
+            v.co.x *= 1 - 0.22 * max(0.0, v.co.z / tall)
+        at = lambda x, y, q: c + M @ Vector((x, y, q))  # noqa: E731
+        rim = []
+        for k in range(33):
+            a = 2 * math.pi * k / 32
+            e = lambda q: math.copysign(abs(q) ** 0.5, q)  # noqa: E731
+            rim.append(at(0.062 * e(math.cos(a)), (half - 0.008) * e(math.sin(a)), tall - 0.022))
+        tube(rim, 0.017, "tote85", sides=8, steps=2)
+        for s in (1, -1):  # a printed sun on both sides
+            n = M @ Vector((s, 0, 0))
+            blob(at(0.079 * s, 0, -0.02), (0.075, 0.075, 0.010), "primary", lumps=0, normal=n, seg=24)
+            for k in range(8):
+                a = 2 * math.pi * k / 8
+                tube([at(0.081 * s, math.cos(a) * r, -0.02 + math.sin(a) * r) for r in (0.095, 0.120)], 0.0095, "primary", sides=6, steps=2)
+        return at
+
+    on("torso~!seated", b.pivot)
+    z = b.z - b.bz * 0.20
+    side = 104
+    c = round_body(b, side, z, 0.0)
+    wide = max(b.r(z + tall * k, "x") for k in (-1, 0, 1))
+    c = Vector((wide + thick + 0.10, c.y + 0.08, z))
+    at = bag(c, -26)  # turned out a little, so its print shows past the arm
+    top = Vector((b.shoulder[1].x * 0.74, 0.02, 0))
+    top.z = b.z + b.bz * math.sqrt(max(0.0, 1 - (top.x / (b.bx * (1 + (b.taper - 1) * 0.86))) ** 2)) + 0.035
+    run = [at(0, -half * 0.66, tall - 0.07), at(-0.02, -half * 0.60, tall + 0.03), round_body(b, 70, b.z + b.bz * 0.36, 0.055),
+           round_body(b, 60, b.z + b.bz * 0.58, 0.055), top, round_body(b, 128, b.z + b.bz * 0.60, 0.060), round_body(b, 114, b.z + b.bz * 0.38, 0.090),
+           at(-0.01, half * 0.50, tall + 0.03), at(0, half * 0.60, tall - 0.07)]
+    for s in (-1, 1):  # two rolls side by side read as one flat strap
+        tube([q + Vector((0.013 * s, (-0.018 if i in (0, 1, 7, 8) else 0.018) * s, 0)) for i, q in enumerate(run)], 0.026, "tote85", sides=10, steps=6)
+
+    on("root~seated", (0, 0, 0))
+    handle = Vector((b.bx * 0.70, b.by * 0.98, 0.40 + 0.75))
+    c = handle + Vector((0.09, 0.40, -0.17 - tall))
+    at = bag(c, 0)
+    for s in (1, -1):
+        x = 0.05 * s
+        tube([at(x, -half * 0.55, tall - 0.05), handle + Vector((x * 0.7, 0.20, 0.03)), handle + Vector((x * 0.5, 0.26, 0.062)),
+              handle + Vector((x * 0.7, 0.32, 0.03)), at(x, half * 0.55, tall - 0.05)], 0.020, "tote85", sides=8, steps=6)
+
+
 # ---------------------------------------------------------------- props
 def laptop(_, __):
     P = PART
@@ -1938,6 +2175,147 @@ def magnifier(_, __):
         tube([at(q, -0.085, -0.03), at(q, -0.045, 0.032), at(q, 0.03, 0.036), at(q, 0.07, 0.0)], 0.030, "grip", sides=10)
 
 
+def lathe(profile, color, c=(0, 0, 0), seg=40, lumps=0.0):
+    """A closed profile of (radius, height) turned round a vertical axis at `c`."""
+    c, n = Vector(c), len(profile)
+    verts = [c + Vector((r * math.cos(2 * math.pi * i / seg), r * math.sin(2 * math.pi * i / seg), z)) for i in range(seg) for r, z in profile]
+    faces = [(i * n + k, (i + 1) % seg * n + k, (i + 1) % seg * n + (k + 1) % n, i * n + (k + 1) % n) for i in range(seg) for k in range(n)]
+    me = bpy.data.meshes.new("lathe")
+    me.from_pydata(verts, [], faces)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("lathe", me)
+    bpy.context.collection.objects.link(o)
+    return finish(o, color, lumps, 1.0)
+
+
+def coffee_mug(_, __):
+    """Held by its handle, full, the print to the viewer."""
+    on("hand_R", (0, 0, 0))
+    c = Vector((0.200, -0.050, 0.030))
+    R, tall = 0.122, 0.135
+    wall = [(0.0, -tall), (R - 0.035, -tall), (R - 0.012, -tall + 0.012), (R, -tall + 0.04), (R, 0.0), (R, tall - 0.02), (R - 0.004, tall - 0.006),
+            (R - 0.012, tall), (R - 0.020, tall - 0.006), (R - 0.024, tall - 0.02), (R - 0.024, -tall + 0.04), (0.0, -tall + 0.04)]
+    lathe(wall, "prop", c, lumps=0.15)
+    lathe([(0.0, tall - 0.045), (R - 0.022, tall - 0.045), (R - 0.022, tall - 0.06), (0.0, tall - 0.06)], "coffee", c)
+    torus(c + Vector((0, 0, -tall + 0.035)), R - 0.001, 0.010, "prop85", seg=40)
+    heart = []
+    for i in range(40):  # wrapped on the round side
+        a = 2 * math.pi * i / 40
+        x, z = 0.0036 * 16 * math.sin(a) ** 3, 0.0036 * (13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a))
+        heart.append((x, z))
+    rows = [[c + Vector((k * x, -math.sqrt((R + o) ** 2 - (k * x) ** 2), k * z)) for x, z in heart] for k, o in ((1, -0.006), (1, 0.004), (0.86, 0.010), (0.5, 0.012), (0.05, 0.012))]
+    me = bpy.data.meshes.new("heart")
+    me.from_pydata([p for r in rows for p in r], [], [(i * 40 + k, i * 40 + (k + 1) % 40, i * 40 + 40 + (k + 1) % 40, i * 40 + 40 + k) for i in range(4) for k in range(40)] + [tuple(160 + k for k in range(40))])
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if sum((f.normal.y * f.calc_area() for f in bm.faces)) > 0:  # an open shape has no inside to go by
+        bmesh.ops.reverse_faces(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("heart", me)
+    bpy.context.collection.objects.link(o)
+    finish(o, "print", 0.0, 1.0)
+    handle = [(-0.110, 0.085), (-0.170, 0.088), (-0.205, 0.045), (-0.205, -0.030), (-0.170, -0.075), (-0.110, -0.075)]
+    tube([c + Vector((x, 0, z)) for x, z in handle], 0.024, "prop", sides=12)
+    for q in (-0.045, 0.005, 0.055):  # fingers through the handle
+        tube([(-0.055, -0.075, q), (0.0, -0.115, q + 0.004), (0.045, -0.098, q + 0.006)], 0.030, "grip", sides=10)
+
+
+def tablet(_, __):
+    """Held by both edges, screen to the reader, a pen clipped along the top."""
+    on("hand_R", (0, 0, 0))
+    lean = math.radians(-20)
+    M = Matrix.Rotation(lean, 3, "X")
+    c, rot = Vector((0.20, -0.090, 0.085)), (lean, 0, 0)
+    at = lambda x, y, z: c + M @ Vector((x, y, z))  # noqa: E731
+    box(c, (0.50, 0.034, 0.36), "prop", rot=rot, bevel=0.034)
+    box(at(0, 0.014, 0), (0.45, 0.012, 0.31), "screen", rot=rot, bevel=0.016)
+    box(at(-0.13, 0.021, 0.02), (0.13, 0.006, 0.20), "primary", rot=rot, bevel=0.012)  # what is on it
+    for i, wide in enumerate((0.22, 0.17, 0.20)):
+        box(at(0.075 - (0.22 - wide) / 2, 0.021, 0.095 - 0.055 * i), (wide, 0.006, 0.022), "secondary" if i == 0 else "dark", rot=rot, bevel=0.006)
+    out = M @ Vector((0, -1, 0))
+    box(at(0.185, -0.018, 0.115), (0.085, 0.016, 0.085), "prop85", rot=rot, bevel=0.022)  # camera
+    blob(at(0.185, -0.028, 0.115), (0.024, 0.024, 0.009), "dark", lumps=0, normal=out, seg=16)
+    blob(at(0, -0.018, 0), (0.046, 0.046, 0.008), "secondary", lumps=0, normal=out, seg=24)
+    tube([at(-0.12, 0, 0.196), at(0.10, 0, 0.196)], 0.017, "white", sides=10, steps=3)  # pen
+    tube([at(0.10, 0, 0.196), at(0.145, 0, 0.196)], [0.016, 0.005], "dark", sides=10, steps=2)
+    for q in (-0.055, 0.0, 0.055):
+        tube([(-0.060, -0.04, q), (-0.050, -0.125 + q * 0.3, q + 0.005), (0.030, -0.140 + q * 0.36, q + 0.01)], 0.031, "grip", sides=10)
+
+
+def camera(_, __):
+    """A small rangefinder in both hands, lens to the viewer."""
+    on("hand_R", (0, 0, 0))
+    c = Vector((0.20, -0.075, 0.045))
+    at = lambda x, y, z: c + Vector((x, y, z))  # noqa: E731
+    box(at(0, 0, -0.015), (0.42, 0.125, 0.185), "prop", bevel=0.045)
+    box(at(0, 0, 0.092), (0.40, 0.118, 0.060), "metal", bevel=0.025)
+    box(at(0, 0, 0.128), (0.125, 0.095, 0.045), "metal", bevel=0.020)  # viewfinder
+    box(at(0, -0.046, 0.128), (0.080, 0.012, 0.026), "dark", bevel=0.006)
+    tube([at(0.135, 0, 0.115), at(0.135, 0, 0.142)], 0.032, "dark", sides=18, steps=2)  # dial
+    tube([at(-0.125, 0, 0.115), at(-0.125, 0, 0.138)], 0.021, "accent", sides=14, steps=2)  # shutter
+    box(at(0.140, -0.060, 0.090), (0.075, 0.014, 0.034), "white", bevel=0.007)  # flash
+    turn = (math.radians(90), 0, 0)
+    for y, r, m, color in ((-0.070, 0.082, 0.022, "metal"), (-0.095, 0.074, 0.026, "dark"), (-0.125, 0.070, 0.022, "dark"), (-0.142, 0.064, 0.012, "metal")):
+        torus(at(0, y, -0.015), r, m, color, rot=turn, seg=36)
+    out = Vector((0, -1, 0))
+    blob(at(0, -0.110, -0.015), (0.066, 0.066, 0.016), "dark", lumps=0, normal=out, seg=28)
+    blob(at(0, -0.118, -0.015), (0.040, 0.040, 0.014), "lens", lumps=0, normal=out, seg=24)
+    blob(at(0.018, -0.134, 0.010), (0.013, 0.013, 0.006), "glint", lumps=0, normal=out, seg=12)
+    for q in (-0.055, -0.005, 0.045):
+        tube([(-0.055, -0.07, q), (-0.035, -0.150, q), (0.045, -0.156, q)], 0.030, "grip", sides=10)
+
+
+def plate(outline, thick, color, place, bevel=0.012):
+    """A flat shape cut from a slab: `outline` in the plane, `place` a 4x4 matrix."""
+    bm = bmesh.new()
+    rings = [[bm.verts.new((x, y, z)) for x, y in outline] for z in (-thick / 2, thick / 2)]
+    n = len(outline)
+    bm.faces.new(list(reversed(rings[0])))
+    bm.faces.new(rings[1])
+    for i in range(n):
+        bm.faces.new((rings[0][i], rings[0][(i + 1) % n], rings[1][(i + 1) % n], rings[1][i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new("plate")
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("plate", me)
+    bpy.context.collection.objects.link(o)
+    o.matrix_world = place
+    m = o.modifiers.new("bevel", "BEVEL")
+    m.width, m.segments, m.limit_method, m.angle_limit = bevel, 3, "ANGLE", math.radians(50)
+    return finish(o, color, 0.0, 1.0)
+
+
+def wrench(_, __):
+    """A spanner held up by its grip: open jaws above the hand, a ring below it."""
+    on("hand_R", (0, 0, 0))
+    d = Vector((-0.26, -0.14, 1.0)).normalized()  # along it, out past the shoulder
+    out = (Vector((0, -1, 0)) - d * d.dot(Vector((0, -1, 0)))).normalized()
+    side = d.cross(out)
+    o = Vector((0, -0.10, 0))
+    at = lambda along, across=0.0, front=0.0: o + d * along + side * across + out * front  # noqa: E731
+    R, jaw, bite, tilt = 0.128, 0.056, 0.020, math.radians(-15)
+    a0 = math.asin(jaw / R)
+    shape = [(R * math.sin(a), R * math.cos(a)) for a in (a0 + (2 * math.pi - 2 * a0) * i / 40 for i in range(41))]
+    shape += [(-jaw, bite)] + [(-jaw * math.cos(math.pi * k / 8), bite - jaw * 0.75 * math.sin(math.pi * k / 8)) for k in range(1, 8)] + [(jaw, bite)]
+    shape = [(x * math.cos(tilt) - y * math.sin(tilt), x * math.sin(tilt) + y * math.cos(tilt)) for x, y in shape]
+    place = Matrix((side, d, side.cross(d))).transposed().to_4x4()
+    place.translation = at(0.40)
+    plate(shape, 0.062, "metal", place, 0.016)
+    tube([at(0.30), at(0.14), at(-0.10), at(-0.21)], [0.040, 0.034, 0.034, 0.036], "metal", sides=14)
+    torus(at(-0.265), 0.056, 0.027, "metal", normal=out, seg=32)
+    tube([at(-0.135), at(-0.05), at(0.06), at(0.145)], [0.044, 0.047, 0.047, 0.044], "prop", sides=16)  # rubber grip
+    for q in (-0.055, 0.0, 0.055):  # fingers round it
+        tube([at(q, -0.085, -0.03), at(q, -0.050, 0.044), at(q, 0.03, 0.050), at(q, 0.075, 0.0)], 0.030, "grip", sides=10)
+
+
 def thumb(_, __):
     on("hand_R", (0, 0, 0))
     # Short, wide and off to the side, over curled fingers: it must never read as another gesture.
@@ -1949,7 +2327,7 @@ def thumb(_, __):
 # ---------------------------------------------------------------- what to bake
 HEADS, BODIES, ANY = tuple(HEAD), tuple(BODY), ("any",)
 JOBS = (
-    [("outfit", t, outfit, BODIES) for t in ("hoodie", "tee", "jacket", "sweater", "apron")]
+    [("outfit", t, outfit, BODIES) for t in ("hoodie", "tee", "jacket", "sweater", "apron", "shirt", "blazer")]
     + [("head", "base", head, HEADS)]
     + [("hair", s, hair, HEADS) for s in ("bald", "short", "mohawk", "bob", "puffs", "long", "locs", "cornrows", "high-top-fade")]
     + [("hair", "buzz", buzz, HEADS), ("hair", "curly", curly, HEADS), ("hair", "coily", coily, HEADS),
@@ -1958,15 +2336,17 @@ JOBS = (
     + [("covering", "headwrap", headwrap, HEADS), ("covering", "hijab", hijab, HEADS), ("covering", "turban", turban, HEADS),
        ("covering", "kippah", kippah, HEADS)]
     + [("facial-hair", "beard", beard, HEADS), ("facial-hair", "stubble", stubble, HEADS), ("facial-hair", "moustache", moustache, HEADS)]
-    + [("eyes", s, eyes, HEADS) for s in ("dots", "round", "glasses", "sparkle")]
+    + [("eyes", s, eyes, HEADS) for s in ("dots", "round", "glasses", "sparkle", "sleepy")]
     + [("expression", e, expression, HEADS) for e in EXPRESSIONS]
     + [("accessory", "headphones", headphones, HEADS), ("accessory", "cap", cap, HEADS),
-       ("accessory", "lanyard", lanyard, BODIES), ("accessory", "watch", watch, ANY), ("accessory", "backpack", backpack, BODIES)]
+       ("accessory", "lanyard", lanyard, BODIES), ("accessory", "watch", watch, ANY), ("accessory", "backpack", backpack, BODIES),
+       ("accessory", "scarf", scarf, BODIES), ("accessory", "tote-bag", tote_bag, BODIES)]
     + [("assistive", "cane", cane, ANY), ("assistive", "hearing-aids", hearing_aids, HEADS),
        ("assistive", "prosthetic-arm", prosthetic_arm, BODIES), ("mobility", "wheelchair", wheelchair, BODIES)]
     + [("prop", "laptop", laptop, ANY), ("prop", "phone", phone, ANY), ("prop", "shopping-bag", shopping_bag, ANY),
        ("prop", "notebook", notebook, ANY), ("prop", "chart-board", chart_board, ANY),
-       ("prop", "magnifier", magnifier, ANY)]
+       ("prop", "magnifier", magnifier, ANY), ("prop", "coffee-mug", coffee_mug, ANY), ("prop", "tablet", tablet, ANY),
+       ("prop", "camera", camera, ANY), ("prop", "wrench", wrench, ANY)]
     + [("pose", "thumbs-up", thumb, ANY)]
 )
 
