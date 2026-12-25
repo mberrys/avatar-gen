@@ -11,6 +11,7 @@ import { claySkin, linearRgb, roughness, skinGlow, slotColors } from "./colors.j
 import { KIT_DIR, MissingPartsError, loadManifest, missingParts, partsNeeded } from "./kit.js";
 import { AvatarMotion, canPlay, type Pose } from "./motion.js";
 import { solidOf } from "./solid.js";
+import { cutStripes } from "./stripes.js";
 import { PARENTS, RIG_NODES, type RigData, type RigNode, type Vec3 } from "./rig.js";
 
 /** Stored in the .glb's scene extras: all the browser needs besides the meshes. */
@@ -83,7 +84,7 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
   const hairOverEars = LONG_SIDES.has(spec.hair.style) && hairDrawn;
   const clothOverEars = spec.headCovering === "hijab";
   // Pieces that change shape to make room for another part: `torso~bag`, `torso~!seated`.
-  const when: Record<string, boolean> = { bag: spec.accessories.includes("backpack") && !seated, seated, overhair: hairOverEars || clothOverEars, headphones: spec.accessories.includes("headphones"), cap: crownCovered, crown: crownCovered || spec.headCovering === "kippah", kippah: spec.headCovering === "kippah", thickhair: hairDrawn && THICK_HAIR.has(spec.hair.style) };
+  const when: Record<string, boolean> = { bag: spec.accessories.includes("backpack") && !seated, seated, hood: spec.outfit.top === "hoodie", overhair: hairOverEars || clothOverEars, headphones: spec.accessories.includes("headphones"), cap: crownCovered, crown: crownCovered || spec.headCovering === "kippah", kippah: spec.headCovering === "kippah", thickhair: hairDrawn && THICK_HAIR.has(spec.hair.style) };
   const tucked = hairOverEars && spec.assistive.includes("hearing-aids");
   const sources = await Promise.all(refs.map((ref) => io.read(join(kitDir, kit.parts[ref.id]!.file))));
   refs.forEach((ref, i) => {
@@ -140,8 +141,12 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
     }
   }
   if (tucked) for (const [ear, out] of [["ear_L", 1], ["ear_R", -1]] as const) rest[ear]![0] += out * TUCK(spec.hair.style);
-  // A knit's cable and an apron's bib stand proud of the chest, so a badge hangs in front of them.
+  // A knit's cable, an apron's bib, lapels and a button band stand proud of the chest, so a badge hangs in front of them.
   if (rest.badge && THICK_FRONT.has(spec.outfit.top)) rest.badge = [rest.badge[0], rest.badge[1], rest.badge[2] + 0.05];
+  // A scarf fills the room under the chin: a hand rests a little higher and further out.
+  if (spec.accessories.includes("scarf")) {
+    for (const name of ["chin_L", "chin_R"]) anchors[name]!.at = anchors[name]!.at.map((x, k) => x + [0, 0.05, 0.08][k]!) as Vec3;
+  }
   // Looking at a watch or a held thing means bringing that hand up into view.
   anchors.wrist_face = anchors.view_L!;
   anchors.grip = anchors.view_R!;
@@ -156,7 +161,7 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
   const rig: RigData = { rest, anchors, hands: restingHands(spec), solids: solids(meshes, rest.hair_dangle), ...(seated ? { seated } : {}) };
   const resolved = resolveIdleProgram(spec, {
     personaId: opts.personaId,
-    library: LIBRARY.filter((b) => canPlay(b.id) && reachable(b, anchors) && !(holding && reachesHead(b, "hand_R", anchors))),
+    library: LIBRARY.filter((b) => canPlay(b.id) && reachable(b, anchors) && !(ON_THE_PROP.has(b.id) && !/^(book|board)_/.test(rig.hands.L)) && !(holding && reachesHead(b, "hand_R", anchors))),
     ...(opts.bias ? { bias: opts.bias } : {}),
   });
   const program = !holding ? resolved : {
@@ -184,6 +189,7 @@ export async function assembleAvatar(spec: AvatarSpec, opts: AssembleOptions): P
   if (laptopOnFloor) nodes.get("prop_lap")!.setRotation(aboutY(-25));
   place(nodes, first);
 
+  if (spec.outfit.pattern === "stripes") cutStripes(doc, meshes, spec.outfit.top);
   paint(doc, spec);
   const extras: AvatarExtras = { version: 1, personaId: opts.personaId, background: spec.palette.background, rig, program };
   scene.setExtras({ avatar: extras });
@@ -223,8 +229,12 @@ export function kippahLift(cloth: Vec3[], hair: Vec3[]): number {
   }, 0);
 }
 
-const THICK_FRONT: ReadonlySet<string> = new Set(["sweater", "apron"]);
+const THICK_FRONT: ReadonlySet<string> = new Set(["sweater", "apron", "blazer", "shirt"]);
 const SHORT_SLEEVES: ReadonlySet<string> = new Set(["tee", "apron"]);
+
+/** Clips in which the left hand works on what both hands hold; from anywhere else it would cut through the body. */
+const ON_THE_PROP: ReadonlySet<string> = new Set(["jot_note", "flip_page", "point_chart"]);
+const BULKY: ReadonlySet<string> = new Set(["coffee-mug", "tablet", "camera", "wrench"]);
 
 function dropSlot(node: Node, slot: string) {
   const mesh = node.getMesh();
@@ -292,7 +302,7 @@ function posedHands(spec: AvatarSpec): RigData["hands"] {
       if (kind === "laptop") return { L: "hold_L", R: "hold_R" };
       if (kind === "none") return hang;
       if (kind === "phone") return { L: "text_L", R: "text_R" };
-      if (kind === "notebook") return { L: "book_L", R: "book_R" };
+      if (kind === "notebook" || kind === "tablet" || kind === "camera") return { L: "book_L", R: "book_R" };
       if (kind === "chart-board") return { L: "board_L", R: "board_R" };
       if (kind === "shopping-bag") return { L: "hips_L", R: "carry_R" };
       return { L: "hang_L", R: "front_R" };
@@ -304,7 +314,10 @@ function posedHands(spec: AvatarSpec): RigData["hands"] {
       return { L: "hips_L", R: "hips_R" };
     case "thinking":
       // At the chin a lens would press on the glasses; hold it up to look at instead.
-      return { ...hang, R: kind === "magnifier" ? "view_R" : "chin_R" };
+      if (kind === "magnifier") return { ...hang, R: "view_R" };
+      // These are too big to hold against a face: the free hand goes to the chin.
+      if (BULKY.has(kind)) return { L: "chin_L", R: "front_R" };
+      return { ...hang, R: "chin_R" };
     case "jump":
       return { L: "up_L", R: "up_R" };
   }

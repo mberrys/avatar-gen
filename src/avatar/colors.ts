@@ -74,6 +74,7 @@ export function faceColors(skin: string, hair: string, palette: { secondary: str
 const LIMB = "#dfe2e8";
 const NAVY = "#39415c";
 const KHAKI = "#b59e7d";
+const CANVAS = "#eadfc8";
 
 /** Blue, green, pink or purple hair. Its brows are drawn near-black, as dyed hair rarely has dyed brows. */
 function isDyed(hair: string): boolean {
@@ -98,6 +99,10 @@ export function slotColors(spec: AvatarSpec): Record<string, string | null> {
   const skin = claySkin(spec.skinTone);
   // The tee under an apron: pale, unless the apron is.
   const shirt = contrast(top, "#f3efe8") < 1.6 ? "#5b6b8c" : "#f3efe8";
+  const { primary, secondary, accent } = spec.palette;
+  const scarf = [accent, secondary, primary, "#f3efe8"].find((c) => contrast(c, top) >= 1.4) ?? "#2d2d3a";
+  const tote = contrast(top, CANVAS) < 1.2 ? secondary : CANVAS;
+  const stripe = contrast(top, "#f3efe8") < 1.6 ? NAVY : "#f3efe8";
   const wears = (a: AvatarSpec["accessories"][number]) => spec.accessories.includes(a);
   return {
     ...faceColors(skin, isDyed(spec.hair.color) ? shade(spec.hair.color, 0.35) : spec.hair.color, spec.palette),
@@ -115,14 +120,22 @@ export function slotColors(spec: AvatarSpec): Record<string, string | null> {
     hair: spec.hair.color,
     hair_fade: mix(shade(spec.hair.color, 0.8), skin, 0.18),
     hair_buzz: mix(spec.hair.color, skin, 0.3),
-    // Drawstrings would tangle with a lanyard.
-    cord: wears("lanyard") ? null : "#f3efe8",
+    // Drawstrings would tangle with a lanyard or a scarf.
+    cord: wears("lanyard") || wears("scarf") ? null : "#f3efe8",
     pants: contrast(top, NAVY) < 1.6 ? KHAKI : NAVY,
     legwear: spec.outfit.top === "hoodie" ? shade(top, 0.45) : contrast(top, NAVY) < 1.6 ? KHAKI : NAVY,
     sole: "#f3efe8",
     top,
     top85: shade(top, 0.85),
     top45: shade(top, 0.45),
+    // A suit has pinstripes: thinner (stripes.ts) and quieter.
+    stripe: spec.outfit.top === "blazer" ? mix(top, stripe, 0.6) : stripe,
+    scarf,
+    scarf85: shade(scarf, 0.82),
+    tote,
+    tote85: shade(tote, 0.8),
+    coffee: "#5b3a26",
+    lens: "#3f5a86",
     shirt,
     shirt85: shade(shirt, 0.85),
     primary: spec.palette.primary,
@@ -131,6 +144,7 @@ export function slotColors(spec: AvatarSpec): Record<string, string | null> {
     accent: spec.palette.accent,
     prop: spec.prop.color,
     prop85: shade(spec.prop.color, 0.85),
+    print: [primary, secondary, "#ffffff", "#2d2d3a"].find((c) => contrast(c, spec.prop.color) >= 1.8)!,
     dark: "#2d2d3a",
     white: "#ffffff",
     screen: "#dfe9f5",
@@ -145,7 +159,7 @@ export function slotColors(spec: AvatarSpec): Record<string, string | null> {
 
 const FINISH: Record<AvatarSpec["material"], number> = { clay: 0.88, plasticine: 0.7, "soft-vinyl": 0.45 };
 /** Slots that are glossier than the clay whatever the finish. */
-const GLOSSY: Record<string, number> = { eye: 0.35, glint: 0.3, glasses: 0.4, mouth: 0.5, prop: 0.55, screen: 0.4, limb: 0.5, limb_dark: 0.5, metal: 0.4, chair: 0.55, aid: 0.45, wood: 0.6, zip: 0.5 };
+const GLOSSY: Record<string, number> = { eye: 0.35, glint: 0.3, glasses: 0.4, mouth: 0.5, prop: 0.55, screen: 0.4, limb: 0.5, limb_dark: 0.5, metal: 0.4, chair: 0.55, aid: 0.45, wood: 0.6, zip: 0.5, coffee: 0.35, lens: 0.25 };
 
 export function roughness(slot: string, material: AvatarSpec["material"]): number {
   return Math.min(FINISH[material], GLOSSY[slot] ?? 1);

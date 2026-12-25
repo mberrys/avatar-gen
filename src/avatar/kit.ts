@@ -37,7 +37,8 @@ export function partsNeeded(spec: AvatarSpec): PartRef[] {
   if (!hidesHair) parts.push(head(`hair/${spec.hair.style}`));
   if (spec.headCovering !== "none") parts.push(head(`covering/${spec.headCovering}`));
   if (spec.facialHair !== "none") parts.push(head(`facial-hair/${spec.facialHair}`));
-  if (spec.outfit.pattern !== "plain") parts.push(body(`pattern/${spec.outfit.pattern}`));
+  // Stripes are cut into the garment itself (stripes.ts), so they need no model.
+  if (!["plain", "stripes"].includes(spec.outfit.pattern)) parts.push(body(`pattern/${spec.outfit.pattern}`));
   if (spec.mobility !== "standing") parts.push(body(`mobility/${spec.mobility}`));
   for (const a of new Set(spec.assistive)) {
     const id = `assistive/${a}`;
