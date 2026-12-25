@@ -35,8 +35,12 @@ export function graphic(g: Graphic, was?: Graphic): HTMLElement {
   );
 }
 
-/** What stands behind a claim: the fuller the dot, the firmer the ground. Always with the word. */
-export const mark = (p: Provenance | undefined) => h("span", { class: `mark ${p ?? "none"}` }, p ? PROVENANCE_WORDS[p].word : NO_LABEL);
+/** What stands behind a claim: the fuller the dot, the firmer the ground. */
+export function mark(p: Provenance | undefined, quiet = false): HTMLElement {
+  const word = p ? PROVENANCE_WORDS[p].word : NO_LABEL;
+  // Quiet: the dot alone, where the heading or a key already gives the word. Screen readers still get it.
+  return quiet && p ? h("span", { class: `mark ${p} quiet`, title: word }, h("span", { class: "sr" }, word)) : h("span", { class: `mark ${p ?? "none"}` }, word);
+}
 
 /** The share of claims under each label, firmest first. Once per report. */
 export function backingBar(b: Backing): HTMLElement {

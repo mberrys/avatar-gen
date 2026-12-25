@@ -291,7 +291,11 @@ npm run web -- --root personas-on --port 5000
    only start from a check that passed, and a double click joins the run under way.
 3. **See them side by side**, with avatars idling, then open one for every field. Each claim shows
    its label (stated, inferred, category norm, hypothesis) and opens to its evidence. "How to read
-   a report" shows every graphic in every state.
+   a report" shows every graphic in every state. Every persona of a set fits the page with the
+   names pinned above; on a phone two stand side by side and a picker swaps them. A persona's
+   report keeps its ten sections in a bar at the top. Where most claims of a section carry one
+   label, the heading says it once and those rows show the dot alone; the buying situation always
+   spells its labels out.
 4. **Revise and compare.** A revision re-reads the inputs for free, then writes the next version.
    The comparison matches list items by what they say and marks the words that changed.
 5. **Share a report.** "Save as a file" on a persona, a set or a comparison saves what is on screen

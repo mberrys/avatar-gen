@@ -139,7 +139,15 @@ summary { cursor: pointer; font-weight: 600; }
 .mark.category-norm::before { background: #fff; }
 .mark.hypothesis::before { border-style: dashed; border-width: 1.5px; background: #fff; }
 .mark.none::before { border: 0; height: 2px; border-radius: 0; background: var(--mid); }
-.evidence summary { list-style: none; border-radius: 6px; width: fit-content; }
+.evidence summary { list-style: none; border-radius: 6px; width: fit-content; font-weight: 400; padding: 5px 6px; margin: -5px -6px; }
+/* The dot alone, where a heading or key gives the word once. Opening the evidence spells it out again. */
+.mark.quiet { gap: 0; vertical-align: middle; }
+.evidence[open] .mark.quiet { gap: 7px; }
+.evidence[open] .mark.quiet .sr { position: static; width: auto; height: auto; clip-path: none; }
+.mostly { margin-top: 8px; font-size: 15px; color: var(--soft); }
+.mostly .mark { color: var(--ink); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; margin-top: 24px; font-size: 15px; color: var(--soft); }
+.legend strong { color: var(--ink); }
 .evidence summary::-webkit-details-marker { display: none; }
 .evidence summary .mark { text-decoration: underline dotted; text-underline-offset: 4px; }
 .evidence li { font-size: 15px; line-height: 1.4; color: var(--soft); margin-top: 6px; }
@@ -167,16 +175,23 @@ summary { cursor: pointer; font-weight: 600; }
 .state .backing { margin: 0; }
 
 /* A set side by side */
-.scroller { overflow-x: auto; margin-top: 28px; }
-.set table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; min-width: calc(var(--n) * 250px); }
+/* Every column fits the page, so nothing scrolls sideways and the names can stay pinned. */
+.scroller { margin-top: 20px; }
+.set table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.set [hidden] { display: none; }
+.picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 20px; }
+.picker span { font-weight: 650; margin-right: 4px; }
+.picker button { padding: 5px 14px; font-size: 16px; border-color: var(--mid); font-weight: 400; }
+.picker [aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .set th, .set td { text-align: left; vertical-align: top; font-weight: 400; padding: 0; }
-.set thead th { padding-bottom: 8px; }
-.set thead th > *:not(.stage) { display: block; padding-right: 20px; }
-.set thead a, .set thead .link { font: 600 27px var(--clay); margin-top: 14px; }
-.set thead span { line-height: 1.35; }
-.set thead th:first-child .stage { border-radius: 22px 0 0 22px; }
-.set thead th:last-child .stage { border-radius: 0 22px 22px 0; }
-.set thead th:only-child .stage { border-radius: 22px; max-width: 340px; }
+.set .faces td { padding: 0; }
+.set .names th { position: sticky; top: 0; z-index: 2; background: #fff; padding: 10px 0 10px; box-shadow: 0 1px 0 var(--line); }
+.set .names th > * { display: block; padding-right: 20px; }
+.set .names a, .set .names .link { font: 600 25px var(--clay); }
+.set .names span { line-height: 1.3; font-size: 16px; color: var(--soft); }
+.set .faces td:nth-child(1 of :not([hidden])) .stage { border-radius: 22px 0 0 22px; }
+.set .faces td:nth-last-child(1 of :not([hidden])) .stage { border-radius: 0 22px 22px 0; }
+.set .faces td:nth-child(1 of :not([hidden])):nth-last-child(1 of :not([hidden])) .stage { border-radius: 22px; max-width: 340px; }
 .set tbody th > span { position: sticky; left: 0; display: inline-block; max-width: min(100%, 80vw); }
 .set .section th { padding: 38px 0 12px; }
 .set .section strong { font: 600 25px/1.15 var(--clay); }
@@ -195,7 +210,19 @@ summary { cursor: pointer; font-weight: 600; }
 .versions [aria-current] { color: var(--ink); font-weight: 700; text-decoration: none; }
 .versions p { font-size: 16px; color: var(--soft); line-height: 1.4; }
 .versions + p { margin-top: 14px; }
-.from { margin-bottom: 14px; color: var(--soft); }
+.from { margin-bottom: 14px; color: var(--soft); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 24px; }
+.steps-nav { display: flex; gap: 20px; }
+.drawn-note { font-size: 14px; margin-top: 8px; line-height: 1.35; }
+/* The sections of a report, in view the whole way down. */
+.jump { position: sticky; top: 0; z-index: 3; background: #fff; margin-top: 36px; box-shadow: 0 1px 0 var(--line); }
+.jump ul { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.jump a { display: block; padding: 12px 10px; font-size: 15px; white-space: nowrap; color: var(--soft); text-decoration: none; border-bottom: 3px solid transparent; }
+.jump li:first-child a { padding-left: 0; }
+.jump a:hover { color: var(--ink); }
+.jump a[aria-current] { color: var(--ink); font-weight: 650; border-bottom-color: var(--ink); }
+.jump + .sheet { margin-top: 36px; }
+.sheet { scroll-margin-top: 64px; }
+.sheet:focus { outline: none; }
 .archetype { font: 500 22px var(--clay); margin-top: 6px; }
 .summary { margin-top: 12px; max-width: 72ch; }
 .old { margin-top: 14px; }
@@ -276,6 +303,8 @@ dialog form > .hint { margin-top: 16px; }
   .rows.labelled > div, .rows > li, .rows dd { grid-template-columns: minmax(0, 1fr) auto; }
   .rows.labelled > div > *, .rows .said { grid-column: 1 / -1; }
   .rows dt.sr { display: none; }
+  .set .names a, .set .names .link { font-size: 21px; }
+  .set td { padding-right: 14px; }
   .pair, .change { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .change > .drawn { grid-column: 1 / -1; margin-top: 6px; }
   .found > section:only-child dl { grid-template-columns: minmax(0, 1fr); }
@@ -310,10 +339,10 @@ dialog form > .hint { margin-top: 16px; }
   .pair, .change { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 115px; gap: 0 20px; }
   .set .section th { padding-top: 20px; }
   main { padding: 0; max-width: none; }
-  body > .bar, .skip, .app-only, .play, dialog { display: none; }
-  .scroller { overflow: visible; }
-  .set table { min-width: 0; }
+  body > .bar, .skip, .app-only, .play, dialog, .jump, .legend span:last-child { display: none; }
   .set thead { display: table-row-group; }
+  .set .names th { position: static; }
+  .set .names a, .set .names .link { font-size: 18px; }
   .top { grid-template-columns: 220px minmax(0, 1fr); gap: 28px; }
   .glance { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .sheet { margin-top: 28px; }

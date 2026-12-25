@@ -286,8 +286,22 @@ describe("web pages in a browser", () => {
     await page.getByText(/^Takes 2 to 4 model calls/).waitFor();
     await page.getByRole("button", { name: "Make the missing 2 personas" }).click();
     await page.getByRole("heading", { name: /3 buyers compared/ }).waitFor();
-    // Three do not fit a phone, so they keep a readable width and scroll sideways.
-    expect(await page.locator(".scroller").evaluate((e) => e.scrollWidth)).toBeGreaterThanOrEqual(750);
+    // Three do not fit a phone, so two stand side by side and the reader picks which. Nothing scrolls sideways.
+    const names = () => page.locator(".names th:visible a").allTextContents();
+    const all = await page.locator(".names th a").allTextContents();
+    expect(await names()).toEqual(all.slice(0, 2));
+    await page.getByRole("group", { name: "Personas to compare" }).getByRole("button", { name: all[2]! }).click();
+    expect(await names()).toEqual(all.slice(1));
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(390);
+    // The names stay in view at the bottom of the table, and the sections are headings to jump between.
+    await page.evaluate("scrollTo(0, document.documentElement.scrollHeight)");
+    expect(await page.locator(".names th:visible").first().evaluate((e) => Math.round(e.getBoundingClientRect().top))).toBe(0);
+    expect(await page.getByRole("heading", { level: 2 }).allTextContents()).toEqual(expect.arrayContaining(["At a glance", "Interests", "Spending"]));
+    // On a wide screen everyone fits, with no picker.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect.poll(names).toEqual(all);
+    expect(await page.getByRole("group", { name: "Personas to compare" }).isVisible()).toBe(false);
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(1280);
     expect(blocked).toEqual([]);
     expect(w.canned.calls).toHaveLength(8);
     await page.close();
@@ -316,7 +330,13 @@ describe("web pages in a browser", () => {
       await alone.goto(pathToFileURL(path).href);
       expect(await alone.locator("h1").textContent()).toBe(heading);
       expect(await alone.locator("h2").allTextContents()).toEqual(expect.arrayContaining(Object.values(SECTION_TITLES)));
-      expect(await alone.locator("script, button, select, canvas, a, dialog").count()).toBe(0);
+      expect(await alone.locator("script, button, select, canvas, dialog, a:not([href^='#'])").count()).toBe(0);
+      if (name === "priya-v3") {
+        // The section bar still jumps inside the file, since that needs no script.
+        expect(await alone.locator("nav.jump a").evaluateAll((all) => all.map((a) => a.getAttribute("href")))).toEqual(Object.keys(SECTION_TITLES).map((id) => `#${id}`));
+        await alone.getByRole("link", { name: "Spending" }).click();
+        expect(await alone.locator("#spending").evaluate((e) => Math.abs(e.getBoundingClientRect().top) < 80)).toBe(true);
+      }
       // Each avatar is a real picture, not a blank or a broken one.
       expect(await alone.locator(".stage img").evaluateAll((all) => all.every((i) => (i as HTMLImageElement).naturalWidth > 100))).toBe(true);
       expect(await alone.locator(".stage img").count()).toBe(name === "priya-v3" ? 1 : 2);
@@ -355,6 +375,23 @@ describe("web pages in a browser", () => {
     await page.getByRole("button", { name: /^Pause the animation/ }).waitFor({ timeout: 30000 });
     await page.getByText(v.persona.tagline).waitFor();
     expect(await page.evaluate("window.hacked")).toBeUndefined();
+    await page.close();
+  }, 60000);
+
+  it("jumps between the sections of a report without leaving its address", async () => {
+    const w = await web();
+    cpSync(EXAMPLE, join(w.root, "priya"), { recursive: true });
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.goto(`${w.app.url}/#/persona/priya`);
+    const bar = page.getByRole("navigation", { name: "Sections of this report" });
+    expect(await bar.getByRole("link").allTextContents()).toEqual(Object.values(SECTION_TITLES));
+    await bar.getByRole("link", { name: "Spending" }).click();
+    await expect.poll(() => page.locator("#spending").evaluate((e) => Math.round(e.getBoundingClientRect().top))).toBeLessThan(120);
+    expect(await page.evaluate("location.hash")).toBe("#/persona/priya");
+    expect(await page.evaluate("document.activeElement.id")).toBe("spending");
+    // The bar itself stays at the top of the screen.
+    expect(await bar.evaluate((e) => Math.round(e.getBoundingClientRect().top))).toBe(0);
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(390);
     await page.close();
   }, 60000);
 });
