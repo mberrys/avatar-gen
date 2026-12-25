@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { NodeIO } from "@gltf-transform/core";
 import { KHRMeshQuantization } from "@gltf-transform/extensions";
 import { Vector3 } from "three";
@@ -21,10 +21,7 @@ const PRIYA = S.PersonaVersion.parse(JSON.parse(readFileSync("examples/tracewell
 const SPEC = PRIYA.persona.avatar;
 const io = new NodeIO().registerExtensions([KHRMeshQuantization]);
 
-let kit: KitManifest;
-beforeAll(async () => {
-  kit = await loadManifest();
-});
+const kit: KitManifest = await loadManifest();
 
 /** Random avatars from the options the kit has built, seeded. */
 function buildable(n: number): AvatarSpec[] {
@@ -163,7 +160,7 @@ describe("assembly", () => {
     for (const id of looks) expect(kit.parts[id]?.fits.slice().sort(), id).toEqual([...S.HEAD_SHAPES].sort());
   });
 
-  it("cuts stripes into any top without changing its shape", async () => {
+  it.each(S.TOPS.filter((t) => `outfit/${t}` in kit.parts))("cuts stripes into the %s without changing its shape", async (top) => {
     const areas = async (over: Partial<AvatarSpec["outfit"]>) => {
       const { glb } = await assembleAvatar({ ...SPEC, accessories: [], outfit: { ...SPEC.outfit, ...over } }, { personaId: "x" });
       const area: Record<string, number> = {};
@@ -180,14 +177,12 @@ describe("assembly", () => {
       }
       return area;
     };
-    for (const top of S.TOPS.filter((t) => `outfit/${t}` in kit.parts)) {
-      const [plain, striped] = [await areas({ top, pattern: "plain" }), await areas({ top, pattern: "stripes" })];
-      expect(plain.stripe, top).toBeUndefined();
-      expect(striped.top! + striped.stripe!, top).toBeCloseTo(plain.top!, 2);
-      const share = striped.stripe! / plain.top!;
-      expect(share, top).toBeGreaterThan(top === "blazer" ? 0.05 : 0.2);
-      expect(share, top).toBeLessThan(0.5);
-    }
+    const [plain, striped] = [await areas({ top, pattern: "plain" }), await areas({ top, pattern: "stripes" })];
+    expect(plain.stripe, top).toBeUndefined();
+    expect(striped.top! + striped.stripe!, top).toBeCloseTo(plain.top!, 2);
+    const share = striped.stripe! / plain.top!;
+    expect(share, top).toBeGreaterThan(top === "blazer" ? 0.05 : 0.2);
+    expect(share, top).toBeLessThan(0.5);
   });
 
   it("fits head coverings and hair to what else is worn", async () => {
