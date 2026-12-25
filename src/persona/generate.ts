@@ -11,6 +11,7 @@ import {
   type ContrastCell, type PersonaVersion,
 } from "./schema.js";
 import type { ProductFacts } from "../types.js";
+import { dress, namesClothes, type Worn } from "./wardrobe.js";
 import { checkFrame, checkPersona, citesAny, statesAmount, type CheckOptions } from "./validate.js";
 
 /** The guarded path to the model; nothing here can reach the chat endpoint another way. */
@@ -31,6 +32,8 @@ export interface PersonaRunOptions {
   cell?: ContrastCell;
   /** Revising a persona that was built for a cell: its "cell:" evidence stays valid. */
   keepCell?: boolean;
+  /** What the product's other personas wear, so this one dresses differently (wardrobe.ts). */
+  worn?: Worn;
   /** Set membership to record on the version. */
   set?: { setId: string; index: number; of: number };
 }
@@ -288,6 +291,10 @@ export async function generatePersona(
   const seed = opts.identitySeed ?? randomSeed();
   // Drawn after the call, from the seed alone; only mobility checks the job (identity.ts).
   const draw = drawIdentity(seed, { onFoot: situationOnFoot(out.value.segmentation) });
+  // A team that asks about clothes gets what the model made of the request.
+  if (opts.worn && !namesClothes(opts.request ?? "")) {
+    out.value = { ...out.value, styling: dress(out.value.styling, { worn: opts.worn, seed, skinTone: draw.identity.skinTone }) };
+  }
   // Where the plan and the facts disagree is for the team, so it sits with the checks, not in the summary.
   const planningNote = out.extra.planningNote;
   if (typeof planningNote === "string" && planningNote.trim()) out.warnings.push(`set plan: ${planningNote.trim()}`);

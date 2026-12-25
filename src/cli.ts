@@ -8,7 +8,7 @@ import { formatReport } from "./preflight/format.js";
 import { ConfigError, GuardedLlm, OpencodeClient, PreflightBlockedError, loadLlmConfig } from "./llm/opencode.js";
 import { DEFAULT_MAX_TOKENS, PersonaOutputError, revisePersona, type PersonaRunOptions } from "./persona/generate.js";
 import { DEFAULT_SET_SIZE, MAX_SET_SIZE, PersonaSetError, generatePersonaSet } from "./persona/set.js";
-import { DEFAULT_PERSONA_ROOT, loadVersion, newPersonaId, personaFolder, saveVersion, savedCells } from "./persona/store.js";
+import { DEFAULT_PERSONA_ROOT, loadVersion, newPersonaId, personaFolder, saveVersion, savedSoFar } from "./persona/store.js";
 import { formatPersona } from "./persona/format.js";
 import { assemblePersonaAvatar } from "./avatar/assemble.js";
 import { MissingPartsError } from "./avatar/kit.js";
@@ -169,7 +169,7 @@ async function persona(run: PreparedRun, inputs: SavedInputs, values: Values): P
     }
   };
   try {
-    await save(await generatePersonaSet(llm, run, { count, existing: await savedCells(root, run.facts.name?.value), ...runOptions(values) }));
+    await save(await generatePersonaSet(llm, run, { count, ...(await savedSoFar(root, run.facts.name?.value)), ...runOptions(values) }));
     return 0;
   } catch (e) {
     if (!(e instanceof PersonaSetError)) throw e;

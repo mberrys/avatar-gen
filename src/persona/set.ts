@@ -8,6 +8,7 @@ import type { GuardedLlm } from "../llm/opencode.js";
 import type { PreparedRun } from "../pipeline.js";
 import { drawIdentity, identitySeed } from "./identity.js";
 import { ADOPTION, CATEGORY_USAGE, PRICE_ORIENTATION, SPENDING_STYLE, type ContrastCell, type FrameOutput } from "./schema.js";
+import type { Outfit } from "./wardrobe.js";
 
 /**
  * A set of contrasting personas instead of one "most likely buyer".
@@ -80,12 +81,14 @@ function assignProfiles(count: number, setId: string, existing: ContrastCell[]):
   return picked.map((i) => PROFILES[i]!);
 }
 
-export interface SetOptions extends Omit<PersonaRunOptions, "cell" | "set" | "identitySeed"> {
+export interface SetOptions extends Omit<PersonaRunOptions, "cell" | "set" | "identitySeed" | "worn"> {
   count?: number;
   /** Fixes the set id (and so every identity draw); random when absent. */
   setId?: string;
   /** What the product's saved personas were built for (store.ts), so this set covers something else. */
   existing?: ContrastCell[];
+  /** What the product's saved personas wear (store.ts), so this set dresses differently. */
+  saved?: Outfit[];
   /** Makes only what is missing from an earlier set, with that set's own plan. */
   finish?: SetPlan;
   /** Told as each step starts and each persona is done, for a progress display. */
@@ -193,7 +196,7 @@ export function checkSet(drafts: Draft[]): { perPersona: string[][]; set: string
  * One persona the model cannot get right does not stop the others; a failure of the API does.
  */
 export async function generatePersonaSet(llm: Llm, run: Run, opts: SetOptions = {}): Promise<Draft[]> {
-  const { count: wanted, setId: givenId, finish, existing = [], onProgress: tell = () => {}, ...base } = opts;
+  const { count: wanted, setId: givenId, finish, existing = [], saved = [], onProgress: tell = () => {}, ...base } = opts;
   const asked = Math.floor(wanted ?? DEFAULT_SET_SIZE);
   const count = finish?.count ?? (Number.isFinite(asked) ? Math.max(1, Math.min(MAX_SET_SIZE, asked)) : DEFAULT_SET_SIZE);
   const setId = finish?.setId ?? givenId ?? `set_${randomBytes(4).toString("hex")}`;
@@ -201,7 +204,7 @@ export async function generatePersonaSet(llm: Llm, run: Run, opts: SetOptions = 
 
   if (count === 1) {
     tell({ step: "persona", index: 0, of: 1 });
-    const only = await generatePersona(llm, run, { ...base, identitySeed: identitySeed(setId, 0) });
+    const only = await generatePersona(llm, run, { ...base, worn: { saved }, identitySeed: identitySeed(setId, 0) });
     done(only, 0);
     return [only];
   }
@@ -227,7 +230,8 @@ export async function generatePersonaSet(llm: Llm, run: Run, opts: SetOptions = 
   for (const index of plan.missing) {
     tell({ step: "persona", index, of: count });
     try {
-      const d = await generatePersona(llm, run, { ...base, cell: cells[index]!, identitySeed: seeds[index]!, set: { setId, index, of: count } });
+      const worn = { set: [...plan.made, ...drafts].map((d) => d.persona.avatar.outfit), saved };
+      const d = await generatePersona(llm, run, { ...base, worn, cell: cells[index]!, identitySeed: seeds[index]!, set: { setId, index, of: count } });
       used = mergeUsage(used, d.usage);
       drafts.push(d);
       done(d, index);

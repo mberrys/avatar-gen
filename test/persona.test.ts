@@ -8,14 +8,15 @@ import { preflight } from "../src/preflight/index.js";
 import { GuardedLlm, PreflightBlockedError, chatTimeoutMs, type ChatMessage } from "../src/llm/opencode.js";
 import { PersonaOutputError, dropOwnerMarks, generatePersona, revisePersona, settleSpending, settleWillingness } from "../src/persona/generate.js";
 import { PROMPT_VERSION, framePrompt } from "../src/persona/prompt.js";
-import { FrameOutput, Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type ContrastCell, type PersonaVersion } from "../src/persona/schema.js";
+import { FrameOutput, Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, TOPS, type AvatarStyling, type ContrastCell, type PersonaVersion } from "../src/persona/schema.js";
 import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
 import { checkFrame, checkPersona } from "../src/persona/validate.js";
 import { PersonaSetError, contrastCells, generatePersonaSet } from "../src/persona/set.js";
-import { loadVersion, newPersonaId, personaFolder, saveVersion, savedCells } from "../src/persona/store.js";
+import { loadVersion, newPersonaId, personaFolder, saveVersion, savedSoFar } from "../src/persona/store.js";
 import { ABSENT } from "../src/report/model.js";
 import { formatPersona } from "../src/persona/format.js";
 import { PERSONALITY_TYPES, assignPersonality } from "../src/persona/personality.js";
+import { dress, type Worn } from "../src/persona/wardrobe.js";
 import { fixture } from "./helpers.js";
 
 /** A persona saved before schema 2 (DeepSeek's answer for the Tracewell fixtures): no segmentation or provenance. */
@@ -715,24 +716,25 @@ describe("persona sets", () => {
     const run = await ready();
     const answers = () => [FRAME, PERSONA, PERSONA, PERSONA].map((x) => JSON.stringify(x));
     const first = fakeChat(...answers());
-    const drafts = await generatePersonaSet(first.llm, run, { setId: "one", existing: await savedCells(root, "Tracewell") });
+    const drafts = await generatePersonaSet(first.llm, run, { setId: "one", ...(await savedSoFar(root, "Tracewell")) });
     expect(first.calls[0]![1]!.content).not.toContain("already has personas");
     for (const d of drafts) await saveVersion(root, { personaId: newPersonaId(root, d.product.name, d.persona.name), ...d });
     await mkdir(join(root, "broken"));
     await writeFile(join(root, "broken", "v001.json"), "{");
 
-    const existing = await savedCells(root, " tracewell ");
+    const { existing, saved } = await savedSoFar(root, " tracewell ");
+    expect(saved).toHaveLength(3);
     expect(existing.map((c) => c.situation).sort()).toEqual(drafts.map((d) => d.set!.cell.situation).sort());
-    expect(await savedCells(root, "Other")).toEqual([]);
-    expect(await savedCells(root, undefined)).toEqual([]);
-    expect(await savedCells(join(root, "none"), "Tracewell")).toEqual([]);
+    expect(await savedSoFar(root, "Other")).toEqual({ existing: [], saved: [] });
+    expect(await savedSoFar(root, undefined)).toEqual({ existing: [], saved: [] });
+    expect(await savedSoFar(join(root, "none"), "Tracewell")).toEqual({ existing: [], saved: [] });
 
     // A revision that moved to another situation counts as that one.
     const moved = structuredClone(await loadVersion(join(root, newPersonaId(join(root, "none"), drafts[0]!.product.name, drafts[0]!.persona.name))));
     Object.assign(moved, { version: 2, parentVersion: 1, kind: "revise" });
     moved.persona.segmentation!.situation.trigger = "The yearly contract is up";
     await saveVersion(root, moved);
-    const now = (await savedCells(root, "Tracewell")).map((c) => c.situation).join();
+    const now = (await savedSoFar(root, "Tracewell")).existing.map((c) => c.situation).join();
     expect(now).toContain("The yearly contract is up");
     expect(now).not.toContain(moved.set!.cell.situation);
     // The newest 30 are listed, also when one of them repeats an older one.
@@ -747,6 +749,47 @@ describe("persona sets", () => {
     for (const c of existing) expect(task).toContain(`- ${c.situation}`);
     // Only the call that lists situations is told; a persona call sees its own cell.
     expect(second.calls[1]!.map((m) => m.content).join()).not.toContain("already has personas");
+  });
+
+  it("dresses the personas of a product differently", async () => {
+    const styling = PERSONA.styling;
+    const skinTone = "#a07e56";
+    const wear = (over: Partial<AvatarStyling>, worn: Worn, seed: number) => dress({ ...styling, ...over }, { worn, seed, skinTone });
+    // Alone, the model's choice stands; and the same seed always dresses the same.
+    expect(wear({}, { set: [], saved: [] }, 1)).toEqual(styling);
+    for (const top of TOPS) {
+      const own = { outfit: { top, color: styling.palette.primary, pattern: "plain" as const } };
+      for (let s = 0; s < 40; s++) {
+        const set: AvatarStyling["outfit"][] = [];
+        for (let i = 0; i < 5; i++) {
+          const got = wear(own, { set }, 10 * s + i);
+          expect(got).toEqual(wear(own, { set }, 10 * s + i));
+          expect({ ...got, outfit: 0, rationale: 0 }).toEqual({ ...styling, outfit: 0, rationale: 0 });
+          set.push(got.outfit);
+        }
+        expect(new Set(set.map((o) => o.color)).size, `${top} ${s}`).toBe(5);
+        expect(set.filter((o) => o.pattern === "stripes").length).toBeLessThan(2);
+        // A lab coat or overalls has no stand-in, so only its colour varies.
+        const same = set.filter((o) => o.top === top).length;
+        if (top === "lab-coat" || top === "overalls") expect(same).toBe(5);
+        else expect(same, `${top} ${s}`).toBeLessThan(4);
+      }
+    }
+    // Words about clothes that are no longer worn go; the rest of the reason stays.
+    const told = wear({ rationale: "A plain hoodie suits a desk. The laptop shows the job." }, { set: [styling.outfit] }, 3).rationale;
+    expect(told).toBe("The laptop shows the job. The clothes were chosen to look different from the other personas of this product.");
+  });
+
+  it("varies clothes within a set and against saved personas, unless the team asks about clothes", async () => {
+    const run = await ready();
+    const answers = [FRAME, PERSONA, PERSONA, PERSONA].map((x) => JSON.stringify(x));
+    const outfits = async (opts: object) => (await generatePersonaSet(fakeChat(...answers).llm, run, { setId: "one", ...opts })).map((d) => d.persona.avatar.outfit);
+    const own = PERSONA.styling.outfit;
+    const set = await outfits({});
+    expect(set[0]).toEqual(own);
+    expect(new Set(set.map((o) => o.color)).size).toBe(3);
+    expect((await outfits({ saved: [own] }))[0]).not.toEqual(own);
+    expect(await outfits({ request: "Everyone wears the team hoodie" })).toEqual([own, own, own]);
   });
 
   it("makes a single persona in one call with --count 1", async () => {
