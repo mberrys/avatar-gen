@@ -93,8 +93,8 @@ summary { cursor: pointer; font-weight: 600; }
 .found button { margin-top: 20px; }
 .found h3 ~ h3 { margin-top: 32px; }
 .must { font: 600 13px/1 Atkinson, system-ui, sans-serif; color: var(--stop); border: 1.5px solid currentColor; border-radius: 99px; padding: 2px 8px; margin-left: 4px; vertical-align: 2px; }
-.more { margin-top: 24px; }
-.more summary { width: fit-content; }
+details.more { margin-top: 24px; }
+details.more summary { width: fit-content; }
 .check details li { margin-top: 6px; font-size: 16px; }
 .running { margin-top: 28px; font-weight: 600; }
 .shelf { margin-top: 72px; }
@@ -157,7 +157,8 @@ summary { cursor: pointer; font-weight: 600; }
 .mark.category-norm::before { background: #fff; }
 .mark.hypothesis::before { border-style: dashed; border-width: 1.5px; background: #fff; }
 .mark.none::before { border: 0; height: 2px; border-radius: 0; background: var(--mid); }
-.evidence summary { list-style: none; border-radius: 6px; width: fit-content; font-weight: 400; padding: 5px 6px; margin: -5px -6px; }
+.evidence summary { list-style: none; border-radius: 6px; width: fit-content; font-weight: 400; }
+.evidence summary:has(.quiet) { padding: 5px 6px; margin: -5px -6px; }
 /* The dot alone, where a heading or key gives the word once. Opening the evidence spells it out again. */
 .mark.quiet { gap: 0; vertical-align: middle; }
 .evidence[open] .mark.quiet { gap: 7px; }
