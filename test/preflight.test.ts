@@ -350,6 +350,8 @@ describe("review fixes", () => {
     const pages = [best[1], best[4], best[5], "/en-us/shop/best-sellers"];
     expect(await visit(["a", "b", "c"])).toEqual(pages);
     expect(await visit(["d", "e", "f"])).toEqual(pages);
+    // on.com, December 2026: a front page that links to shelves only.
+    expect(await visit([])).toEqual(pages);
   });
 
   it("keeps the order pages were chosen in, so a shelf's menus come after the products", async () => {
