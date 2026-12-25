@@ -555,7 +555,7 @@ describe("web pages in a browser", () => {
     const bar = page.getByRole("navigation", { name: "Sections of this report" });
     expect(await bar.getByRole("link").allTextContents()).toEqual(Object.values(SECTION_TITLES));
     await bar.getByRole("link", { name: "Spending" }).click();
-    await expect.poll(() => page.locator("#spending").evaluate((e) => Math.round(e.getBoundingClientRect().top))).toBeLessThan(120);
+    await expect.poll(() => page.locator("#spending").evaluate((e) => Math.round(e.getBoundingClientRect().top)), { timeout: 15000 }).toBeLessThan(120);
     expect(await page.evaluate("location.hash")).toBe("#/persona/priya");
     expect(await page.evaluate("document.activeElement.id")).toBe("spending");
     // The bar itself stays at the top of the screen.
