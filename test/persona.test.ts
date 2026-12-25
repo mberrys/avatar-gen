@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -8,11 +8,11 @@ import { preflight } from "../src/preflight/index.js";
 import { GuardedLlm, PreflightBlockedError, chatTimeoutMs, type ChatMessage } from "../src/llm/opencode.js";
 import { PersonaOutputError, dropOwnerMarks, generatePersona, revisePersona, settleSpending, settleWillingness } from "../src/persona/generate.js";
 import { PROMPT_VERSION, framePrompt } from "../src/persona/prompt.js";
-import { FrameOutput, Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type PersonaVersion } from "../src/persona/schema.js";
+import { FrameOutput, Persona, PersonaOutput, PersonaVersion as PersonaVersionSchema, SKIN_TONES, type ContrastCell, type PersonaVersion } from "../src/persona/schema.js";
 import { drawIdentity, situationOnFoot } from "../src/persona/identity.js";
 import { checkFrame, checkPersona } from "../src/persona/validate.js";
 import { PersonaSetError, contrastCells, generatePersonaSet } from "../src/persona/set.js";
-import { loadVersion, newPersonaId, personaFolder, saveVersion } from "../src/persona/store.js";
+import { loadVersion, newPersonaId, personaFolder, saveVersion, savedCells } from "../src/persona/store.js";
 import { ABSENT } from "../src/report/model.js";
 import { formatPersona } from "../src/persona/format.js";
 import { PERSONALITY_TYPES, assignPersonality } from "../src/persona/personality.js";
@@ -613,10 +613,12 @@ describe("spending profile", () => {
     const run = await ready();
     const client = fakeChat(JSON.stringify(FRAME), ...Array.from({ length: 3 }, () => JSON.stringify(PERSONA)));
     const drafts = await generatePersonaSet(client.llm, run, { setId: "set_test" });
-    expect(drafts.map((d) => d.set!.cell.spendingStyle)).toEqual(["spendthrift", "tightwad", "unconflicted"]);
-    expect(client.calls[2]![1]!.content).toContain('spending style "tightwad"');
-    expect(drafts[2]!.warnings?.join("\n") ?? "").not.toMatch(/built for spendingStyle/);
-    expect(drafts[1]!.warnings?.join("\n")).toMatch(/built for spendingStyle "tightwad" but came out "unconflicted"/);
+    const styles = drafts.map((d) => d.set!.cell.spendingStyle);
+    expect([...styles].sort()).toEqual(["spendthrift", "tightwad", "unconflicted"]);
+    const [kept, tight] = [styles.indexOf("unconflicted"), styles.indexOf("tightwad")];
+    expect(client.calls[tight + 1]![1]!.content).toContain('spending style "tightwad"');
+    expect(drafts[kept]!.warnings?.join("\n") ?? "").not.toMatch(/built for spendingStyle/);
+    expect(drafts[tight]!.warnings?.join("\n")).toMatch(/built for spendingStyle "tightwad" but came out "unconflicted"/);
   });
 
   it("warns when the budget is read off the spending style", async () => {
@@ -676,12 +678,62 @@ describe("persona sets", () => {
     expect(new Set(drafts.map((d) => d.persona.name)).size).toBe(3);
     // Each persona call is told its cell.
     expect(client.calls[2]![1]!.content).toContain(cells[1]!.situation!);
-    expect(client.calls[2]![1]!.content).toContain('adoption "early-majority"');
+    expect(client.calls[2]![1]!.content).toContain(`adoption "${cells[1]!.adoption}"`);
     expect(client.calls[2]![1]!.content).toContain('cite it as "cell: <value>" (never "request:")');
     // The fake model ignored its cells, so the set checks say so.
-    expect(drafts[1]!.warnings?.join("\n")).toMatch(/built for adoption "early-majority" but came out "early-adopter"/);
+    const off = cells.findIndex((c) => c.adoption !== "early-adopter");
+    expect(drafts[off]!.warnings?.join("\n")).toContain(`built for adoption "${cells[off]!.adoption}" but came out "early-adopter"`);
     expect(drafts[0]!.warnings?.join("\n")).toMatch(/personas 1 and 2 share adoption/);
     expect(drafts[0]!.warnings?.join("\n")).toMatch(/every persona came out ISTP/);
+  });
+
+  it("pairs buyer traits differently from set to set, and never into a contradiction", () => {
+    const profile = (c: ContrastCell) => [c.adoption, c.priceOrientation, c.spendingStyle].join("/");
+    const cells = (setId: string, count: number, existing: ContrastCell[] = []) => contrastCells(FRAME, count, { setId, existing });
+    expect(cells("a", 5)).toEqual(cells("a", 5));
+    const seen = new Set<string>();
+    for (let i = 0; i < 100; i++) {
+      const set = cells(`set_${i}`, 3);
+      for (const k of ["adoption", "priceOrientation", "spendingStyle"] as const) expect(new Set(set.map((c) => c[k])).size).toBe(3);
+      for (const p of set.map(profile)) seen.add(p);
+    }
+    expect(seen.size).toBeGreaterThan(20);
+    for (const p of seen) expect(p).not.toMatch(/(late-majority|laggard).*spendthrift|(price-conscious|deal-prone)\/spendthrift|innovator.*tightwad/);
+
+    // Four sets of five for one product: all five adoption stages each time, and no profile twice.
+    let saved: ContrastCell[] = [];
+    for (const id of ["a", "b", "c", "d"]) {
+      const set = cells(id, 5, saved);
+      expect(new Set(set.map((c) => c.adoption)).size).toBe(5);
+      saved = [...saved, ...set];
+    }
+    expect(new Set(saved.map(profile)).size).toBe(20);
+  });
+
+  it("tells a new set what the product's saved personas already cover", async () => {
+    const root = await mkdtemp(join(tmpdir(), "avatar-gen-personas-"));
+    const run = await ready();
+    const answers = () => [FRAME, PERSONA, PERSONA, PERSONA].map((x) => JSON.stringify(x));
+    const first = fakeChat(...answers());
+    const drafts = await generatePersonaSet(first.llm, run, { setId: "one", existing: await savedCells(root, "Tracewell") });
+    expect(first.calls[0]![1]!.content).not.toContain("already has personas");
+    for (const d of drafts) await saveVersion(root, { personaId: newPersonaId(root, d.product.name, d.persona.name), ...d });
+    await mkdir(join(root, "broken"));
+    await writeFile(join(root, "broken", "v001.json"), "{");
+
+    const existing = await savedCells(root, " tracewell ");
+    expect(existing.map((c) => c.situation).sort()).toEqual(drafts.map((d) => d.set!.cell.situation).sort());
+    expect(await savedCells(root, "Other")).toEqual([]);
+    expect(await savedCells(root, undefined)).toEqual([]);
+    expect(await savedCells(join(root, "none"), "Tracewell")).toEqual([]);
+
+    const second = fakeChat(...answers());
+    await generatePersonaSet(second.llm, run, { setId: "two", existing });
+    const task = second.calls[0]![1]!.content;
+    expect(task).toContain("The team already has personas for the situations below");
+    for (const c of existing) expect(task).toContain(`- ${c.situation}`);
+    // Only the call that lists situations is told; a persona call sees its own cell.
+    expect(second.calls[1]!.map((m) => m.content).join()).not.toContain("already has personas");
   });
 
   it("makes a single persona in one call with --count 1", async () => {
@@ -863,10 +915,13 @@ describe("review fixes", () => {
       "on self-hosted CI runners", "after a price hike", "walking a new hire through the codebase", "as AWS bills keep climbing",
       "to jog their memory", "when training runs on GPUs fail", "during daily runs of the pipeline", "while watching football",
       "to play wheelchair basketball", "as cloud costs keep climbing", "before the daily walk-through with the team", "a weekend walkthrough",
+      "when they must think on their feet", "to get the business back on its feet", "after two price hikes", "days of walking new hires through the codebase",
     ]) expect(at(text), text).toBe(false);
     for (const text of [
       "before a half marathon", "for new runners", "when they go for a run", "on trail runs", "while hiking",
       "on longer daily walks", "Walk daily routes", "for light workouts and casual jogs", "to run long distances", "to finish a first 5k",
+      "through long days of walking and standing on a trip", "a trip with long walking days", "for long days on their feet", "a commute with more walking",
+      "on single-day hikes over wet terrain", "for short jogs",
     ]) {
       expect(at(text), text).toBe(true);
     }

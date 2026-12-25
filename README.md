@@ -152,7 +152,10 @@ reproduce averages but flatten segments and stereotype identity. So:
   contrasting personas (default 3): one call lists the product's buying
   situations, then code gives each persona a different situation, adoption
   stage, price orientation, usage level and spending style (the usage level is one the situation allows, with a light buyer whenever a situation does), and
-  makes one call per persona. That is 4 calls for 3 personas, each with at most
+  makes one call per persona. The trait pairings change from set to set and skip
+  buyers who would contradict themselves. When the persona folder already holds
+  personas for the product, the first call is told their situations and looks for
+  others, and pairings they already have come last. That is 4 calls for 3 personas, each with at most
   one repair. `--count 1` is a single persona in one call.
 - Left out on purpose: Big Five, VALS, generation labels, numeric willingness
   to pay and opportunity scores. The evidence does not support filling them

@@ -20,7 +20,7 @@ import { LENGTHS } from "./validate.js";
  */
 
 /** Bump when the rules change, so saved versions say which rules made them. */
-export const PROMPT_VERSION = "persona-2.16";
+export const PROMPT_VERSION = "persona-2.17";
 
 /** JSON Schema of the model's persona output, shown so its answer parses first time. */
 export const PERSONA_JSON_SCHEMA = JSON.stringify(z.toJSONSchema(PersonaOutput));
@@ -109,10 +109,18 @@ function describeCell(cell: ContrastCell): string {
 }
 
 /** The candidate buying situations a set is built around. */
-export function framePrompt(count: number, request?: string): PromptSpec {
+/** Newest situations listed to the model; more would crowd out the facts. */
+const MAX_COVERED = 30;
+
+/** `covered` holds the situations of the product's saved personas, so a new set looks for others. */
+export function framePrompt(count: number, request?: string, covered: string[] = []): PromptSpec {
+  const done = [...new Set(covered)].slice(-MAX_COVERED);
+  const others = done.length
+    ? `\n\nThe team already has personas for the situations below. They are planning notes, not product facts: never cite them as evidence. List situations that are not on this list; the same use of the same product in other words is the same situation. Look at uses, products, plans and features in the facts that the list leaves out. Only when the facts support too few others, fill up with situations from the list, placed last.\n${done.map((s) => `- ${s}`).join("\n")}`
+    : "";
   return {
     system: FRAME_SYSTEM,
-    task: `List ${Math.min(count + 1, 6)} to 6 distinct buying situations for the product described below.${request ? `\n\nThe team's request: ${request}` : ""}\n\nReply with the json object only.`,
+    task: `List ${Math.min(count + 1, 6)} to 6 distinct buying situations for the product described below.${others}${request ? `\n\nThe team's request: ${request}` : ""}\n\nReply with the json object only.`,
   };
 }
 

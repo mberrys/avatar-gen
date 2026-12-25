@@ -270,8 +270,8 @@ function personaCall(llm: Llm, run: Run, prompt: PromptSpec, opts: PersonaRunOpt
 }
 
 /** Candidate buying situations for a set: one call, checked for identity words and evidence keys. */
-export async function frameSituations(llm: Llm, run: Run, count: number, opts: PersonaRunOptions = {}) {
-  return callChecked(llm, run, framePrompt(count, opts.request), FrameOutput, (f) => checkFrame(f, run.facts, opts.request), opts);
+export async function frameSituations(llm: Llm, run: Run, count: number, opts: PersonaRunOptions & { covered?: string[] } = {}) {
+  return callChecked(llm, run, framePrompt(count, opts.request, opts.covered), FrameOutput, (f) => checkFrame(f, run.facts, opts.request), opts);
 }
 
 export const randomSeed = () => randomBytes(4).readUInt32BE(0);
