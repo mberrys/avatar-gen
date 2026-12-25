@@ -11,6 +11,7 @@ export * from "./persona/generate.js";
 export * from "./persona/store.js";
 export * from "./persona/set.js";
 export * from "./persona/identity.js";
+export * from "./persona/wardrobe.js";
 export * from "./persona/validate.js";
 export * from "./report/model.js";
 export { formatPersona } from "./persona/format.js";

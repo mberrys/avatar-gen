@@ -6,7 +6,7 @@ import { GuardedLlm, loadLlmConfig } from "../llm/opencode.js";
 import { ApiFailedError, PersonaOutputError, revisePersona } from "../persona/generate.js";
 import { PersonaSetError, generatePersonaSet, type SetPlan } from "../persona/set.js";
 import type { PersonaVersion } from "../persona/schema.js";
-import { newPersonaId, saveVersion, savedCells, slugify } from "../persona/store.js";
+import { newPersonaId, saveVersion, savedSoFar, slugify } from "../persona/store.js";
 import { prepareSavedInputs, type PreparedRun, type SavedInputs } from "../pipeline.js";
 import type { CheckRequest, CheckResult, Job, JobStep, ReviseRequest, RunRequest, Saved } from "./api.js";
 import { loadPersona } from "./library.js";
@@ -118,8 +118,8 @@ export class Runs {
         return saved;
       };
       try {
-        const existing = finish ? [] : await savedCells(this.opts.root, held.run.facts.name?.value);
-        const drafts = await generatePersonaSet(llm, held.run, { count, existing, ...(request ? { request } : {}), ...(finish ? { finish } : {}), onProgress: tell });
+        const before = await savedSoFar(this.opts.root, held.run.facts.name?.value);
+        const drafts = await generatePersonaSet(llm, held.run, { count, ...before, ...(request ? { request } : {}), ...(finish ? { finish } : {}), onProgress: tell });
         return { state: "saved", saved: await save(drafts), setId: drafts[0]?.set?.setId ?? null };
       } catch (e) {
         if (!(e instanceof PersonaSetError)) throw e;

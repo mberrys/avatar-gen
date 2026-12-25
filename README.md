@@ -157,6 +157,13 @@ reproduce averages but flatten segments and stereotype identity. So:
   personas for the product, the first call is told their situations and looks for
   others, and pairings they already have come last. That is 4 calls for 3 personas, each with at most
   one repair. `--count 1` is a single persona in one call.
+- **Clothes that differ.** Separate calls cannot see each other, so the model puts
+  nearly every buyer of a brand in the same garment and colour. Code
+  (`src/persona/wardrobe.ts`) keeps the model's outfit for the first persona and
+  varies the garment, colour or pattern of the others: a garment only gives way
+  to one that would do in the same situation, brand colours come first, and
+  saved personas of the product count too. A request that mentions clothes is
+  left as the model answered it, and a revision keeps the model's outfit.
 - Left out on purpose: Big Five, VALS, generation labels, numeric willingness
   to pay and opportunity scores. The evidence does not support filling them
   from a landing page.
@@ -318,7 +325,7 @@ src/
   extract/     html.ts (page signals), text.ts (heuristics), plans.ts (price plans and what each adds), facts.ts (merge → ProductFacts)
   preflight/   requirements.ts (rules), index.ts (scoring, report, factsHash), format.ts
   llm/         opencode.ts (OpenAI-compatible client + GuardedLlm)
-  persona/     schema.ts (persona, segmentation, avatar spec), prompt.ts, generate.ts (generate/revise), set.ts (contrasting sets), identity.ts (seeded look + name), validate.ts (content checks), store.ts (versions on disk), format.ts
+  persona/     schema.ts (persona, segmentation, avatar spec), prompt.ts, generate.ts (generate/revise), set.ts (contrasting sets), identity.ts (seeded look + name), wardrobe.ts (clothes that differ), validate.ts (content checks), store.ts (versions on disk), format.ts
   motion/      which idle clips play and when
   avatar/      kit.ts (parts index), colors.ts, assemble.ts (persona → .glb), rig.ts, clips.ts, motion.ts (pose at time t), page.ts (standalone page, stills)
   viewer/      Three.js player
