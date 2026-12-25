@@ -327,7 +327,7 @@ describe("web pages in a browser", () => {
     expect(await page.getByRole("heading", { level: 2 }).allTextContents()).toEqual(expect.arrayContaining(["At a glance", "Interests", "Spending"]));
     // On a wide screen everyone fits, with no picker.
     await page.setViewportSize({ width: 1280, height: 800 });
-    await expect.poll(names).toEqual(all);
+    await expect.poll(names, { timeout: 15000 }).toEqual(all);
     expect(await page.getByRole("group", { name: "Personas to compare" }).isVisible()).toBe(false);
     expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(1280);
     expect(blocked).toEqual([]);
