@@ -28,6 +28,7 @@ export const api = {
   check: (r: CheckRequest) => get<Job>("/api/checks", r),
   run: (r: RunRequest) => get<Job>("/api/runs", r),
   finish: (jobId: string) => get<Job>(`/api/jobs/${encodeURIComponent(jobId)}/finish`, {}),
+  stop: (jobId: string) => get<Job>(`/api/jobs/${encodeURIComponent(jobId)}/stop`, {}),
   revise: (id: string, r: ReviseRequest) => get<Job>(`/api/personas/${encodeURIComponent(id)}/versions`, r),
   avatarUrl: (id: string, version: number) => `/api/personas/${encodeURIComponent(id)}/${version}.glb`,
   avatar: async (id: string, version: number) => (await call(api.avatarUrl(id, version))).arrayBuffer(),
