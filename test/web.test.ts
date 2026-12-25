@@ -22,14 +22,15 @@ const LATEST = JSON.parse(read("persona-output.json")) as Persona;
 const EXAMPLE = join(import.meta.dirname, "..", "examples", "tracewell-priya-raman");
 const example = (n: number) => JSON.parse(readFileSync(join(EXAMPLE, `v00${n}.json`), "utf8")) as PersonaVersion;
 
-/** Answers like the model would, from the saved fixtures. `hold` keeps calls waiting until released. */
-function cannedLlm(opts: { hold?: Promise<void>; failAt?: number; emptyAt?: number[] } = {}) {
+/** Answers like the model would, from the saved fixtures. `hold` keeps calls waiting until released; `gate` can hold one call by its number. */
+function cannedLlm(opts: { hold?: Promise<void>; gate?: (n: number) => Promise<void> | void; failAt?: number; emptyAt?: number[] } = {}) {
   const calls: string[] = [];
   const fetchImpl = async (_url: string, init?: RequestInit) => {
     const { messages } = JSON.parse(String(init!.body)) as { messages: { content: string }[] };
     calls.push(messages.map((m) => m.content).join("\n"));
     const n = calls.length;
     await opts.hold;
+    await opts.gate?.(n);
     if (n === opts.failAt) return new Response("overloaded", { status: 503 });
     if (opts.emptyAt?.includes(n)) return new Response(JSON.stringify({ choices: [{ message: { content: "" }, finish_reason: "length" }], usage: { prompt_tokens: 1, completion_tokens: 32000 } }));
     const frame = !messages[0]!.content.includes('"styling"');
@@ -130,6 +131,30 @@ describe("web server", () => {
     await many();
     expect((await w.post(`/api/jobs/${id}/finish`, {})).status).toBe(410);
     expect(w.canned.calls).toHaveLength(5);
+  });
+
+  it("stops before the next persona, keeps what is finished and can make the rest later", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((ok) => (release = ok));
+    // Call 1 plans the set, call 2 writes the first persona, call 3 the second.
+    const w = await web(cannedLlm({ gate: (n) => (n === 3 ? held : undefined) }));
+    const { checkId } = await w.check({ files: [metaFile] });
+    const job = (await w.post("/api/runs", { checkId, count: 3 })).body as Job;
+    while (w.canned.calls.length < 3) await new Promise((ok) => setTimeout(ok, 10));
+    expect((await w.get(`/api/jobs/${job.id}`)).body).toMatchObject({ state: "running", used: 3 });
+    expect((await w.post(`/api/jobs/${job.id}/stop`, {})).body).toMatchObject({ state: "running", stopping: true });
+    release();
+    const end = await w.finish(job);
+    // The persona under way was finished and saved; the third was never asked for.
+    expect(end).toMatchObject({ state: "failed", stopped: true, error: "You stopped this run.", calls: 3, used: 3, missing: 1, saved: [{ version: 1 }, { version: 1 }] });
+    expect(w.canned.calls).toHaveLength(3);
+    expect((await w.get("/api/library")).body.personas).toHaveLength(2);
+    expect(await w.finish((await w.post(`/api/jobs/${job.id}/finish`, {})).body)).toMatchObject({ state: "saved", saved: [{ version: 1 }] });
+    expect(w.canned.calls).toHaveLength(4);
+    // One persona has no place to stop at, and a run that has ended is left as it is.
+    const one = (await w.post("/api/runs", { checkId: (await w.check({ files: [metaFile] })).checkId, count: 1 })).body as Job;
+    expect([409, 202]).toContain((await w.post(`/api/jobs/${one.id}/stop`, {})).status);
+    expect((await w.post(`/api/jobs/${job.id}/stop`, {})).body.state).toBe("failed");
   });
 
   it("revises into the next version, with customer notes added to the inputs, one at a time", async () => {
@@ -277,6 +302,9 @@ describe("web pages in a browser", () => {
     const blocked: string[] = [];
     page.on("console", (m) => void (m.type() === "error" && blocked.push(m.text())));
     await page.goto(`${w.app.url}/#/run/${failed.id}`);
+    // A plain sentence comes first; what the run reported is kept under it.
+    await page.getByText(/^The model ran out of room or gave an empty answer before a persona was finished\. The one that was finished is saved\./).waitFor();
+    await page.getByText(/2 calls gave nothing usable/).waitFor();
     await page.getByRole("link", { name: "See the set so far" }).click();
     await page.getByText("This set was planned for 3. 1 of them was made.").waitFor();
     const [inside, box] = await page.locator(".scroller").evaluate((e) => [e.scrollWidth, e.clientWidth]);
@@ -286,8 +314,22 @@ describe("web pages in a browser", () => {
     await page.getByText(/^Takes 2 to 4 model calls/).waitFor();
     await page.getByRole("button", { name: "Make the missing 2 personas" }).click();
     await page.getByRole("heading", { name: /3 buyers compared/ }).waitFor();
-    // Three do not fit a phone, so they keep a readable width and scroll sideways.
-    expect(await page.locator(".scroller").evaluate((e) => e.scrollWidth)).toBeGreaterThanOrEqual(750);
+    // Three do not fit a phone, so two stand side by side and the reader picks which. Nothing scrolls sideways.
+    const names = () => page.locator(".names th:visible a").allTextContents();
+    const all = await page.locator(".names th a").allTextContents();
+    expect(await names()).toEqual(all.slice(0, 2));
+    await page.getByRole("group", { name: "Personas to compare" }).getByRole("button", { name: all[2]! }).click();
+    expect(await names()).toEqual(all.slice(1));
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(390);
+    // The names stay in view at the bottom of the table, and the sections are headings to jump between.
+    await page.evaluate("scrollTo(0, document.documentElement.scrollHeight)");
+    expect(await page.locator(".names th:visible").first().evaluate((e) => Math.round(e.getBoundingClientRect().top))).toBe(0);
+    expect(await page.getByRole("heading", { level: 2 }).allTextContents()).toEqual(expect.arrayContaining(["At a glance", "Interests", "Spending"]));
+    // On a wide screen everyone fits, with no picker.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect.poll(names, { timeout: 15000 }).toEqual(all);
+    expect(await page.getByRole("group", { name: "Personas to compare" }).isVisible()).toBe(false);
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(1280);
     expect(blocked).toEqual([]);
     expect(w.canned.calls).toHaveLength(8);
     await page.close();
@@ -316,7 +358,13 @@ describe("web pages in a browser", () => {
       await alone.goto(pathToFileURL(path).href);
       expect(await alone.locator("h1").textContent()).toBe(heading);
       expect(await alone.locator("h2").allTextContents()).toEqual(expect.arrayContaining(Object.values(SECTION_TITLES)));
-      expect(await alone.locator("script, button, select, canvas, a, dialog").count()).toBe(0);
+      expect(await alone.locator("script, button, select, canvas, dialog, a:not([href^='#'])").count()).toBe(0);
+      if (name === "priya-v3") {
+        // The section bar still jumps inside the file, since that needs no script.
+        expect(await alone.locator("nav.jump a").evaluateAll((all) => all.map((a) => a.getAttribute("href")))).toEqual(Object.keys(SECTION_TITLES).map((id) => `#${id}`));
+        await alone.getByRole("link", { name: "Spending" }).click();
+        expect(await alone.locator("#spending").evaluate((e) => Math.abs(e.getBoundingClientRect().top) < 80)).toBe(true);
+      }
       // Each avatar is a real picture, not a blank or a broken one.
       expect(await alone.locator(".stage img").evaluateAll((all) => all.every((i) => (i as HTMLImageElement).naturalWidth > 100))).toBe(true);
       expect(await alone.locator(".stage img").count()).toBe(name === "priya-v3" ? 1 : 2);
@@ -344,6 +392,147 @@ describe("web pages in a browser", () => {
     await page.close();
   }, 60000);
 
+  it("asks for what is needed first, says why it cannot run without a key, and tells saved sets apart", async () => {
+    const w = await web();
+    // Two sets of one product made on one day, and a persona of another product.
+    const put = (id: string, createdAt: string, product: string, set?: { setId: string; index: number }, request?: string) => {
+      const v = structuredClone(example(1));
+      Object.assign(v, { personaId: id, createdAt, ...(request ? { request } : {}), ...(set ? { set: { ...set, of: 2, cell: { situation: null, adoption: null, priceOrientation: null, categoryUsage: null, spendingStyle: null } } } : {}) });
+      v.product.name = product;
+      cpSync(EXAMPLE, join(w.root, id), { recursive: true });
+      rmSync(join(w.root, id, "v002.json"));
+      writeFileSync(join(w.root, id, "v001.json"), JSON.stringify(v));
+    };
+    put("a1", "2026-12-25T09:05:00.000Z", "On", { setId: "set_a", index: 0 });
+    put("a2", "2026-12-25T09:05:30.000Z", "On", { setId: "set_a", index: 1 });
+    put("b1", "2026-12-25T14:40:00.000Z", "On", { setId: "set_b", index: 0 }, "They now sell to agencies");
+    put("b2", "2026-12-25T14:40:30.000Z", "On", { setId: "set_b", index: 1 }, "They now sell to agencies");
+    put("c1", "2026-12-20T10:00:00.000Z", "Tracewell");
+    for (const width of [1440, 820, 390]) {
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      const blocked: string[] = [];
+      page.on("console", (m) => void (m.type() === "error" && blocked.push(m.text())));
+      await page.route("**/api/status", (r) => r.fulfill({ json: { model: null, costPerCall: null } }));
+      await page.goto(w.app.url);
+      expect(await page.locator(".shelf h3").allTextContents()).toEqual(["On", "Tracewell"]);
+      const titles = await page.locator(".shelf article").first().locator("h4").allTextContents();
+      expect(titles).toHaveLength(2);
+      expect(titles[0]).not.toBe(titles[1]);
+      expect(titles[0]).toMatch(/^2 personas, .+ at \d/);
+      await page.getByText("Steered by: They now sell to agencies").waitFor();
+      // Every tile is rounded on all four corners, wherever its row wraps.
+      const corners = await page.locator(".lineup .still").evaluateAll((all) => all.map((e) => getComputedStyle(e).borderRadius));
+      expect(new Set(corners)).toEqual(new Set(["16px"]));
+      expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(width);
+
+      if (width === 1440) {
+        // The chosen files are named once, by the page: the browser's own line takes no room.
+        await page.getByText("Add documents or customer notes").click();
+        await page.locator("#documents").setInputFiles([{ name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("Blip is an app.") }, { name: "more.txt", mimeType: "text/plain", buffer: Buffer.from("An app.") }]);
+        await page.getByText("Chosen: notes.md, more.txt").waitFor();
+        expect(await page.locator("#documents").evaluate((e) => getComputedStyle(e).fontSize)).toBe("0px");
+        await page.getByRole("button", { name: "Check page" }).click();
+        await page.getByRole("heading", { name: "Not enough to go on yet" }).waitFor();
+        await page.getByRole("heading", { name: "Needed", exact: true }).waitFor();
+        const needed = page.locator(".found form > .field");
+        expect(await needed.count()).toBeGreaterThan(1);
+        expect(await needed.locator(".must").count()).toBe(await needed.count());
+        // The rest waits folded away, and a fact typed there stays in view after the next check.
+        const more = page.locator("details.more");
+        expect(await more.getAttribute("open")).toBeNull();
+        await more.locator("summary").click();
+        await more.getByLabel("Price").fill("$12 a month");
+        await page.getByLabel(/^Who buys it/).fill("Solo founders\nSmall agencies");
+        await page.getByLabel(/^What it does/).fill("Tracks time\nSends invoices\nChases late payers\nExports to accounting\nWorks offline");
+        await page.getByLabel(/^Brand colours/).fill("#1f7a5c\n#ffcc00");
+        await page.getByLabel(/^How the brand sounds/).fill("playful, direct");
+        await page.getByLabel(/^What it is/).fill("Blip keeps time and sends invoices for people who work alone. It starts a timer from the menu bar, turns the hours of a week into an invoice in one step, and reminds a client who has not paid, so nobody has to write that awkward email.");
+        await page.getByLabel(/^Problems it solves/).fill("Hours that never get billed\nClients who pay late");
+        await page.getByLabel(/^What people use it for/).fill("Billing a client by the hour\nSeeing where a week went");
+        await page.getByLabel(/^Product name/).fill("Blip");
+        await page.getByLabel(/^What the buyer gains/).fill("Get paid sooner\nLess paperwork");
+        await page.getByRole("button", { name: "Check again" }).first().click();
+        await page.getByRole("heading", { name: "There is enough about Blip to make personas" }).waitFor();
+        await page.getByRole("heading", { name: "What you added" }).waitFor();
+        expect(await page.locator(".found form > .field").getByLabel("Price").inputValue()).toBe("$12 a month");
+        // Nothing found reads like the report's own bookkeeping.
+        expect((await page.locator(".found dd").allTextContents()).join(" ")).not.toMatch(/missing|unknown|audience:|tagline:|nothing/i);
+        // Without a key the button is off, and the reason stands beside it.
+        expect(await page.getByRole("button", { name: "Make 3 personas" }).isDisabled()).toBe(true);
+        expect(await page.locator(".make .go .nokey").textContent()).toMatch(/^This needs an API key, and none is set\./);
+      }
+      expect(blocked).toEqual([]);
+      await page.close();
+    }
+    expect(w.canned.calls).toHaveLength(0);
+  }, 90000);
+
+  it("compares with small avatars, names the columns while scrolling, and says a dropped row once", async () => {
+    const w = await web();
+    cpSync(EXAMPLE, join(w.root, "priya"), { recursive: true });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.goto(`${w.app.url}/#/compare/priya/1/2`);
+    await page.getByRole("button", { name: /^Pause the animation/ }).first().waitFor({ timeout: 30000 });
+    expect(await page.locator(".pair .stage").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().width))).toEqual([200, 200]);
+    // The pair no longer fills the first screen: the count of differences under it is in view.
+    expect((await page.locator(".count").boundingBox())!.y).toBeLessThan(900);
+    const cols = page.locator(".cols span");
+    expect((await cols.allTextContents()).map((t) => t.replace(/ · .*/, ""))).toEqual(["Version 1", "Version 2"]);
+    await page.locator(".change:not(.same)").last().scrollIntoViewIfNeeded();
+    expect(Math.round((await page.locator(".cols").boundingBox())!.y)).toBe(0);
+    const dropped = page.locator(".change.removed");
+    expect(await dropped.count()).toBeGreaterThan(0);
+    expect(await dropped.evaluateAll((all) => all.every((e) => (e.textContent!.match(/Dropped/g) ?? []).length === 1 && !e.querySelector(".graphic")))).toBe(true);
+    await page.emulateMedia({ media: "print" });
+    expect(await page.locator(".cols").isVisible()).toBe(false);
+    await page.close();
+  }, 60000);
+
+  it("prints live avatars as pictures and brings them back afterwards", async () => {
+    const w = await web();
+    cpSync(EXAMPLE, join(w.root, "priya"), { recursive: true });
+    const page = await browser.newPage();
+    for (const [address, count] of [["persona/priya", 1], ["compare/priya/1/2", 2]] as const) {
+      await page.goto(`${w.app.url}/#/${address}`);
+      await expect.poll(() => page.getByRole("button", { name: /^(Pause|Play) the animation/ }).count(), { timeout: 30000 }).toBe(count);
+      await page.evaluate(() => dispatchEvent(new Event("beforeprint")));
+      const stages = await page.locator(".stage").evaluateAll((all) =>
+        all.map((s) => ({ pictures: [...s.querySelectorAll("img")].map((i) => i.src.slice(0, 5)), canvasShown: [...s.querySelectorAll("canvas")].some((c) => !c.hidden) })),
+      );
+      expect(stages).toEqual(Array.from({ length: count }, () => ({ pictures: ["data:"], canvasShown: false })));
+      // Each is a real picture of the avatar, not a blank one.
+      expect(await page.locator(".stage img").evaluateAll((all) => Promise.all(all.map((i) => (i as HTMLImageElement).decode().then(() => (i as HTMLImageElement).naturalWidth > 100))))).toEqual(Array.from({ length: count }, () => true));
+      await page.evaluate(() => dispatchEvent(new Event("afterprint")));
+      expect(await page.locator(".stage img").count()).toBe(0);
+      expect(await page.locator(".stage canvas").evaluateAll((all) => all.every((c) => !(c as HTMLCanvasElement).hidden))).toBe(true);
+    }
+    await page.close();
+  }, 90000);
+
+  it("counts the model calls of a run under way and stops it when asked", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((ok) => (release = ok));
+    const w = await web(cannedLlm({ gate: (n) => (n === 3 ? held : undefined) }));
+    const { checkId } = await w.check({ files: [metaFile] });
+    const job = (await w.post("/api/runs", { checkId, count: 3 })).body as Job;
+    const page = await browser.newPage();
+    await page.goto(`${w.app.url}/#/run/${job.id}`);
+    await page.getByText("3 model calls used so far.").waitFor();
+    const stop = page.getByRole("button", { name: "Stop after this persona" });
+    await stop.focus();
+    // The page looks at the job again and again; the button must stay the same one.
+    await page.waitForTimeout(1600);
+    expect(await stop.evaluate((e) => e === document.activeElement)).toBe(true);
+    await stop.click();
+    await page.getByRole("button", { name: "Stopping after this persona" }).waitFor();
+    release();
+    await page.getByRole("heading", { name: "You stopped the run" }).waitFor();
+    await page.getByText(/^The 2 that were finished are saved\./).waitFor();
+    await page.getByText("3 model calls used.").waitFor();
+    await page.getByRole("button", { name: "Make the missing 1 persona" }).waitFor();
+    await page.close();
+  }, 60000);
+
   it("animates an avatar and shows persona text as text", async () => {
     const w = await web();
     cpSync(EXAMPLE, join(w.root, "priya"), { recursive: true });
@@ -355,6 +544,23 @@ describe("web pages in a browser", () => {
     await page.getByRole("button", { name: /^Pause the animation/ }).waitFor({ timeout: 30000 });
     await page.getByText(v.persona.tagline).waitFor();
     expect(await page.evaluate("window.hacked")).toBeUndefined();
+    await page.close();
+  }, 60000);
+
+  it("jumps between the sections of a report without leaving its address", async () => {
+    const w = await web();
+    cpSync(EXAMPLE, join(w.root, "priya"), { recursive: true });
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.goto(`${w.app.url}/#/persona/priya`);
+    const bar = page.getByRole("navigation", { name: "Sections of this report" });
+    expect(await bar.getByRole("link").allTextContents()).toEqual(Object.values(SECTION_TITLES));
+    await bar.getByRole("link", { name: "Spending" }).click();
+    await expect.poll(() => page.locator("#spending").evaluate((e) => Math.round(e.getBoundingClientRect().top)), { timeout: 15000 }).toBeLessThan(120);
+    expect(await page.evaluate("location.hash")).toBe("#/persona/priya");
+    expect(await page.evaluate("document.activeElement.id")).toBe("spending");
+    // The bar itself stays at the top of the screen.
+    expect(await bar.evaluate((e) => Math.round(e.getBoundingClientRect().top))).toBe(0);
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(390);
     await page.close();
   }, 60000);
 });
