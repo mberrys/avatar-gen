@@ -23,10 +23,14 @@ export const compare: Page = async (_alive, id, from, to) => {
     s.onchange = () => (location.hash = side === "from" ? `#/compare/${id}/${s.value}/${after.version}` : `#/compare/${id}/${before.version}/${s.value}`);
     return s;
   };
+  const short = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const name = (v: PersonaVersion) => h("span", {}, `Version ${v.version} · ${short(v.createdAt)}`);
   const box = h("div", { class: showSame ? "diff all" : "diff" });
   const toggle = h("input", { type: "checkbox", onchange: () => ((showSame = toggle.checked), box.classList.toggle("all", showSame)) });
   toggle.checked = showSame;
   box.append(
+    // Stays at the top of the window while the changes scroll under it. Not in a saved file or on paper.
+    h("div", { class: "cols app-only" }, name(before), name(after)),
     ...sections.map((s) =>
       h(
         "section",
@@ -47,7 +51,7 @@ export const compare: Page = async (_alive, id, from, to) => {
     h("h1", {}, `What changed in ${after.persona.name}`),
     after.parentVersion === before.version && h("div", { class: "why" }, after.request && h("p", {}, h("strong", {}, "You asked: "), after.request), h("p", {}, h("strong", {}, "The model says: "), after.changeNote)),
     h("div", { class: "actions app-only" }, shareButton(`${id}-v${before.version}-to-v${after.version}`), h("a", { href: "#/graphics" }, "How to read a report")),
-    h("div", { class: "pair" }, h("div", {}, pick(before, "from"), stage(before), h("p", {}, before.persona.archetype)), h("div", {}, pick(after, "to"), stage(after), h("p", {}, after.persona.archetype))),
+    h("div", { class: "pair" }, [[before, "from"] as const, [after, "to"] as const].map(([v, side]) => h("div", {}, stage(v), h("div", {}, pick(v, side), h("p", {}, v.persona.archetype))))),
     h("p", { class: "count" }, h("strong", {}, changed ? plural(changed, "difference") : "No differences"), h("label", { class: "app-only" }, toggle, " Show what stayed the same")),
     box,
   );
@@ -70,11 +74,12 @@ function changeRow(c: Change): HTMLElement {
     label && h("h3", {}, label),
     side(b, words?.before, detail?.before, "Not there before"),
     side(a, words?.after, detail?.after, "Dropped"),
-    h("div", { class: "drawn" }, (a ?? b)!.graphic && graphic((a ?? b)!.graphic!, a ? b?.graphic : undefined), h("small", {}, outcome(c))),
+    // A dropped row says so once, in its empty cell, and draws nothing: there is no value left to draw.
+    h("div", { class: "drawn" }, a && [a.graphic && graphic(a.graphic, b?.graphic), h("small", {}, outcome(c))]),
   );
 }
 
-const WORDS = { same: "Same", changed: "Changed", added: "Added", removed: "Dropped" };
+const WORDS = { same: "Same", changed: "Changed", added: "Added", removed: "" };
 function outcome({ kind, before, after }: Change): string {
   const [was, now] = [before?.graphic, after?.graphic];
   if (was?.kind === "level" && now?.kind === "level" && was.value !== now.value) return `${now.value > was.value ? "Up" : "Down"} from ${was.value}`;
