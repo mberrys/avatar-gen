@@ -52,7 +52,8 @@ export async function intakeUrl(url: string, opts: UrlIntakeOptions = {}): Promi
       if (found.length > range.length) [shelf, range] = [again, found];
     }
     const links = range.length >= 2 ? range : discoverSubpages(first.html, first.origin).filter((l) => l !== shelfUrl);
-    docs.push(...(await Promise.all(links.slice(0, shelf ? max - 1 : max).map(read))));
+    // A shelf that failed or came back empty gives the reader nothing, so it takes no page's place.
+    docs.push(...(await Promise.all(links.slice(0, shelf?.text.trim() ? max - 1 : max).map(read))));
     // Last, so that the shelf's menus never crowd out what the product pages say.
     if (shelf) docs.push(shelf);
   }
@@ -138,9 +139,11 @@ export function shopShelf(html: string, base: string): string | undefined {
   const links = siteLinks(html, baseUrl).map((l) => l.url);
   const shelves = links.filter((u) => LISTING.test(u.pathname) && !PRODUCT.test(u.pathname)).sort((a, b) => depth(a) - depth(b));
   const products = new Set(links.map(productName).filter(Boolean));
-  if (new Set(shelves.map(String)).size < 2 || products.size < 3) return undefined;
+  const bestSellers = shelves.find((u) => /best-?sell/i.test(u.pathname));
+  // A front page may show no products at all (on.com, December 2026), but a best-seller shelf still says it is a shop.
+  if (new Set(shelves.map(String)).size < 2 || (products.size < 3 && !bestSellers)) return undefined;
   const plain = shelves.filter((u) => !/classics|last-season|sale|outlet|clearance|gift|accessor|limited|marketplace|\bnew\b|kids/i.test(u.pathname));
-  return (shelves.find((u) => /best-?sell/i.test(u.pathname)) ?? plain[0] ?? shelves[0])!.toString();
+  return (bestSellers ?? plain[0] ?? shelves[0])!.toString();
 }
 
 /** One page per product on a shelf, in its order; colours and men's or women's cuts count once. */

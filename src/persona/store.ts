@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { PersonaVersion } from "./schema.js";
+import { PersonaVersion, type ContrastCell } from "./schema.js";
 
 /**
  * Personas live on disk, one folder per persona and one file per version:
@@ -76,4 +76,31 @@ export async function loadVersion(ref: string): Promise<PersonaVersion> {
     path = join(ref, versionFile(versions.at(-1)!));
   }
   return PersonaVersion.parse(JSON.parse(await readFile(path, "utf8")));
+}
+
+/**
+ * What the saved personas of a product were built for, oldest first: the latest version of each,
+ * read from its own segmentation so that a revision or a single persona counts too. A folder that
+ * does not load is left out, as it must not stop a new set.
+ */
+export async function savedCells(root: string, productName: string | undefined): Promise<ContrastCell[]> {
+  const product = (s: string | null | undefined) => s?.trim().toLowerCase();
+  if (!product(productName)) return [];
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+  const all = await Promise.all(entries.filter((e) => e.isDirectory()).map((e) => loadVersion(join(root, e.name)).catch(() => null)));
+  return all
+    .filter((v): v is PersonaVersion => !!v && product(v.product.name) === product(productName))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.personaId.localeCompare(b.personaId))
+    .flatMap(({ persona: { segmentation: s, spending }, set, version }) =>
+      s
+        ? [{
+            // A revision can move the persona to another situation, but keeps the cell it was first built for.
+            situation: (version === 1 && set?.cell.situation) || `${s.situation.trigger} (today: ${s.situation.currentAlternative})`,
+            adoption: s.adoption.value,
+            priceOrientation: s.priceOrientation.value,
+            categoryUsage: s.categoryUsage.value,
+            spendingStyle: spending?.style.value ?? null,
+          }]
+        : [],
+    );
 }

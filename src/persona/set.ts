@@ -26,20 +26,66 @@ type Draft = Omit<PersonaVersion, "personaId">;
 export const DEFAULT_SET_SIZE = 3;
 export const MAX_SET_SIZE = 6;
 
-/**
- * Orders chosen so the first three cells differ on every axis and include a light buyer. Spendthrift
- * goes with early adopters: paired with the late majority it asked for a person who holds off and
- * buys on impulse, and live personas contradicted themselves.
- */
-const ADOPTION_ORDER: (typeof ADOPTION)[number][] = ["early-adopter", "early-majority", "late-majority", "innovator", "laggard"];
-const PRICE_ORDER: (typeof PRICE_ORIENTATION)[number][] = ["value-conscious", "price-conscious", "quality-signal", "deal-prone"];
 const USAGE_ORDER: (typeof CATEGORY_USAGE)[number][] = ["heavy", "light", "medium"];
-const STYLE_ORDER: (typeof SPENDING_STYLE)[number][] = ["spendthrift", "tightwad", "unconflicted"];
+
+type Profile = Required<{ [K in "adoption" | "priceOrientation" | "spendingStyle"]: NonNullable<ContrastCell[K]> }>;
+const AXES = ["adoption", "priceOrientation", "spendingStyle"] as const;
+
+/**
+ * Buyers who would contradict themselves. A spendthrift does not hold off until others have bought,
+ * nor shop on price or for deals; someone who finds paying painful is not the first to buy.
+ * Live personas and the model's own planning notes showed the clashes.
+ */
+const contradicts = (p: Profile) =>
+  p.spendingStyle === "spendthrift"
+    ? ["late-majority", "laggard"].includes(p.adoption) || ["price-conscious", "deal-prone"].includes(p.priceOrientation)
+    : p.spendingStyle === "tightwad" && p.adoption === "innovator";
+
+/** "prestige" is not assigned, as before: a product page rarely supports it. */
+const PRICES = PRICE_ORIENTATION.filter((p) => p !== "prestige");
+const PROFILES: Profile[] = ADOPTION.flatMap((adoption) =>
+  PRICES.flatMap((priceOrientation) => SPENDING_STYLE.map((spendingStyle) => ({ adoption, priceOrientation, spendingStyle }))),
+).filter((p) => !contradicts(p));
+
+/**
+ * A buyer profile per persona. Within a set the values differ as far as they can; a profile a saved
+ * persona already has comes last, then values and pairs of values that are common among them.
+ * Remaining ties go by the set id, so sets differ from each other and one id always gives one set.
+ */
+function assignProfiles(count: number, setId: string, existing: ContrastCell[]): Profile[] {
+  const jitter = PROFILES.map((_, i) => identitySeed(`${setId}:profile`, i) / 2 ** 32);
+  const shared = (a: Profile, b: Pick<ContrastCell, keyof Profile>) => AXES.filter((k) => a[k] === b[k]).length;
+  // A profile already saved costs less than two personas of this set sharing a value: a set must contrast first.
+  const taken = PROFILES.map((p) => (existing.some((c) => shared(p, c) === AXES.length) ? 50 : 0));
+  const common = PROFILES.map((p) => existing.reduce((sum, c) => sum + shared(p, c) ** 2, 0) / Math.max(1, existing.length));
+  const own = (i: number) => taken[i]! + common[i]! + jitter[i]! / 100;
+  const clash = PROFILES.map((a) => PROFILES.map((b) => 100 * shared(a, b) + (a === b ? 1000 : 0)));
+
+  const picked: number[] = [];
+  const cost = (i: number) => own(i) + picked.reduce((sum, j) => sum + clash[i]![j]!, 0);
+  while (picked.length < count) {
+    // Three at a time, because there are three spending styles: one by one can leave no valid third.
+    const size = Math.min(3, count - picked.length);
+    const alone = PROFILES.map((_, i) => cost(i));
+    let best: number[] = [];
+    let lowest = Infinity;
+    const search = (chosen: number[], sum: number) => {
+      if (sum >= lowest) return;
+      if (chosen.length === size) return void ([best, lowest] = [chosen, sum]);
+      for (let i = 0; i < PROFILES.length; i++) search([...chosen, i], sum + alone[i]! + chosen.reduce((s, j) => s + clash[i]![j]!, 0));
+    };
+    search([], 0);
+    picked.push(...best);
+  }
+  return picked.map((i) => PROFILES[i]!);
+}
 
 export interface SetOptions extends Omit<PersonaRunOptions, "cell" | "set" | "identitySeed"> {
   count?: number;
   /** Fixes the set id (and so every identity draw); random when absent. */
   setId?: string;
+  /** What the product's saved personas were built for (store.ts), so this set covers something else. */
+  existing?: ContrastCell[];
   /** Makes only what is missing from an earlier set, with that set's own plan. */
   finish?: SetPlan;
   /** Told as each step starts and each persona is done, for a progress display. */
@@ -96,16 +142,15 @@ function assignUsage(fits: (typeof CATEGORY_USAGE)[number][][]): (typeof CATEGOR
 }
 
 /** Contrast cells for `count` personas over the framed situations. */
-export function contrastCells(frame: FrameOutput, count: number): ContrastCell[] {
+export function contrastCells(frame: FrameOutput, count: number, opts: { setId?: string; existing?: ContrastCell[] } = {}): ContrastCell[] {
   const usage = assignUsage(Array.from({ length: count }, (_, i) => frame.situations[i % frame.situations.length]!.usage));
+  const profiles = assignProfiles(count, opts.setId ?? "set", opts.existing ?? []);
   return Array.from({ length: count }, (_, i) => {
     const s = frame.situations[i % frame.situations.length]!;
     return {
       situation: `${s.label}: ${s.trigger} (today: ${s.currentAlternative})`,
-      adoption: ADOPTION_ORDER[i % ADOPTION_ORDER.length]!,
-      priceOrientation: PRICE_ORDER[i % PRICE_ORDER.length]!,
+      ...profiles[i]!,
       categoryUsage: usage[i]!,
-      spendingStyle: STYLE_ORDER[i % STYLE_ORDER.length]!,
     };
   });
 }
@@ -148,7 +193,7 @@ export function checkSet(drafts: Draft[]): { perPersona: string[][]; set: string
  * One persona the model cannot get right does not stop the others; a failure of the API does.
  */
 export async function generatePersonaSet(llm: Llm, run: Run, opts: SetOptions = {}): Promise<Draft[]> {
-  const { count: wanted, setId: givenId, finish, onProgress: tell = () => {}, ...base } = opts;
+  const { count: wanted, setId: givenId, finish, existing = [], onProgress: tell = () => {}, ...base } = opts;
   const asked = Math.floor(wanted ?? DEFAULT_SET_SIZE);
   const count = finish?.count ?? (Number.isFinite(asked) ? Math.max(1, Math.min(MAX_SET_SIZE, asked)) : DEFAULT_SET_SIZE);
   const setId = finish?.setId ?? givenId ?? `set_${randomBytes(4).toString("hex")}`;
@@ -165,12 +210,12 @@ export async function generatePersonaSet(llm: Llm, run: Run, opts: SetOptions = 
   let plan = finish;
   if (!plan) {
     tell({ step: "situations" });
-    const frame = await frameSituations(llm, run, count, base);
+    const frame = await frameSituations(llm, run, count, { ...base, covered: existing.flatMap((c) => c.situation ?? []) });
     used = frame.usage;
     const notes = [...frame.warnings];
     const found = frame.value.situations.length;
     if (found < count) notes.push(`set: only ${found} distinct situations for ${count} personas`);
-    plan = { setId, count, cells: contrastCells(frame.value, count), made: [], missing: Array.from({ length: count }, (_, i) => i), notes, spent: frame.usage };
+    plan = { setId, count, cells: contrastCells(frame.value, count, { setId, existing }), made: [], missing: Array.from({ length: count }, (_, i) => i), notes, spent: frame.usage };
   }
   const { cells } = plan;
   const seeds = uniqueNameSeeds(setId, count);

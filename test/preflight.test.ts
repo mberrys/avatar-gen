@@ -350,6 +350,19 @@ describe("review fixes", () => {
     const pages = [best[1], best[4], best[5], "/en-us/shop/best-sellers"];
     expect(await visit(["a", "b", "c"])).toEqual(pages);
     expect(await visit(["d", "e", "f"])).toEqual(pages);
+    // on.com, December 2026: a front page that links to shelves only.
+    expect(await visit([])).toEqual(pages);
+  });
+
+  it("gives no page's place to a shelf that cannot be read", async () => {
+    const fetchImpl = async (url: string) => {
+      const path = new URL(url).pathname;
+      if (path === "/collections/best-sellers") return new Response("", { status: 500 });
+      return new Response(path === "/" ? linkPage(["/collections/all", "/collections/best-sellers", "/pricing"]) : "Plans", { status: 200, headers: { "content-type": "text/html" } });
+    };
+    const docs = await intakeUrl("https://site.test/", { fetchImpl, maxExtraPages: 1 });
+    expect(docs.map((d) => new URL(d.origin).pathname)).toEqual(["/", "/pricing", "/collections/best-sellers"]);
+    expect(docs[2]!.warnings[0]).toMatch(/could not fetch/);
   });
 
   it("keeps the order pages were chosen in, so a shelf's menus come after the products", async () => {
@@ -494,7 +507,7 @@ describe("review fixes", () => {
 
   it("falls back to the featured products when a shop's shelf cannot be read", async () => {
     const home = ["/shop/a", "/shop/b", "/products/p", "/products/q", "/products/r", "/products/s"];
-    expect(await readSite("/", { "/": home })).toEqual(["/products/p", "/products/q", "/products/r", "/shop/a"]);
+    expect(await readSite("/", { "/": home })).toEqual(["/products/p", "/products/q", "/products/r", "/products/s", "/shop/a"]);
   });
 
   it("leaves a software site's product pages as they were", async () => {
