@@ -294,7 +294,9 @@ npm run web -- --root personas-on --port 5000
 3. **See them side by side**, with avatars idling, then open one for every field. Each claim shows
    its label (stated, inferred, category norm, hypothesis) and opens to its evidence. "How to read
    a report" shows every graphic in every state. Every persona of a set fits the page with the
-   names pinned above; on a phone two stand side by side and a picker swaps them. A persona's
+   names pinned above; on a phone two stand side by side and a picker swaps them. Rows where every persona
+   on screen says the same are named once above the table and left out of it; "Only what differs"
+   brings them back. A persona's
    report keeps its ten sections in a bar at the top. Where most claims of a section carry one
    label, the heading says it once and those rows show the dot alone; the buying situation always
    spells its labels out.

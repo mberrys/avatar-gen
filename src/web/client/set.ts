@@ -36,14 +36,27 @@ export const set: Page = async (_alive, setId) => {
     const bare = shown[0]!.claim && !shown.some((r) => r.provenance);
     return h("div", {}, h("ul", { class: "cells" }, shown.map((r) => h("li", {}, item(r, want.section === "glance" || want.section === "personality")))), bare && backing(shown[0]!), want.max !== undefined && rest > 0 && h("p", { class: "note" }, `and ${rest} more`));
   };
+  /** What one persona says in one row, as text: two personas with the same text say the same thing. */
+  const said = (sections: typeof reports[number], want: (typeof SET_ROWS)[number]) => {
+    const s = sections.find((x) => x.id === want.section)!;
+    if (s.absent) return ABSENT;
+    const all = s.rows.filter((r) => (want.list ? r.list === want.list : want.keys!.includes(r.key))).slice(0, want.max);
+    return { text: all.length ? all.map((r) => r.text).join(", ") : "Unknown", drawn: JSON.stringify(all.map((r) => r.graphic)) };
+  };
+  const told = SET_ROWS.map((want) => reports.map((r) => said(r, want)));
+  // Two say the same when the words and what is drawn beside them both match.
+  const says = told.map((row) => row.map((c) => (typeof c === "string" ? c : c.text + c.drawn)));
+  const words = told.map((row) => row.map((c) => (typeof c === "string" ? c : c.text)));
   let last: SectionId | undefined;
-  const body = SET_ROWS.flatMap((want) => {
+  const body = SET_ROWS.flatMap((want, k) => {
     const s = reports[0]!.find((x) => x.id === want.section)!;
     const note = reports.map((r) => r.find((x) => x.id === want.section)!.note).find(Boolean);
     // Real headings, so a screen reader can jump from section to section of a long table.
-    const head = want.section === last ? [] : [across("section", "rowgroup", h("strong", { role: "heading", "aria-level": "2" }, s.title), note && h("small", {}, note))];
+    const head = want.section === last ? [] : [across(`section of-${want.section}`, "rowgroup", h("strong", { role: "heading", "aria-level": "2" }, s.title), note && h("small", {}, note))];
     last = want.section;
-    return [...head, across("label", "rowgroup", want.label), h("tr", {}, reports.map((r, i) => h("td", { "data-col": i }, cell(r, want))))];
+    const label = across("label", "rowgroup", want.label);
+    label.dataset.row = String(k);
+    return [...head, label, h("tr", { "data-row": k }, reports.map((r, i) => h("td", { "data-col": i }, cell(r, want))))];
   });
   // Which personas are side by side. All of them where they fit; on a narrow screen the two picked last.
   const narrow = matchMedia(NARROW);
@@ -54,6 +67,10 @@ export const set: Page = async (_alive, setId) => {
       else shown = [...shown, i].slice(narrow.matches ? -2 : 0);
       apply();
     } }, v.persona.name));
+  // Rows where everyone on screen says the same thing teach nothing side by side, so they are named once above the table.
+  let differing = n > 1;
+  const only = h("button", { type: "button", onclick: () => ((differing = !differing), apply()) }, "Only what differs");
+  const shared = h("div", { class: "shared", "aria-live": "polite" });
   const picker = h("div", { class: "picker app-only", role: "group", "aria-label": "Personas to compare" }, h("span", {}, "Compare"), picks);
   const table = h(
     "table",
@@ -77,6 +94,8 @@ export const set: Page = async (_alive, setId) => {
       h("p", { class: "old" }, `This set was planned for ${planned}. ${n} of them ${n === 1 ? "was" : "were"} made. `, rest && h("a", { href: `#/run/${rest.jobId}` }, "Make the rest")),
     h("p", { class: "legend" }, h("strong", {}, "What backs each claim"), (["stated", "inferred", "category-norm", "hypothesis"] as const).map((p) => mark(p)), h("span", {}, "Press a dot for its evidence.")),
     n > 1 && picker,
+    n > 1 && h("div", { class: "picker app-only" }, only),
+    n > 1 && shared,
     h("div", { class: "scroller" }, table),
   );
   function apply() {
@@ -84,6 +103,28 @@ export const set: Page = async (_alive, setId) => {
     picks.forEach((b, i) => b.setAttribute("aria-pressed", String(shown.includes(i))));
     page.querySelectorAll<HTMLElement>("[data-col]").forEach((c) => (c.hidden = !shown.includes(Number(c.dataset.col))));
     page.querySelectorAll<HTMLTableCellElement>("[data-across]").forEach((c) => (c.colSpan = shown.length));
+    const same = says.map((row) => shown.length > 1 && shown.every((i) => row[i] === row[shown[0]!]));
+    only.setAttribute("aria-pressed", String(differing));
+    page.querySelectorAll<HTMLElement>("[data-row]").forEach((r) => (r.hidden = differing && same[Number(r.dataset.row)]!));
+    // In a row of short values, what most of them share steps back, so the one who differs stands out.
+    page.querySelectorAll<HTMLElement>("tr[data-row] > td").forEach((c) => {
+      const k = Number(c.parentElement!.dataset.row), row = says[k]!, i = Number(c.dataset.col);
+      const short = SET_ROWS[k]!.section === "glance" || SET_ROWS[k]!.section === "personality";
+      c.classList.toggle("common", differing && short && !same[k] && shown.filter((j) => row[j] === row[i]).length * 2 > shown.length);
+    });
+    // A section with nothing left to show goes with its rows.
+    for (const id of new Set(SET_ROWS.map((w) => w.section))) {
+      const head = page.querySelector<HTMLElement>(`.of-${id}`);
+      if (head) head.hidden = differing && SET_ROWS.every((w, k) => w.section !== id || same[k]);
+    }
+    const agreed = SET_ROWS.flatMap((w, k) => (same[k] ? [{ label: w.section === "glance" ? w.label : `${reports[0]!.find((x) => x.id === w.section)!.title}, ${w.label.toLowerCase()}`, text: words[k]![shown[0]!]! }] : []));
+    const who = shown.length === n ? (n === 2 ? "both" : `all ${n}`) : shown.length === 2 ? "these two" : `these ${shown.length}`;
+    shared.hidden = !differing;
+    shared.replaceChildren(
+      ...(agreed.length
+        ? [h("p", {}, h("strong", {}, `The same for ${who}`), " and left out of the table below."), h("ul", {}, agreed.map((a) => h("li", {}, h("span", {}, a.label), " ", h("strong", {}, a.text))))]
+        : [h("p", {}, `Nothing is the same for ${who}: every row below differs.`)]),
+    );
   }
   const fit = () => {
     shown = narrow.matches ? shown.slice(0, 2) : people.map((_, i) => i);

@@ -279,6 +279,8 @@ describe("web pages in a browser", () => {
     await page.getByRole("button", { name: "Check page" }).click();
     await page.getByRole("button", { name: "Make 3 personas" }).click();
     await page.getByRole("heading", { name: /3 buyers compared/ }).waitFor();
+    // The canned personas agree on most rows, so the whole table is asked for.
+    await page.getByRole("button", { name: "Only what differs" }).click();
     // The type and the spending assumptions are there, labelled for what they are.
     await page.getByText(PERSONALITY_NOTE).waitFor();
     expect(await page.locator("tr", { hasText: "Hypothesis" }).count()).toBeGreaterThan(3);
@@ -321,6 +323,10 @@ describe("web pages in a browser", () => {
     await page.getByRole("group", { name: "Personas to compare" }).getByRole("button", { name: all[2]! }).click();
     expect(await names()).toEqual(all.slice(1));
     expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(390);
+    // The canned personas agree on most rows, so the whole table is asked for before it is scrolled.
+    const only = page.getByRole("button", { name: "Only what differs" });
+    expect(await only.getAttribute("aria-pressed")).toBe("true");
+    await only.click();
     // The names stay in view at the bottom of the table, and the sections are headings to jump between.
     await page.evaluate("scrollTo(0, document.documentElement.scrollHeight)");
     expect(await page.locator(".names th:visible").first().evaluate((e) => Math.round(e.getBoundingClientRect().top))).toBe(0);
@@ -330,6 +336,23 @@ describe("web pages in a browser", () => {
     await expect.poll(names, { timeout: 15000 }).toEqual(all);
     expect(await page.getByRole("group", { name: "Personas to compare" }).isVisible()).toBe(false);
     expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(1280);
+    // Rows where everyone says the same are named once above the table and left out of it, until asked for.
+    const rows = () =>
+      page.evaluate(() => {
+        const data = [...document.querySelectorAll<HTMLElement>("tr[data-row]:not(.label)")];
+        return { hidden: data.filter((r) => r.hidden).length, labels: document.querySelectorAll("tr.label[hidden]").length, listed: document.querySelectorAll(".shared:not([hidden]) li").length };
+      });
+    expect(await rows()).toMatchObject({ hidden: 0, listed: 0 });
+    await only.click();
+    const before = await rows();
+    // The canned personas differ in little, so most rows go; each one that goes is named above, with its label row.
+    expect(before.hidden).toBeGreaterThan(0);
+    expect(before.listed).toBe(before.hidden);
+    expect(before.labels).toBe(before.hidden);
+    await only.click();
+    expect(await rows()).toMatchObject({ hidden: 0, listed: 0 });
+    await only.click();
+    expect(await rows()).toEqual(before);
     expect(blocked).toEqual([]);
     expect(w.canned.calls).toHaveLength(8);
     await page.close();
@@ -414,7 +437,7 @@ describe("web pages in a browser", () => {
       page.on("console", (m) => void (m.type() === "error" && blocked.push(m.text())));
       await page.route("**/api/status", (r) => r.fulfill({ json: { model: null, costPerCall: null } }));
       await page.goto(w.app.url);
-      expect(await page.locator(".shelf h3").allTextContents()).toEqual(["On", "Tracewell"]);
+      await expect.poll(() => page.locator(".shelf h3").allTextContents(), { timeout: 15000 }).toEqual(["On", "Tracewell"]);
       const titles = await page.locator(".shelf article").first().locator("h4").allTextContents();
       expect(titles).toHaveLength(2);
       expect(titles[0]).not.toBe(titles[1]);
