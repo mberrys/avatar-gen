@@ -437,7 +437,7 @@ describe("web pages in a browser", () => {
       page.on("console", (m) => void (m.type() === "error" && blocked.push(m.text())));
       await page.route("**/api/status", (r) => r.fulfill({ json: { model: null, costPerCall: null } }));
       await page.goto(w.app.url);
-      expect(await page.locator(".shelf h3").allTextContents()).toEqual(["On", "Tracewell"]);
+      await expect.poll(() => page.locator(".shelf h3").allTextContents(), { timeout: 15000 }).toEqual(["On", "Tracewell"]);
       const titles = await page.locator(".shelf article").first().locator("h4").allTextContents();
       expect(titles).toHaveLength(2);
       expect(titles[0]).not.toBe(titles[1]);
