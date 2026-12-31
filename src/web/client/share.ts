@@ -39,7 +39,9 @@ async function reportFile(report: HTMLElement): Promise<string> {
   const chosen = [...report.querySelectorAll("select")].map((s) => s.selectedOptions[0]?.textContent ?? "");
   copy.querySelectorAll("select").forEach((s, i) => s.replaceWith(h("strong", {}, chosen[i])));
   // Every column of a set goes into the file, whichever were on screen.
-  copy.querySelectorAll<HTMLElement>("[data-col]").forEach((c) => c.removeAttribute("hidden"));
+  copy.querySelectorAll<HTMLElement>("[data-col], [data-row], .section").forEach((c) => c.removeAttribute("hidden"));
+  // Every row too: what was the same for the personas on screen need not be for all of them.
+  copy.querySelectorAll(".shared").forEach((e) => e.remove());
   copy.querySelectorAll<HTMLTableCellElement>("[data-across]").forEach((c) => (c.colSpan = Number(c.dataset.across)));
   // A jump inside the report still works in the file; a link into the app has nowhere to go.
   copy.querySelectorAll<HTMLAnchorElement>("a").forEach((a) => {
