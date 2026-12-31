@@ -298,3 +298,17 @@ export function backing(p: Persona): Backing {
     unlabelled: [...new Set(claims.filter((c) => !c.r.provenance).map((c) => c.name))],
   };
 }
+
+/**
+ * The label most claims of a section carry, when there is a clear one. The heading then says it
+ * once and those rows show the dot alone, so the rows that differ stand out. The buying
+ * situation always spells its labels out: it is the part most easily taken for fact.
+ */
+export function usual(s: Section): { provenance: Provenance; n: number; of: number } | null {
+  if (s.absent || s.id === "glance" || s.id === "forces" || s.id === "situation") return null;
+  const counts = new Map<Provenance, number>();
+  for (const r of s.rows) if (r.claim && r.provenance) counts.set(r.provenance, (counts.get(r.provenance) ?? 0) + 1);
+  const of = [...counts.values()].reduce((a, b) => a + b, 0);
+  const [provenance, n] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [];
+  return provenance && n !== undefined && of >= 3 && n * 2 > of ? { provenance, n, of } : null;
+}

@@ -33,7 +33,11 @@ const DOCUMENT_TYPES = [".md", ".markdown", ".txt", ".html", ".htm", ".pdf", ".j
 
 type Draft = Omit<PersonaVersion, "personaId">;
 type Held = { run: PreparedRun; inputs: SavedInputs; jobId?: string };
-type Outcome<T extends Job = Job> = T extends Job ? Omit<T, "id" | "kind" | "startedAt" | "steps" | "of"> : never;
+type Outcome<T extends Job = Job> = T extends Job ? Omit<T, "id" | "kind" | "startedAt" | "steps" | "of" | "used"> : never;
+type Llm = Pick<GuardedLlm, "run">;
+
+/** Thrown in place of a model call once the person has asked a run to stop. Nothing is sent or paid for. */
+class Stopped extends Error {}
 
 /**
  * The work behind the pages: free checks, and paid runs that can only start from a check that
@@ -47,6 +51,8 @@ export class Runs {
   private unmade = new Map<string, { held: Held; request: string | undefined; plan: SetPlan; jobId?: string }>();
   /** Personas with a revision under way: two at once would pay twice for the same version number. */
   private revising = new Set<string>();
+  /** Runs asked to stop before their next persona. */
+  private stopping = new Set<string>();
 
   constructor(private opts: RunsOptions) {}
 
@@ -105,9 +111,30 @@ export class Runs {
     return [...this.unmade].filter(([, r]) => !r.jobId && r.plan.made.length).map(([jobId, r]) => ({ setId: r.plan.setId, jobId }));
   }
 
+  /**
+   * Ends a run of several personas before its next one. The persona being written is finished and
+   * saved first, so no call that was paid for is thrown away, and the rest can be made later.
+   */
+  stop(jobId: string): Job {
+    const job = this.jobs.get(jobId);
+    if (!job) throw new RequestError(404, "This run is no longer in memory. Anything it finished is with the saved personas.");
+    if (job.state !== "running") return job;
+    if (job.kind !== "generate" || job.of < 2) throw new RequestError(409, "Only a run of several personas can be stopped part way.");
+    this.stopping.add(jobId);
+    job.stopping = true;
+    return job;
+  }
+
   private generate(held: Held, request: string | undefined, count: number, finish?: SetPlan): Job {
-    const llm = this.llm();
-    const job = this.start("generate", count, async (tell) => {
+    const paid = this.llm();
+    const job = this.start("generate", count, async (report, metered) => {
+      // The set is told to stop where it would start a persona: its next call fails without being sent.
+      let halt = false;
+      const llm: Llm = { run: (...args) => (halt ? Promise.reject(new Stopped("stopped")) : metered(paid).run(...args)) };
+      const tell = (s: JobStep) => {
+        if (s.step === "persona" && this.stopping.has(job.id)) halt = true;
+        else report(s);
+      };
       const save = async (drafts: Draft[]) => {
         const saved: Saved[] = [];
         for (const d of drafts) {
@@ -127,7 +154,13 @@ export class Runs {
         const saved = await save(e.drafts);
         this.unmade.set(job.id, { held, request, plan: e.plan });
         trim(this.unmade, KEEP_CHECKS);
-        return { state: "failed", error: e.message, saved, calls: e.usage.calls, setId: e.plan.made.length ? e.plan.setId : null, missing: e.plan.missing.length };
+        const stopped = e.cause instanceof Stopped;
+        return {
+          state: "failed", error: stopped ? "You stopped this run." : e.message, saved, calls: e.usage.calls,
+          setId: e.plan.made.length ? e.plan.setId : null, missing: e.plan.missing.length, ...(stopped ? { stopped } : {}),
+        };
+      } finally {
+        this.stopping.delete(job.id);
       }
     });
     return job;
@@ -147,12 +180,12 @@ export class Runs {
         const notes = await this.keep("customer-notes.json", JSON.stringify({ customerEvidence: req.customerEvidence }, null, 2));
         inputs.metadata = [...new Set([...inputs.metadata, notes])];
       }
-      return this.start("revise", 1, async (tell) => {
+      return this.start("revise", 1, async (tell, metered) => {
         try {
           const { check, run, inputs: read } = await this.check(inputs, tell);
           if (!run.report.ready) return { state: "blocked", check };
           tell({ step: "revising" });
-          const v: PersonaVersion = { ...(await revisePersona(llm, run, previous, req.request ? { request: req.request } : {})), inputs: read };
+          const v: PersonaVersion = { ...(await revisePersona(metered(llm), run, previous, req.request ? { request: req.request } : {})), inputs: read };
           await saveVersion(this.opts.root, v);
           return { state: "saved", saved: [{ personaId, version: v.version, name: v.persona.name }], setId: null };
         } finally {
@@ -194,12 +227,14 @@ export class Runs {
     return { check, run, inputs };
   }
 
-  private start(kind: Job["kind"], of: number, work: (tell: (s: JobStep) => void) => Promise<Outcome>): Job {
-    const base = { id: randomUUID(), kind, of, startedAt: new Date().toISOString(), steps: [] as JobStep[] };
+  /** `metered` gives the work a model whose calls the job counts as they are sent. */
+  private start(kind: Job["kind"], of: number, work: (tell: (s: JobStep) => void, metered: (llm: Llm) => Llm) => Promise<Outcome>): Job {
+    const base = { id: randomUUID(), kind, of, startedAt: new Date().toISOString(), steps: [] as JobStep[], used: 0 };
     const job: Job = { ...base, state: "running" };
     this.jobs.set(job.id, job);
     trim(this.jobs, KEEP_JOBS, (j) => j.state !== "running" && !this.unmade.has(j.id));
-    work((s) => void base.steps.push(s)).then(
+    const metered = (llm: Llm): Llm => ({ run: (...args) => ((job.used = ++base.used), llm.run(...args)) });
+    work((s) => void base.steps.push(s), metered).then(
       (outcome) => this.jobs.set(job.id, { ...base, ...outcome } as Job),
       (e: unknown) =>
         this.jobs.set(job.id, {

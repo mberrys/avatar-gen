@@ -38,8 +38,15 @@ async function reportFile(report: HTMLElement): Promise<string> {
   // A menu shows its choice as text, and a link into the app has nowhere to go.
   const chosen = [...report.querySelectorAll("select")].map((s) => s.selectedOptions[0]?.textContent ?? "");
   copy.querySelectorAll("select").forEach((s, i) => s.replaceWith(h("strong", {}, chosen[i])));
-  copy.querySelectorAll<HTMLAnchorElement>("a").forEach((a) => a.replaceWith(h("span", { class: "link" }, ...a.childNodes)));
-  copy.querySelectorAll("[tabindex]").forEach((e) => e.removeAttribute("tabindex"));
+  // Every column of a set goes into the file, whichever were on screen.
+  copy.querySelectorAll<HTMLElement>("[data-col]").forEach((c) => c.removeAttribute("hidden"));
+  copy.querySelectorAll<HTMLTableCellElement>("[data-across]").forEach((c) => (c.colSpan = Number(c.dataset.across)));
+  // A jump inside the report still works in the file; a link into the app has nowhere to go.
+  copy.querySelectorAll<HTMLAnchorElement>("a").forEach((a) => {
+    if (a.dataset.jump) a.replaceWith(h("a", { href: `#${a.dataset.jump}` }, ...a.childNodes));
+    else a.replaceWith(h("span", { class: "link" }, ...a.childNodes));
+  });
+  copy.querySelectorAll("[tabindex]:not(section)").forEach((e) => e.removeAttribute("tabindex"));
 
   const title = h("title", {}, report.querySelector("h1")?.textContent ?? "Persona report").outerHTML;
   const policy = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'";

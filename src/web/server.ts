@@ -103,6 +103,7 @@ export async function startWeb(opts: WebOptions): Promise<{ url: string; close: 
     if (route === "POST /api/checks") return json(res, 202, await runs.startCheck(await body(req, CheckBody)));
     if (route === "POST /api/runs") return json(res, 202, runs.startRun(await body(req, RunBody)));
     if ((m = /^POST \/api\/jobs\/([^/]+)\/finish$/.exec(route))) return json(res, 202, runs.finish(m[1]!));
+    if ((m = /^POST \/api\/jobs\/([^/]+)\/stop$/.exec(route))) return json(res, 202, runs.stop(m[1]!));
     if ((m = /^POST \/api\/personas\/([^/]+)\/versions$/.exec(route))) {
       return json(res, 202, await runs.startRevise(m[1]!, await body(req, ReviseBody)));
     }

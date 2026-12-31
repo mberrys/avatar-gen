@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { formatPersona } from "../src/persona/format.js";
 import { assignPersonality } from "../src/persona/personality.js";
 import { PersonaVersion } from "../src/persona/schema.js";
-import { NOTHING_ON_PAGE, PROVENANCE_WORDS, SECTION_IDS, SECTION_TITLES, SET_ROWS, allRows, backing, personaSections } from "../src/report/model.js";
+import { NOTHING_ON_PAGE, PROVENANCE_WORDS, SECTION_IDS, SECTION_TITLES, SET_ROWS, allRows, backing, personaSections, usual, type Row, type Section } from "../src/report/model.js";
 import { fixture } from "./helpers.js";
 
 const answer = JSON.parse(readFileSync(fixture("persona-output.json"), "utf8"));
@@ -102,5 +102,18 @@ describe("report", () => {
       for (const k of want.keys ?? []) expect(rows.some((r) => r.key === k), k).toBe(true);
       if (want.list) expect(rows.some((r) => r.list === want.list), want.list).toBe(true);
     }
+  });
+
+  it("says a section's usual label once, and never for the buying situation", () => {
+    const claims = (id: Section["id"], ...labels: (Row["provenance"])[]): Section => ({
+      id, title: id, unknown: [],
+      rows: labels.map((provenance, i) => ({ key: `k${i}`, label: "", text: "x", claim: true as const, ...(provenance ? { provenance } : {}) })),
+    });
+    expect(usual(claims("interests", "hypothesis", "hypothesis", "inferred", "hypothesis"))).toEqual({ provenance: "hypothesis", n: 3, of: 4 });
+    // Half is not most, two claims are too few to have a usual one, and rows without a label do not count.
+    expect(usual(claims("preferences", "hypothesis", "hypothesis", "inferred", "stated"))).toBeNull();
+    expect(usual(claims("beliefs", "stated", "stated"))).toBeNull();
+    expect(usual(claims("about", "stated", "stated", "stated", undefined, undefined))).toEqual({ provenance: "stated", n: 3, of: 3 });
+    expect(usual(claims("situation", "hypothesis", "hypothesis", "hypothesis"))).toBeNull();
   });
 });

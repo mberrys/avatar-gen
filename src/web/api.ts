@@ -60,14 +60,17 @@ interface JobBase {
   steps: JobStep[];
   /** How many personas the job makes. */
   of: number;
+  /** Model calls sent so far, the failed ones too. */
+  used: number;
 }
 export type Job = JobBase &
   (
-    | { state: "running" }
+    /** `stopping`: asked to stop, and writing the persona under way to its end first. */
+    | { state: "running"; stopping?: boolean }
     | { state: "checked"; check: CheckResult }
     /** The inputs were not enough, so nothing was spent. */
     | { state: "blocked"; check: CheckResult }
     | { state: "saved"; saved: Saved[]; setId: string | null }
-    /** `saved` is what the run finished, `calls` what it used, `missing` how many a "finish" can still make. */
-    | { state: "failed"; error: string; saved: Saved[]; calls: number; setId: string | null; missing: number }
+    /** `saved` is what the run finished, `calls` what it used, `missing` how many a "finish" can still make. `stopped`: the person ended it. */
+    | { state: "failed"; error: string; saved: Saved[]; calls: number; setId: string | null; missing: number; stopped?: boolean }
   );

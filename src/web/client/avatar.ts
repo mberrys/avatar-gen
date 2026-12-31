@@ -73,6 +73,31 @@ export const photographs = (canvases: HTMLCanvasElement[]): (string | undefined)
     return src;
   });
 
+/**
+ * A live avatar is drawn by WebGL, and a browser prints such a canvas as an empty frame. So each
+ * one stands as a picture while the page prints, and comes back to life afterwards.
+ */
+const printed: HTMLImageElement[] = [];
+addEventListener("beforeprint", () => {
+  if (printed.length) return;
+  const canvases = [...live.keys()];
+  photographs(canvases).forEach((src, i) => {
+    const canvas = canvases[i]!;
+    if (!src) return;
+    const picture = h("img", { src, alt: canvas.getAttribute("aria-label") ?? "" });
+    canvas.before(picture);
+    canvas.hidden = true;
+    printed.push(picture);
+  });
+});
+addEventListener("afterprint", () => {
+  for (const picture of printed.splice(0)) {
+    const canvas = picture.nextElementSibling;
+    if (canvas instanceof HTMLCanvasElement) canvas.hidden = false;
+    picture.remove();
+  }
+});
+
 const stills = new Map<string, Promise<string>>();
 let queue: Promise<unknown> = Promise.resolve();
 

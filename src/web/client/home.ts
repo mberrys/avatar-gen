@@ -22,7 +22,7 @@ const ASK: Record<string, { label: string; hint: string; lines?: boolean }> = {
   benefits: { label: "What the buyer gains", hint: "One per line.", lines: true },
   pricing: { label: "Price", hint: "For example: $12 a month. Without one, every budget stays unknown." },
   competitors: { label: "What they would use instead", hint: "One per line.", lines: true },
-  socialProof: { label: "Reviews or ratings", hint: "One per line.", lines: true },
+  socialProof: { label: "Reviews and ratings", hint: "One per line.", lines: true },
   platforms: { label: "Where they buy or use it", hint: "One per line.", lines: true },
   brandVoice: { label: "How the brand sounds", hint: "For example: playful, direct." },
   brandColors: { label: "Brand colours", hint: "Hex codes, such as #1f7a5c, one per line.", lines: true },
@@ -32,6 +32,7 @@ const ASK: Record<string, { label: string; hint: string; lines?: boolean }> = {
     lines: true,
   },
 };
+/** The fields that answer each check of src/preflight/requirements.ts. */
 const FILLS: Record<string, string[]> = {
   "who-its-for": ["audience"], "what-it-is": ["name", "description", "category"], features: ["features"], "use-cases": ["useCases"],
   problems: ["problems"], pricing: ["pricing"], value: ["benefits"], alternatives: ["competitors"], trust: ["socialProof"],
@@ -92,27 +93,36 @@ export const home: Page = async (alive) => {
 
 /** Documents and facts the page does not carry. Open from the start when something is already in them. */
 function extras(): HTMLElement {
+  // The browser's own line beside the button is hidden in style.css: it forgets the files when the page
+  // is left and names only one. This line is the one place the names show.
   const names = h("p", { class: "hint", role: "status" });
-  const list = () => (names.textContent = form.files.map((f) => f.name).join(", "));
-  const files = h("input", { type: "file", accept: ".pdf,.md,.txt,.html,.htm,.json", onchange: () => ((form.files = [...files.files!]), list()) });
+  const list = () => (names.textContent = form.files.length ? `Chosen: ${form.files.map((f) => f.name).join(", ")}` : "No files chosen.");
+  const files = h("input", { type: "file", id: "documents", "aria-describedby": "documents-hint", accept: ".pdf,.md,.txt,.html,.htm,.json", onchange: () => ((form.files = [...files.files!]), list()) });
   files.multiple = true;
   list();
   return h(
     "details",
     { class: "extras", open: form.files.length > 0 || !!form.facts.get("customerEvidence") },
     h("summary", {}, "Add documents or customer notes"),
-    field("Documents", "PDF, Markdown, text, HTML or JSON. They are kept with the personas so a later revision can read them again.", files),
-    names,
+    h(
+      "div",
+      { class: "field" },
+      h("label", { for: "documents" }, "Documents"),
+      h("p", { class: "hint", id: "documents-hint" }, "PDF, Markdown, text, HTML or JSON. They are kept with the personas so a later revision can read them again."),
+      h("div", { class: "picker" }, files, names),
+    ),
     factField("customerEvidence"),
   );
 }
 
-function factField(key: string): HTMLElement {
+function factField(key: string, needed = false): HTMLElement {
   const a = ASK[key]!;
   const control = a.lines ? h("textarea", { rows: 3 }) : h("input", { type: "text" });
   control.value = form.facts.get(key) ?? "";
   control.oninput = () => void form.facts.set(key, control.value);
-  return field(a.label, a.hint || null, control);
+  const f = field(a.label, a.hint || null, control);
+  if (needed) f.querySelector("label")!.append(" ", h("span", { class: "must" }, "Needed"));
+  return f;
 }
 
 function checkView(c: CheckResult, status: Status, recheck: () => Promise<void>): HTMLElement {
@@ -120,29 +130,36 @@ function checkView(c: CheckResult, status: Status, recheck: () => Promise<void>)
   const byId = new Map<string, CheckReport>();
   for (const o of report.outputs) for (const k of o.checks) if (!byId.has(k.id)) byId.set(k.id, k);
   const checks = [...byId.values()];
-  const gaps = checks.filter((k) => !k.met).sort((a, b) => Number(b.required) - Number(a.required));
-  // A fact typed in earlier keeps its field, so it can be corrected.
-  const keys = [...new Set([...gaps.flatMap((k) => FILLS[k.id] ?? []), ...form.facts.keys()])].filter((k) => k !== "customerEvidence" && ASK[k]);
+  const gaps = checks.filter((k) => !k.met);
+  const typed = (k: string) => !!form.facts.get(k)?.trim();
+  const fields = (list: CheckReport[]) => [...new Set(list.flatMap((k) => FILLS[k.id] ?? []))].filter((k) => ASK[k]);
+  // The name is known when the check could read one, and the kind of product alone never unblocks a run.
+  const needed = fields(gaps.filter((k) => k.required)).filter((k) => k !== "category" && !(k === "name" && c.product));
+  // A fact typed in earlier keeps its field in view, so it can be corrected.
+  const kept = [...form.facts.keys()].filter((k) => k !== "customerEvidence" && ASK[k] && typed(k) && !needed.includes(k));
+  const more = fields(gaps).filter((k) => !needed.includes(k) && !kept.includes(k));
   const words = c.sources.map((s) => `${s.origin} (${plural(s.words, "word")})`);
+  const again = () => h("button", {}, "Check again");
 
   return h(
     "div",
     { class: "check" },
     h("h2", {}, report.ready ? `There is enough about ${c.product ?? "this product"} to make personas` : "Not enough to go on yet"),
-    !report.ready && h("p", {}, "Nothing has been spent. Fill in the missing facts below, then check again."),
+    !report.ready && h("p", {}, needed.length ? "Nothing has been spent. Fill in what is needed below, then check again." : "Nothing has been spent. What was read says too little about the product. Add more below, then check again."),
     report.ready && makeForm(c, status),
     h(
       "div",
       { class: "found" },
       gaps.length < checks.length && h("section", {}, h("h3", {}, "What it found"), h("dl", {}, checks.filter((k) => k.met).map((k) => h("div", {}, h("dt", {}, k.label), h("dd", {}, k.found))))),
-      keys.length > 0 &&
+      needed.length + kept.length + more.length > 0 &&
         h(
           "form",
           { onsubmit: (e: Event) => (e.preventDefault(), void recheck()) },
-          h("h3", {}, report.ready ? "What would sharpen it" : "What is missing"),
-          gaps.some((k) => k.required) && h("p", { class: "needed" }, `Needed: ${gaps.filter((k) => k.required).map((k) => k.label.toLowerCase()).join(", ")}.`),
-          keys.map(factField),
-          h("button", {}, "Check again"),
+          needed.length > 0 && [h("h3", {}, "Needed"), needed.map((k) => factField(k, true))],
+          kept.length > 0 && [h("h3", {}, "What you added"), kept.map((k) => factField(k))],
+          needed.length + kept.length > 0 && again(),
+          // Closed, so the few fields that unblock a run are not lost among a dozen that only sharpen it.
+          more.length > 0 && h("details", { class: "more", open: !report.ready && !needed.length }, h("summary", {}, needed.length + kept.length ? "More that would sharpen it" : "Add facts that would sharpen it"), more.map((k) => factField(k)), again()),
         ),
     ),
     h("details", {}, h("summary", {}, `Read ${plural(c.sources.length, "source")}`), h("ul", {}, words.map((w) => h("li", {}, w)), report.warnings.map((w) => h("li", { class: "warn" }, w)))),
@@ -157,7 +174,8 @@ function makeForm(c: CheckResult, status: Status): HTMLElement {
   request.value = form.request;
   request.oninput = () => (form.request = request.value);
   const button = h("button", { class: "primary" });
-  const cost = h("p", { class: "hint" });
+  // With no key the reason stands beside the button, in ink: small grey text under a greyed button was missed.
+  const cost = h("p", { class: status.model ? "hint" : "nokey" });
   const problem = h("div");
   const label = () => {
     button.textContent = `Make ${plural(form.count, "persona")}`;
@@ -186,48 +204,63 @@ function makeForm(c: CheckResult, status: Status): HTMLElement {
     },
     field("How many", null, count),
     field("Anything to steer them by (optional)", null, request),
-    button,
-    cost,
+    status.model ? [button, cost] : h("div", { class: "go" }, button, cost),
     problem,
   );
 }
 
 export function costLine(calls: number, status: Status): string {
-  if (!status.model) return "No API key is set. Add OPENCODE_API_KEY to .env, then restart the server.";
+  if (!status.model) return "This needs an API key, and none is set. Add OPENCODE_API_KEY to the .env file, then start the server again.";
   const range = `Takes ${calls} to ${calls * 2} model calls`;
   return status.costPerCall === null ? `${range}, paid from your opencode account.` : `${range}, about ${usd(calls * status.costPerCall)} at list price going by your saved runs.`;
 }
 
-/** Saved personas, one lineup per set, newest first. */
+const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+/** Saved personas: one heading per product, and under it one lineup per set, newest first. */
 function shelf(library: Library): HTMLElement {
-  const sets = new Map<string, PersonaVersion[]>();
-  const when = new Map<string, string>();
+  // The library comes newest first, and a Map keeps that order for products and for their sets.
+  const products = new Map<string, { name: string; sets: Map<string, { when: string; people: PersonaVersion[] }> }>();
   for (const p of library.personas) {
+    const name = p.latest.product.name?.trim() || "Unnamed product";
+    const product = products.get(name.toLowerCase()) ?? { name, sets: new Map() };
+    products.set(name.toLowerCase(), product);
     const key = p.latest.set?.setId ?? p.latest.personaId;
-    sets.set(key, [...(sets.get(key) ?? []), p.latest]);
-    if (!when.has(key)) when.set(key, p.firstCreatedAt);
+    const set = product.sets.get(key) ?? { when: p.firstCreatedAt, people: [] };
+    product.sets.set(key, set);
+    set.people.push(p.latest);
   }
   return h(
     "section",
     { class: "shelf" },
     h("h2", {}, "Saved personas"),
-    !sets.size && h("p", {}, "None yet. Check a product page above to make the first set."),
+    !products.size && h("p", {}, "None yet. Check a product page above to make the first set."),
     library.unreadable.length > 0 && alert(`Could not read: ${library.unreadable.join(", ")}`),
-    [...sets].map(([key, people]) => {
-      people.sort((a, b) => (a.set?.index ?? 0) - (b.set?.index ?? 0));
-      const product = people[0]!.product.name ?? "Unnamed product";
-      const inSet = !!people[0]!.set;
-      return h(
+    [...products.values()].map((product) =>
+      h(
         "article",
         {},
-        h("h3", {}, inSet ? h("a", { href: `#/set/${key}` }, `${product}, ${plural(people.length, "persona")}`) : product, h("small", {}, day(when.get(key)!))),
-        h(
-          "ul",
-          { class: "lineup" },
-          people.map((v) => h("li", {}, h("a", { href: `#/persona/${v.personaId}` }, still(v), h("strong", {}, v.persona.name), h("span", {}, v.persona.archetype)))),
-        ),
-      );
-    }),
+        h("h3", {}, product.name),
+        [...product.sets].map(([key, { when, people }]) => {
+          people.sort((a, b) => (a.set?.index ?? 0) - (b.set?.index ?? 0));
+          // Two sets of one product made on one day differ by the hour, and by what they were steered by.
+          const title = `${plural(people.length, "persona")}, ${day(when)} at ${time(when)}`;
+          // A first version carries the request its set was made with; a later one carries its revision's.
+          const steer = people.find((v) => v.parentVersion === null && v.request)?.request;
+          return h(
+            "div",
+            { class: "saved" },
+            h("h4", {}, people[0]!.set ? h("a", { href: `#/set/${key}` }, title) : title),
+            steer && h("p", { class: "steer" }, "Steered by: ", steer),
+            h(
+              "ul",
+              { class: "lineup" },
+              people.map((v) => h("li", {}, h("a", { href: `#/persona/${v.personaId}` }, still(v), h("strong", {}, v.persona.name), h("span", {}, v.persona.archetype)))),
+            ),
+          );
+        }),
+      ),
+    ),
   );
 }
 
